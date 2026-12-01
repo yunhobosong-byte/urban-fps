@@ -1,0 +1,693 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>URBAN OPS // 시가전 택티컬 FPS</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <div id="game-container"></div>
+
+  <!-- Night Vision Goggles Overlay (N key) -->
+  <div id="nvg-overlay" class="hidden">
+    <div class="nvg-tint"></div>
+    <div class="nvg-scanlines"></div>
+    <!-- 4안 야간투시경 시야: 겹치지 않는 원 4개를 나란히, 나머지는 암흑 -->
+    <svg class="nvg-tubes" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+      <defs>
+        <mask id="nvg-holes" maskUnits="userSpaceOnUse" x="-4000" y="-4000" width="9600" height="8900">
+          <rect x="-4000" y="-4000" width="9600" height="8900" fill="#fff" />
+          <circle cx="-400" cy="450" r="400" fill="#000" />
+          <circle cx="400" cy="450" r="400" fill="#000" />
+          <circle cx="1200" cy="450" r="400" fill="#000" />
+          <circle cx="2000" cy="450" r="400" fill="#000" />
+        </mask>
+        <radialGradient id="nvg-edge" cx="50%" cy="50%" r="50%">
+          <stop offset="0.8" stop-color="#000" stop-opacity="0" />
+          <stop offset="0.96" stop-color="#000" stop-opacity="0.18" />
+          <stop offset="1" stop-color="#000" stop-opacity="0.35" />
+        </radialGradient>
+      </defs>
+      <!-- 튜브 가장자리 감광 -->
+      <g fill="url(#nvg-edge)">
+        <circle cx="-400" cy="450" r="400" />
+        <circle cx="400" cy="450" r="400" />
+        <circle cx="1200" cy="450" r="400" />
+        <circle cx="2000" cy="450" r="400" />
+      </g>
+      <!-- 튜브 밖은 완전 암흑 -->
+      <rect x="-4000" y="-4000" width="9600" height="8900" fill="#000" mask="url(#nvg-holes)" />
+      <g fill="none" stroke="#020604" stroke-opacity="0.35" stroke-width="2">
+        <circle cx="-400" cy="450" r="400" />
+        <circle cx="400" cy="450" r="400" />
+        <circle cx="1200" cy="450" r="400" />
+        <circle cx="2000" cy="450" r="400" />
+      </g>
+    </svg>
+    <!-- 조준 중: 중앙 큰 원 하나 (레드닷·조준선이 화면 중앙에 보이도록) -->
+    <svg class="nvg-aim" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+      <defs>
+        <mask id="nvg-aim-hole" maskUnits="userSpaceOnUse" x="-4000" y="-4000" width="9600" height="8900">
+          <rect x="-4000" y="-4000" width="9600" height="8900" fill="#fff" />
+          <circle cx="800" cy="450" r="688" fill="#000" />
+        </mask>
+      </defs>
+      <circle cx="800" cy="450" r="688" fill="url(#nvg-edge)" />
+      <rect x="-4000" y="-4000" width="9600" height="8900" fill="#000" mask="url(#nvg-aim-hole)" />
+      <circle cx="800" cy="450" r="688" fill="none" stroke="#020604" stroke-opacity="0.6" stroke-width="4" />
+    </svg>
+    <div class="nvg-badge" id="nvg-badge">4안 야간투시경 // 증폭 모드 [N: 열감지 전환]</div>
+  </div>
+
+  <!-- Smoke Blind Overlay when standing inside smoke -->
+  <div id="smoke-vignette"></div>
+
+  <!-- Damage Vignette & Directional Hit Indicators -->
+  <div id="hit-tint"></div>
+  <div id="hit-dir"></div>
+  <div id="blood-splats"></div>
+  <div id="damage-vignette"></div>
+  <div id="lowhp-vignette"></div>
+  <div id="damage-indicators"></div>
+
+  <!-- Circular Optical Scope Overlay (2x, 3x, 4x, 6x, 8x, 15x) -->
+  <div id="scope-overlay" class="hidden">
+    <div class="scope-lens" id="scope-lens">
+      <div class="scope-tint"></div>
+      <svg viewBox="0 0 400 400" class="scope-reticle-svg" id="scope-reticle">
+        <circle cx="200" cy="200" r="194" fill="none" stroke="rgba(0,0,0,0.95)" stroke-width="14" />
+        <circle cx="200" cy="200" r="186" fill="none" stroke="rgba(40,45,52,0.7)" stroke-width="2" />
+        <line x1="6" y1="200" x2="102" y2="200" stroke="#0d0d0d" stroke-width="4.2" />
+        <line x1="298" y1="200" x2="394" y2="200" stroke="#0d0d0d" stroke-width="4.2" />
+        <line x1="200" y1="298" x2="200" y2="394" stroke="#0d0d0d" stroke-width="4.2" />
+        <line x1="200" y1="6" x2="200" y2="102" stroke="#0d0d0d" stroke-width="2.2" />
+        <line x1="102" y1="200" x2="298" y2="200" stroke="rgba(12,12,12,0.88)" stroke-width="1" />
+        <line x1="200" y1="102" x2="200" y2="298" stroke="rgba(12,12,12,0.88)" stroke-width="1" />
+        <!-- Mil-dots -->
+        <circle cx="125" cy="200" r="1.4" fill="#111" />
+        <circle cx="150" cy="200" r="1.4" fill="#111" />
+        <circle cx="175" cy="200" r="1.2" fill="#111" />
+        <circle cx="225" cy="200" r="1.2" fill="#111" />
+        <circle cx="250" cy="200" r="1.4" fill="#111" />
+        <circle cx="275" cy="200" r="1.4" fill="#111" />
+        <circle cx="200" cy="175" r="1.2" fill="#111" />
+        <circle cx="200" cy="150" r="1.4" fill="#111" />
+        <line x1="194" y1="222" x2="206" y2="222" stroke="#111" stroke-width="1.2" />
+        <line x1="191" y1="244" x2="209" y2="244" stroke="#111" stroke-width="1.2" />
+        <line x1="188" y1="268" x2="212" y2="268" stroke="#111" stroke-width="1.2" />
+        <line x1="184" y1="292" x2="216" y2="292" stroke="#111" stroke-width="1.2" />
+        <circle cx="200" cy="200" r="1.5" fill="#ff2a2a" />
+        <circle cx="200" cy="200" r="12" fill="none" stroke="rgba(255,42,42,0.45)" stroke-width="0.9" stroke-dasharray="10 8" />
+        <text x="210" y="225" fill="rgba(20,20,20,0.85)" font-size="7" font-family="monospace">200m</text>
+        <text x="212" y="247" fill="rgba(20,20,20,0.85)" font-size="7" font-family="monospace">400m</text>
+        <text x="215" y="271" fill="rgba(20,20,20,0.85)" font-size="7" font-family="monospace">600m</text>
+      </svg>
+      <div class="scope-shadow" id="scope-shadow"></div>
+      <div class="scope-glare"></div>
+      <div class="scope-breath" id="scope-breath">
+        <div class="scope-breath-track"><div class="scope-breath-fill" id="scope-breath-fill"></div></div>
+        <div class="scope-breath-label" id="scope-breath-label">SHIFT · 숨 참기</div>
+      </div>
+      <div class="scope-badge" id="scope-zoom-badge">6.0x OPTIC</div>
+      <div class="scope-hint" id="scope-hint">[Z · 휠] 배율 · [SHIFT 유지] 숨 참기</div>
+    </div>
+  </div>
+
+  <!-- Player Downed Waiting for Allied Revive (8s) -->
+  <div id="downed-overlay" class="hidden">
+    <div class="downed-card">
+      <div class="downed-title">치명상 (DOWNED) // 아군 소생 대기 중</div>
+      <div class="downed-sub" id="downed-sub">가장 가까운 특수부대 팀원이 이동 중입니다...</div>
+      <div class="reload-track downed-track"><div id="downed-revive-fill"></div></div>
+      <div class="downed-timer" id="downed-timer">0.0 / 7.0s</div>
+    </div>
+  </div>
+
+  <!-- HUD Layer -->
+  <div id="hud" class="hidden">
+    <!-- Top Bar -->
+    <div class="hud-top">
+      <div class="hud-box wave-box">
+        <div class="label" id="hud-timeofday">DAYLIGHT</div>
+        <div class="value" id="hud-wave">WAVE 1</div>
+        <div class="sub-label" id="hud-daycycle">야간 전환: WAVE 6</div>
+      </div>
+      <div class="hud-box enemy-box">
+        <div class="label" id="hud-hostiles-label">HOSTILES (AKM/SVD/RPG)</div>
+        <div class="value" id="hud-enemies">0</div>
+      </div>
+      <div class="hud-box supply-box">
+        <div class="label">SUPPLY DROP</div>
+        <div class="value" id="hud-supply-timer">04:00</div>
+      </div>
+      <div class="hud-box score-box">
+        <div class="label">SCORE / KILLS</div>
+        <div class="value"><span id="hud-score">0</span> <span class="sub">|<span id="hud-kills">0</span>K</span></div>
+      </div>
+    </div>
+
+    <!-- Top-Left Minimap + Allied SF Squad -->
+    <div class="left-column">
+      <div class="minimap-wrapper">
+        <canvas id="minimap" width="176" height="176"></canvas>
+        <div class="minimap-label">TACTICAL RADAR (340m)</div>
+      </div>
+      <div class="squad-panel" id="squad-panel">
+        <div class="squad-title">US SF SQUAD (4) // [V] 무기교환</div>
+        <div id="squad-list"></div>
+      </div>
+    </div>
+
+    <!-- Top-Right: Key guide (P to collapse/expand) + Killfeed -->
+    <div class="right-column">
+      <div id="my-kills">
+        <span class="mk-label">MY KILLS · 내 처치</span>
+        <span id="my-kills-num">0</span>
+        <span id="my-kills-hs">헤드샷 0</span>
+      </div>
+      <div id="keyguide">
+        <div class="kg-header"><span>KEY GUIDE</span><span class="kg-toggle"><b>P</b> 접기/펴기</span></div>
+        <div class="kg-body">
+          <div><b>WASD</b> 이동 · <b>Shift</b> 달리기 · <b>Space</b> 점프</div>
+          <div><b>마우스 좌/우</b> 사격 / 조준</div>
+          <div><b>조준+휠 · Z 드래그</b> 스코프 배율</div>
+          <div><b>R</b> 재장전 · <b>B</b> 연발/점사/단발</div>
+          <div><b>1·2</b> 주무기 · <b>3</b> 권총 · <b>4</b> 망치(건설) · <b>휠</b> 전환</div>
+          <div><b>Q / E</b> 좌우 기울이기</div>
+          <div><b>C</b> 서기 → 앉기 → 눕기</div>
+          <div><b>G / T</b> 수류탄 / 연막탄</div>
+          <div><b>H / J</b> 구급상자 / 방탄판</div>
+          <div><b>K / X</b> 아드레날린 / 공습 요청</div>
+          <div><b>Tab · I</b> 가방 (인벤토리)</div>
+          <div><b>M</b> 전체 지도 (클릭: 분대 이동 명령)</div>
+          <div><b>F</b> 줍기 · 보급상자 · M2 · 엘리베이터 · 부활 · 팀원 치료</div>
+          <div><b>V</b> 팀원과 무기 교환</div>
+          <div><b>N</b> 야간투시 → 열감지 → 끄기 · <b>Esc</b> 일시정지</div>
+        </div>
+      </div>
+      <div id="killfeed"></div>
+    </div>
+
+    <!-- 온라인 채팅 (Enter) -->
+    <div id="chat-box" class="hidden">
+      <div id="chat-log" class="chat-log"></div>
+      <input id="chat-input" maxlength="160" placeholder="메시지 입력 · Enter 전송 · Esc 취소" autocomplete="off" />
+    </div>
+
+    <!-- 망치 건설 패널 -->
+    <div id="build-panel" class="hidden">
+      <div class="build-head"><span>🔨 망치 · 건설</span><span id="build-mats">건설 자재 150</span></div>
+      <div id="build-list"></div>
+      <div class="build-keys">좌클릭 설치 · 휠/5~9·0 종류 · R/B 15° 회전 · 우클릭 해체(50% 반환) · 1~3 총으로</div>
+    </div>
+
+    <!-- 스토리: 목표 패널 · 화면 위 목표 방향 · 무전 자막 · 장 타이틀 · 보스 체력 -->
+    <div id="obj-panel" class="hidden">
+      <div id="obj-chapter">제1장 · 강하</div>
+      <div id="obj-text">목표</div>
+      <div id="obj-sub"></div>
+      <div id="obj-clock">기폭까지 35:00</div>
+    </div>
+    <div id="obj-pointer" class="hidden"><span class="obj-diamond"></span><span id="obj-pointer-dist">0m</span></div>
+    <div id="radio-box" class="hidden"><span class="radio-icon">📻</span><span id="radio-who">오버로드</span><span id="radio-text"></span></div>
+    <div id="chapter-card" class="hidden">
+      <div id="chapter-no">제1장</div>
+      <div id="chapter-title">강하</div>
+      <div id="chapter-en">INSERTION</div>
+    </div>
+    <div id="boss-bar" class="hidden">
+      <div id="boss-name">카르프 대령</div>
+      <div class="boss-track"><div id="boss-fill"></div></div>
+    </div>
+
+    <!-- Training range stats -->
+    <div id="range-panel">
+      <div class="range-title">TRAINING RANGE // 사격장 <span>[Tab] 무기고 · [F] 진열대 · [Y] 초기화 · Esc 메뉴</span></div>
+      <div id="range-stats"></div>
+    </div>
+
+    <!-- Full tactical map (M) -->
+    <div id="fullmap-screen" class="hidden">
+      <div class="fullmap-head">
+        <span>TACTICAL MAP // 전체 지도</span>
+        <span class="fm-legend">
+          <i style="background:#fff"></i>나
+          <i style="background:#38bdf8"></i>아군
+          <i style="background:#f59e0b"></i>적
+          <i style="background:#ff3b3b"></i>사격 중
+          <i style="background:#ec4899"></i>저격수
+          <i style="background:#a855f7"></i>RPG
+          <i style="background:#22c55e"></i>보급
+          <i style="background:#6d28d9"></i>쇼핑몰
+          <i style="background:#0369a1"></i>마트
+          <i style="background:#78716c"></i>창고
+        </span>
+        <span class="fm-close"><b>좌클릭</b> 분대 이동 지점 · <b>우클릭</b> 추종 복귀 · <b>M</b> 닫기</span>
+      </div>
+      <canvas id="fullmap-canvas" width="600" height="600"></canvas>
+    </div>
+
+    <!-- Center Crosshair & Hitmarker -->
+    <div id="crosshair">
+      <div class="ch-line ch-top"></div>
+      <div class="ch-line ch-bottom"></div>
+      <div class="ch-line ch-left"></div>
+      <div class="ch-line ch-right"></div>
+      <div class="ch-dot"></div>
+    </div>
+    <div id="hitmarker" class="hidden">
+      <div class="hm-line hm-tl"></div>
+      <div class="hm-line hm-tr"></div>
+      <div class="hm-line hm-bl"></div>
+      <div class="hm-line hm-br"></div>
+    </div>
+
+    <!-- Center Banner, Interact, Revive, Reload -->
+    <div id="center-banner" class="hidden"></div>
+
+    <div id="interact-prompt" class="hidden">
+      <span class="interact-key" id="interact-key">F</span>
+      <span id="interact-text">상호작용</span>
+    </div>
+
+    <div id="revive-bar-wrap" class="hidden">
+      <div class="revive-text" id="revive-text">아군 부활 중... 0.0 / 7.0s</div>
+      <div class="reload-track revive-track"><div id="revive-fill"></div></div>
+    </div>
+
+    <div id="reload-bar-wrap" class="hidden">
+      <div class="reload-text" id="reload-text">RELOADING...</div>
+      <div class="reload-track"><div id="reload-fill"></div></div>
+    </div>
+
+    <!-- Bottom-Left: Health, Armor, Stamina, Stance & Lean -->
+    <div class="hud-bottom-left">
+      <div class="hp-panel">
+        <div class="hp-header">
+          <span class="hp-label">HP / ARMOR</span>
+          <span class="hp-num">
+            <span id="hud-hp">100</span>
+            <span class="armor-num" id="hud-armor">+25</span>
+          </span>
+        </div>
+        <div class="bar-track">
+          <div class="bar-fill hp-fill" id="hud-hp-bar" style="width: 100%"></div>
+        </div>
+        <div class="bar-track armor-track">
+          <div class="bar-fill armor-fill" id="hud-armor-bar" style="width: 25%"></div>
+        </div>
+        <div class="stamina-row">
+          <span class="stamina-label">STAMINA</span>
+          <div class="bar-track small">
+            <div class="bar-fill stamina-fill" id="hud-stamina-bar" style="width: 100%"></div>
+          </div>
+        </div>
+        <div class="stance-row">
+          <span class="stance-indicator" id="hud-stance">STAND</span>
+          <span class="nvg-tag" id="hud-nvg">NVG OFF [N]</span>
+        </div>
+        <div class="adren-tag hidden" id="hud-adren-tag">⚡ ADRENALINE</div>
+      </div>
+    </div>
+
+    <!-- Bottom-Right: Weapons, Grenades & Ammo -->
+    <div class="hud-bottom-right">
+      <div class="throwable-bar">
+        <div class="throw-item"><span>[G]</span> 수류탄 <strong id="hud-frag">2</strong></div>
+        <div class="throw-item"><span>[T]</span> 연막탄 <strong id="hud-smoke">2</strong></div>
+        <div class="throw-item"><span>[H]</span> 구급 <strong id="hud-medkit">1</strong></div>
+        <div class="throw-item"><span>[J]</span> 방탄판 <strong id="hud-plate">0</strong></div>
+        <div class="throw-item"><span>[K]</span> 아드레날린 <strong id="hud-adren">0</strong></div>
+        <div class="throw-item"><span>[X]</span> 공습 <strong id="hud-airstrike">0</strong></div>
+      </div>
+      <div class="weapon-slots">
+        <div class="slot active" data-slot="0">
+          <span class="slot-key">1</span>
+          <span class="slot-name" id="slot-0-name">M4A1</span>
+          <span class="slot-optic" id="slot-0-optic">RED DOT</span>
+        </div>
+        <div class="slot" data-slot="1">
+          <span class="slot-key">2</span>
+          <span class="slot-name" id="slot-1-name">AR-15</span>
+          <span class="slot-optic" id="slot-1-optic">6x SCOPE</span>
+        </div>
+        <div class="slot" data-slot="2">
+          <span class="slot-key">3</span>
+          <span class="slot-name" id="slot-2-name">P320</span>
+          <span class="slot-optic" id="slot-2-optic">RED DOT</span>
+        </div>
+        <div class="slot slot-hammer" data-slot="3" id="slot-supply">
+          <span class="slot-key">4</span>
+          <span class="slot-name" id="slot-supply-name">망치</span>
+          <span class="slot-optic" id="slot-supply-optic">건설 · 고정</span>
+        </div>
+      </div>
+      <div class="ammo-panel">
+        <div class="weapon-title-row">
+          <span class="weapon-cat-badge" id="hud-weapon-cat">AR · 돌격소총</span>
+          <span id="hud-weapon-name">M4A1 CARBINE</span>
+          <span class="firemode-badge" id="hud-firemode">연발 AUTO</span>
+        </div>
+        <div class="optic-subtitle" id="hud-optic-name">1x Round Reflex Red Dot · 5.56mm</div>
+        <div class="ammo-count-row">
+          <span class="ammo-mag" id="hud-ammo-mag">30</span>
+          <span class="ammo-sep">/</span>
+          <span class="ammo-reserve" id="hud-ammo-reserve">150</span>
+          <span class="ammo-bag" id="hud-ammo-bag"></span>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Supply crate selection (F at a landed crate) -->
+  <div id="supply-screen" class="hidden">
+    <div class="inv-panel supply-panel">
+      <div class="inv-header">
+        <div>
+          <div class="badge">SUPPLY DROP // 보급 상자</div>
+          <div class="inv-capacity">원하는 물품만 골라 가져가세요. 남은 물품은 상자에 그대로 남습니다.</div>
+          <div class="inv-capacity" id="supply-status"></div>
+        </div>
+        <button class="secondary-btn" id="btn-supply-close">닫기 [F / Esc]</button>
+      </div>
+      <div id="supply-list" class="supply-grid"></div>
+      <p class="hint-text">총기는 1·2번(주무기) 또는 3번(권총) 칸에 장착되며, 들고 있던 총기는 가방(최대 3정)으로 이동합니다. 상자에서 5m 이상 멀어지면 자동으로 닫힙니다.</p>
+    </div>
+  </div>
+
+  <!-- Inventory Bag (Tab / I) -->
+  <div id="inventory-screen" class="hidden">
+    <div class="inv-panel">
+      <div class="inv-header">
+        <div>
+          <div class="badge">TACTICAL BACKPACK // 가방</div>
+          <div class="inv-capacity" id="inv-capacity"></div>
+        </div>
+        <button class="secondary-btn" id="btn-inv-close">닫기 [Tab]</button>
+      </div>
+      <div class="inv-grid">
+        <section class="inv-operator">
+          <h3>나의 모습</h3>
+          <canvas id="inv-portrait" width="240" height="320"></canvas>
+          <div id="inv-op-stats"></div>
+        </section>
+        <section>
+          <h3>장착 무기</h3>
+          <div id="inv-equipped" class="inv-list"></div>
+        </section>
+        <section>
+          <h3>가방 무기 보관함 (최대 3)</h3>
+          <div id="inv-stored" class="inv-list"></div>
+        </section>
+        <section>
+          <h3>소모품</h3>
+          <div id="inv-consumables" class="inv-list"></div>
+          <h3>탄약 (재장전 시 자동 사용)</h3>
+          <div id="inv-ammo" class="inv-list"></div>
+        </section>
+      </div>
+      <p class="hint-text">가방이 열려 있어도 전투는 계속됩니다. 이동(WASD)은 가능하며 사격·조준은 불가합니다.</p>
+    </div>
+  </div>
+
+  <!-- Start Screen -->
+  <div id="start-screen" class="overlay">
+    <div class="modal-card">
+      <div class="badge">URBAN COMBAT SIMULATION // 4x EXPANDED SECTOR</div>
+      <h1>URBAN OPS : 시가전</h1>
+      <p class="subtitle">최대 25층 고층 빌딩과 쇼핑몰·대형마트·물류창고·학교까지 모든 건물에 진입 가능한 밀집 시가전. 전차·장갑차·트럭·차량 엄폐물 사이에서 <strong>5분마다 낮/밤이 교차</strong>하며(노을·여명 전환), 쉴 새 없이 기동하는 AKM 및 SVD 저격수 대군에 맞서 항상 당신을 따르고 쓰러지면 소생시켜 주는 미군 특수부대 분대원 4명과 함께 생존하십시오. <code>M</code> 전체 지도 · <code>P</code> 키 가이드.</p>
+
+      <div class="mode-grid">
+        <button class="mode-card story" data-mode="story" style="--mc:#e11d48">
+          <span class="mode-tag">STORY · 20~30분</span>
+          <strong>잿빛 새벽</strong>
+          <span>흑요석의 EMP 폭탄 「프로메테우스」 기폭까지 35분. 6개의 장, 인질 구출, 보스전, 결과에 따라 달라지는 엔딩.</span>
+        </button>
+        <button class="mode-card online" data-mode="online" style="--mc:#22c55e">
+          <span class="mode-tag">ONLINE · 최대 8명</span>
+          <strong>온라인 협동</strong>
+          <span>방 코드로 친구들과 같은 방에 모여 채팅하며 시가전·좀비·외계인 모드를 함께 플레이.</span>
+        </button>
+        <button class="mode-card selected" data-mode="ops" style="--mc:#f59e0b">
+          <span class="mode-tag">CAMPAIGN</span>
+          <strong>시가전 작전</strong>
+          <span>AKM 소총수 · SVD 저격수 · RPG 대전차병 웨이브. 분대원 4명과 함께 생존.</span>
+        </button>
+        <button class="mode-card" data-mode="zombie" style="--mc:#84cc16">
+          <span class="mode-tag">SURVIVAL</span>
+          <strong>좀비 아포칼립스</strong>
+          <span>분대 없이 홀로 생존. 짙은 안개 속 야간, 느린 좀비 · 질주 좀비 · 거대 브루트 대군. 머리를 노려라.</span>
+        </button>
+        <button class="mode-card" data-mode="alien" style="--mc:#22d3ee">
+          <span class="mode-tag">INVASION</span>
+          <strong>외계인 침공</strong>
+          <span>모함에서 강하하는 플라즈마 전투병 · 위장 추적자 · 비행 드론. 5웨이브마다 보스.</span>
+        </button>
+        <button class="mode-card" data-mode="range" style="--mc:#38bdf8">
+          <span class="mode-tag">TRAINING</span>
+          <strong>사격장</strong>
+          <span>7m~300m 레인 · 강철/종이/포퍼/이동 표적. 기관총·미니건 포함 모든 총기 무한 탄약.</span>
+        </button>
+      </div>
+
+      <div class="diff-row">
+        <span class="diff-label">난이도</span>
+        <button class="diff-btn" data-diff="easy" title="적 체력·피해·명중률·수 감소">쉬움</button>
+        <button class="diff-btn selected" data-diff="normal" title="기본 밸런스">보통</button>
+        <button class="diff-btn" data-diff="hard" title="적이 더 단단하고 정확하며 많음">어려움</button>
+        <button class="diff-btn" data-diff="real" title="적도 나도 몇 발이면 쓰러지는 현실적 피해">현실</button>
+      </div>
+
+      <div class="loadout-grid">
+        <div class="loadout-item">
+          <div class="slot-tag">기본 무장 & 랜덤 드롭 15종+</div>
+          <h3>M4A1 · AR-15 · P320 + 드롭 총기</h3>
+          <p>맵 전역에 <strong>SCAR(1-4x), PSG-1(3-12x), M24(4-14x), 샤이텍(5-25x), UMP45, M16(1-4x), UZI, Glock19, SKS(1.5-6x), VSS(1-4x), AKM, MPX(1-3x), M249, HK416, Mk14(2-9x), 바렛 M82(6-20x), 베넬리 M4 산탄총, MP5, 벡터, 데저트이글, M1911</strong>이 랜덤 스폰. 총은 <strong>최대 3정</strong>(1·2번 주무기, 3번은 권총 전용)이며, 보급 상자에서는 원하는 물품만 골라 가져갈 수 있습니다. 적 중에는 <strong>RPG-7D 대전차병</strong>도 있습니다. <strong>모든 스코프는 배율 조절 가능</strong>(조준 중 휠/Z 드래그). 총기마다 고유 외형과 분류 색상(AR 파랑·DMR 보라·SR 빨강·SMG 초록·LMG 주황)으로 구별됩니다. <code>Tab</code> 가방에 무기 3정·구급상자·방탄판·탄약 보관.</p>
+        </div>
+        <div class="loadout-item">
+          <div class="slot-tag">신규 기관총 & 보급</div>
+          <h3>PKM · M240B · M60 · MG3 · RPK · M134</h3>
+          <p>수송기가 투하하는 <strong>중화기 보급</strong>에서 기관총과 <strong>M134 미니건</strong>(회전 예열 필요) 획득. 신규 보급품: <code>K</code> 아드레날린, <code>X</code> 공습 요청기, 탄약 보급 상자. <strong>반동 억제 없음</strong> — 총구가 들린 만큼 직접 끌어내려야 합니다.</p>
+        </div>
+        <div class="loadout-item">
+          <div class="slot-tag">특수부대 분대 (4인)</div>
+          <h3>무기 교환 & 상호 소생</h3>
+          <p>검은색 전투복의 미군 특수부대 팀원이 같은 총기로 교전하며 <code>V</code>키로 팀원과 무기를 교환할 수 있습니다. 팀원 사망 시 <code>F</code> 7초 부활, 플레이어 사망 시 팀원이 <strong>7초 후 체력 30</strong>으로 소생합니다. 다친 팀원은 체력이 낮아지면 <strong>스스로 구급상자로 치료</strong>합니다.</p>
+        </div>
+      </div>
+
+      <button id="btn-start" class="primary-btn">작전 개시 (CLICK TO DEPLOY)</button>
+      <p class="hint-text">모드를 선택한 뒤 시작하세요 (카드 더블클릭 시 바로 시작). 클릭 시 마우스 포인터가 잠깁니다.</p>
+    </div>
+  </div>
+
+  <!-- Pause Screen -->
+  <div id="pause-screen" class="overlay hidden">
+    <div class="modal-card compact">
+      <h2>작전 일시정지</h2>
+      <div class="settings-list">
+        <label class="setting-row">
+          <span>마우스 감도 (<span id="sens-val">1.0</span>)</span>
+          <input type="range" id="opt-sens" min="0.2" max="2.5" step="0.1" value="1.0" />
+        </label>
+        <label class="setting-row">
+          <span>효과음 볼륨 (<span id="vol-val">70%</span>)</span>
+          <input type="range" id="opt-vol" min="0" max="1" step="0.05" value="0.7" />
+        </label>
+        <label class="setting-row checkbox-row">
+          <span>우클릭 조준 방식: 토글(켜기/끄기)</span>
+          <input type="checkbox" id="opt-ads-toggle" />
+        </label>
+        <label class="setting-row checkbox-row">
+          <span>고품질 그래픽 (블룸 · 컬러그레이딩 · 필름 효과)</span>
+          <input type="checkbox" id="opt-postfx" checked />
+        </label>
+      </div>
+      <div class="btn-row">
+        <button id="btn-resume" class="primary-btn">전투 재개</button>
+        <button id="btn-restart" class="secondary-btn">작전 재시작</button>
+        <button id="btn-menu" class="secondary-btn">메인 메뉴 (모드 선택)</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Game Over Screen -->
+  <div id="gameover-screen" class="overlay hidden">
+    <div class="modal-card compact">
+      <div class="badge danger">SQUAD WIPED // 작전 실패</div>
+      <h2 id="go-title">전 분대 전사</h2>
+      <p id="go-reason" class="go-reason hidden"></p>
+      <div class="stats-summary">
+        <div><span>도달 웨이브</span><strong id="go-wave">1</strong></div>
+        <div><span>처치한 적</span><strong id="go-kills">0</strong></div>
+        <div><span>헤드샷</span><strong id="go-headshots">0</strong></div>
+        <div><span>최종 점수</span><strong id="go-score">0</strong></div>
+      </div>
+      <button id="btn-checkpoint" class="primary-btn hidden" style="margin-bottom:8px">체크포인트에서 재도전 (현재 장 처음부터)</button>
+      <button id="btn-retry" class="primary-btn">다시 출격하기</button>
+      <button id="btn-go-menu" class="secondary-btn" style="margin-top:8px">메인 메뉴 (모드 선택)</button>
+    </div>
+  </div>
+
+  <!-- 온라인 로비 -->
+  <div id="lobby-screen" class="overlay hidden">
+    <div class="modal-card lobby-card">
+      <div class="lobby-head">
+        <div class="badge">ONLINE CO-OP // 온라인 협동</div>
+        <button class="secondary-btn" id="btn-lobby-close">닫기</button>
+      </div>
+      <div id="lobby-step1">
+        <h2>방 만들기 · 참가하기</h2>
+        <label class="lobby-field"><span>닉네임</span><input id="lobby-name" maxlength="14" placeholder="예: 리퍼" autocomplete="off" /></label>
+        <div class="lobby-cols">
+          <div class="lobby-box">
+            <h3>방 만들기</h3>
+            <p>방장이 되어 방 코드를 친구에게 알려 주세요. 적 AI는 방장 컴퓨터에서 계산됩니다.</p>
+            <button class="primary-btn" id="btn-lobby-create">방 만들기 (코드 생성)</button>
+          </div>
+          <div class="lobby-box">
+            <h3>코드로 참가</h3>
+            <input id="lobby-code-input" maxlength="6" placeholder="방 코드 6자리" autocomplete="off" />
+            <button class="secondary-btn" id="btn-lobby-join">참가하기</button>
+          </div>
+        </div>
+        <p id="lobby-status" class="lobby-status"></p>
+        <p class="hint-text">브라우저끼리 직접 연결(P2P)합니다. 처음 연결할 때만 공개 PeerJS 중계 서버를 사용합니다.</p>
+      </div>
+      <div id="lobby-step2" class="hidden">
+        <div class="lobby-code-row">
+          <span>방 코드</span><strong id="lobby-code">------</strong>
+          <button class="secondary-btn" id="btn-lobby-copy">코드 복사</button>
+        </div>
+        <div class="lobby-cols">
+          <div class="lobby-box">
+            <h3>참가자</h3>
+            <div id="lobby-players"></div>
+            <label class="lobby-field"><span>모드</span>
+              <select id="lobby-mode"><option value="ops">시가전 작전</option><option value="zombie" selected>좀비 아포칼립스</option><option value="alien">외계인 침공</option></select></label>
+            <label class="lobby-field"><span>난이도</span>
+              <select id="lobby-diff"><option value="easy">쉬움</option><option value="normal" selected>보통</option><option value="hard">어려움</option><option value="real">현실</option></select></label>
+          </div>
+          <div class="lobby-box lobby-chat">
+            <h3>채팅</h3>
+            <div id="lobby-chat-log" class="chat-log"></div>
+            <input id="lobby-chat-input" maxlength="160" placeholder="메시지 입력 후 Enter" autocomplete="off" />
+          </div>
+        </div>
+        <button class="primary-btn" id="btn-lobby-start">게임 시작 (방 전체)</button>
+        <p id="lobby-wait" class="hint-text hidden">방장이 게임을 시작하길 기다리는 중…</p>
+        <button class="secondary-btn" id="btn-lobby-leave" style="margin-top:8px">방 나가기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 스토리 브리핑 -->
+  <div id="story-screen" class="overlay hidden">
+    <div class="modal-card story-card">
+      <div class="badge danger">TOP SECRET // TF-REAPER 작전 브리핑</div>
+      <h1>작전명: 잿빛 새벽</h1>
+      <div class="story-sub">OPERATION ASHEN DAWN · 2031.11 · 그레이포트 04:25</div>
+      <div id="story-intro" class="story-intro"></div>
+      <ol class="story-steps">
+        <li>강하 지점에서 교두보 확보</li>
+        <li>흑요석 정보 단말기 3곳 해킹</li>
+        <li>학교 인질 구출 및 구조 헬기 도착까지 방어</li>
+        <li>대공포 2문 폭파 → 공습 지원 확보</li>
+        <li>물류창고의 프로메테우스 해제 · 카르프 대령 제거</li>
+        <li>새벽, 탈출 헬기로 귀환</li>
+      </ol>
+      <p class="hint-text" id="story-diff"></p>
+      <button id="btn-story-go" class="primary-btn">작전 개시 (CLICK TO DEPLOY)</button>
+      <p class="hint-text">쓰러지면 현재 장의 처음부터 다시 도전할 수 있습니다. 엔딩은 인질과 분대원의 생존 여부에 따라 달라집니다.</p>
+    </div>
+  </div>
+
+  <!-- 엔딩 -->
+  <div id="ending-screen" class="overlay hidden">
+    <div class="ending-card">
+      <div class="badge">MISSION COMPLETE // 작전 종료</div>
+      <h1 id="ending-title">엔딩</h1>
+      <div id="ending-story" class="ending-story"></div>
+      <div id="ending-stats" class="ending-stats"></div>
+      <div class="ending-credits">
+        <div>URBAN OPS : 잿빛 새벽</div>
+        <div>TF-리퍼 · 알파-1 · 브라보-2 · 찰리-3 · 델타-4</div>
+        <div class="the-end">THE END</div>
+      </div>
+      <div class="btn-row">
+        <button id="btn-ending-again" class="primary-btn">스토리 다시 하기</button>
+        <button id="btn-ending-menu" class="secondary-btn">메인 메뉴</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="flash-white" class="hidden"></div>
+
+  <!-- 스토리 해킹: 파이썬 코드 오류 수정 -->
+  <div id="hack-screen" class="hidden">
+    <div class="hack-panel">
+      <div class="hack-head">
+        <div>
+          <div class="badge" id="hack-label">흑요석 방화벽 우회</div>
+          <div class="hack-title" id="hack-title">퍼즐</div>
+          <div class="hack-goal">목표: <span id="hack-goal"></span></div>
+        </div>
+        <button class="secondary-btn" id="btn-hack-close">닫기 [Esc]</button>
+      </div>
+      <p class="hack-help">아래 파이썬 코드에는 <b>틀린 줄이 딱 하나</b> 있습니다. 그 줄을 직접 고친 뒤 <b>실행</b>하세요. 공백·따옴표 모양은 상관없습니다. (해킹 중에도 전투는 계속되니 서두르세요!)</p>
+      <div class="hack-editor">
+        <pre id="hack-gutter" class="hack-gutter">1</pre>
+        <textarea id="hack-code" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+      </div>
+      <pre id="hack-console" class="hack-console"></pre>
+      <div class="hack-hint" id="hack-hint"></div>
+      <div class="hack-btns">
+        <button class="primary-btn" id="btn-hack-run">▶ 실행 (Ctrl+Enter)</button>
+        <button class="secondary-btn" id="btn-hack-hint">힌트</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Training range armory (Tab in range mode) -->
+  <div id="armory-screen" class="hidden">
+    <div class="inv-panel armory-panel">
+      <div class="inv-header">
+        <div>
+          <div class="badge">ARMORY // 사격장 무기고</div>
+          <div class="inv-capacity">클릭하면 즉시 장착됩니다 (주무기 → 1·2번 중 현재 칸, 권총 → 3번 칸). 탄약 무한.</div>
+        </div>
+        <button class="secondary-btn" id="btn-armory-close">닫기 [Tab]</button>
+      </div>
+      <div id="armory-list"></div>
+    </div>
+  </div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <!-- 후처리 (블룸 · 컬러 그레이딩) — 불러오지 못하면 기본 렌더링으로 자동 대체 -->
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/CopyShader.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/LuminosityHighPassShader.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/EffectComposer.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/RenderPass.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/ShaderPass.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/UnrealBloomPass.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/weapons.js"></script>
+  <script src="js/map.js"></script>
+  <script src="js/throwables.js"></script>
+  <script src="js/enemy.js"></script>
+  <script src="js/allies.js"></script>
+  <script src="js/supply.js"></script>
+  <script src="js/range.js"></script>
+  <script src="js/postfx.js"></script>
+  <script src="js/thumbs.js"></script>
+  <script src="js/campaign.js"></script>
+  <script src="js/builder.js"></script>
+  <script src="js/scope.js"></script>
+  <!-- 온라인 협동: WebRTC P2P 연결 라이브러리 -->
+  <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script src="js/net.js"></script>
+  <script src="js/game.js"></script>
+</body>
+</html>

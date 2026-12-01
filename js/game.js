@@ -1,0 +1,3663 @@
+window.UrbanFPS = window.UrbanFPS || {};
+
+(function () {
+  const {
+    AudioEngine, UrbanMap, WeaponController, ThrowableManager,
+    EnemyManager, AllyManager, SupplyManager, RangeManager, PostFX,
+    WEAPON_CATALOG, AMMO_LABELS, WEAPON_CATEGORIES, SUPPLY_TYPES
+  } = window.UrbanFPS;
+
+  // 인벤토리(가방) 용량
+  const BAG_LIMITS = { weapons: 3, medkits: 5, plates: 3, frag: 6, smoke: 6, adrenaline: 3, airstrike: 2, ammoPerType: 360 };
+  // 탄약 박스 1개당 탄 수
+  const AMMO_BOX_ROUNDS = { '5.56mm': 60, '7.62x51mm': 40, '7.62x39mm': 60, '9mm': 64, '.45ACP': 50, '9x39mm': 40, '.408': 14, '12ga': 21, '.50AE': 21, '.50BMG': 10, '7.62x54R': 50 };
+
+  // 낮/밤 전환 주기 (초) — 웨이브와 무관하게 5분마다 전환
+  const DAY_NIGHT_PERIOD = 300;
+
+  const MODES = {
+    story: { name: '스토리 작전: 잿빛 새벽', hostiles: 'OBSIDIAN PMC (흑요석)', start: '작전명: 잿빛 새벽', loadout: ['m4a1', 'ar15', 'p320'] },
+    ops: { name: '시가전 작전', hostiles: 'HOSTILES (AKM/SVD/RPG)', start: '시가전 작전 개시', loadout: ['m4a1', 'ar15', 'p320'] },
+    zombie: { name: '좀비 아포칼립스', hostiles: 'INFECTED (좀비)', start: '감염자 무리 접근 중 — 머리를 노려라', loadout: ['m4a1', 'benelli', 'p320'] },
+    alien: { name: '외계인 침공', hostiles: 'INVADERS (외계인)', start: '외계 함대 강하 — 지구를 지켜라', loadout: ['scar', 'ar15', 'p320'] },
+    range: { name: '사격장', hostiles: 'TARGETS', start: '사격장 — 모든 총기 시험 사격', loadout: ['m4a1', 'm240', 'p320'] }
+  };
+
+  // 난이도: 적 체력 · 적이 주는 피해 · 명중률 · 적 수 · 이동 속도
+  const DIFFICULTIES = {
+    easy: { name: '쉬움', hp: 0.7, dmg: 0.55, acc: 0.7, count: 0.7, speed: 0.85 },
+    normal: { name: '보통', hp: 1, dmg: 1, acc: 1, count: 1, speed: 1 },
+    hard: { name: '어려움', hp: 1.3, dmg: 1.4, acc: 1.2, count: 1.25, speed: 1.1 },
+    real: { name: '현실', hp: 0.8, dmg: 2.2, acc: 1.25, count: 1.1, speed: 1.1 }
+  };
+
+  function createEmptyBag() {
+    const ammo = {};
+    for (const k of Object.keys(AMMO_LABELS)) ammo[k] = 0;
+    return { weapons: [], medkits: 1, plates: 0, adrenaline: 0, airstrike: 0, ammo };
+  }
+
+  class UrbanFPSGame {
+    constructor() {
+      this.container = document.getElementById('game-container');
+      this.audio = new AudioEngine();
+
+      this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      this.renderer.setSize(window.innerWidth, window.innerHeight);
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      this.renderer.shadowMap.enabled = true;
+      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      this.container.appendChild(this.renderer.domElement);
+
+      this.scene = new THREE.Scene();
+      this.camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.05, 650);
+      this.camera.rotation.order = 'YXZ';
+      this.scene.add(this.camera);
+
+      this.map = new UrbanMap(this.scene);
+      window.UrbanFPS.weaponEnvMap = window.UrbanFPS.createWeaponEnvMap(this.renderer);
+      this.weapons = new WeaponController(this.camera, this.audio);
+      this.throwables = new ThrowableManager(this.scene, this.map, this.audio);
+      this.enemyManager = new EnemyManager(this.scene, this.map, this.audio);
+      this.allyManager = new AllyManager(this.scene, this.map, this.audio);
+      this.allyManager.faceBuilder = this.enemyManager; // 아군 얼굴도 같은 얼굴 생성기 사용
+      this.allyManager.onAllyEvent = (type, ally, by) => {
+        if (type === 'selfheal') this._addKillfeed(`[${ally.name}] 자가 치료 (HP ${Math.ceil(ally.hp)})`, 'ally');
+        else if (type === 'revived') this._addKillfeed(`[분대] ${by.name}이(가) ${ally.name} 소생 완료`, 'ally');
+      };
+      this.supplyManager = new SupplyManager(this.scene, this.map, this.audio);
+      this.range = new RangeManager(this.scene, this.map, this.audio);
+      this.campaign = new window.UrbanFPS.Campaign(this);
+      this.builder = new window.UrbanFPS.BuildManager(this);
+      // 온라인 협동: 네트워크 관리자 + 동기화 고리
+      this.net = new window.UrbanFPS.NetManager(this);
+      this.enemyManager.onPuppetHit = (e, dmg, hit) => this.net.sendHit(e, dmg, hit);
+      this.enemyManager.onKilled = (e, hit) => { if (this.net.inGame && this.net.isHost) this.net.sendKill(e, hit); };
+      this.enemyManager.onFx = (fx) => { if (this.net.inGame && this.net.isHost) this.net.sendFx(fx); };
+      this.builder.onBuilt = (sid, ti, pl) => { if (this.net.inGame) this.net.broadcast({ t: 'build', sid, ti, pl }); };
+      this.builder.onRemoved = (sid) => { if (this.net.inGame) this.net.broadcast({ t: 'unbuild', sid }); };
+      this.builder.onDamaged = (sid, hp) => { if (this.net.inGame && this.net.isHost) this.net.broadcast({ t: 'sdmg', sid, hp: Math.round(hp) }); };
+      // RPG 직격 1발 ≈ 내구도 45 (모래주머니 3발 · 바리케이드 2발 · 콘크리트 5발 · 진지 4발)
+      this.enemyManager.onStructureBlast = (pos, radius) => this.builder.applyBlast(pos, radius * 0.75, 45);
+      this.playerKills = 0;
+      this.playerHeadshots = 0;
+      this.postfx = new PostFX(this.renderer, this.scene, this.camera);
+      this.mode = 'ops';
+      this.selectedMode = 'ops';
+      this.difficulty = 'normal';
+      try { const d = localStorage.getItem('urbanops-difficulty'); if (d && DIFFICULTIES[d]) this.difficulty = d; } catch (e) { /* 저장소 사용 불가 */ }
+      this.diff = DIFFICULTIES[this.difficulty];
+      this.thumbs = new window.UrbanFPS.Thumbnailer(this.renderer, this.enemyManager);
+      this.exhausted = false;
+      this.eyeCur = 1.72;
+      this.healTarget = null;
+      this.healProgress = 0;
+      this.rallyMarker = null;
+
+      // 폭발 시 화면 흔들림
+      const onBoom = (pos, scale = 1) => {
+        const d = pos.distanceTo(this.playerPos);
+        this.shake = Math.max(this.shake, Math.min(1.2, (scale * 14) / (d + 4)));
+      };
+      this.throwables.onExplosion = onBoom;
+      this.enemyManager.onExplosion = onBoom;
+
+      this.shake = 0;
+      this.hitPulse = 0;
+      this.casings = [];
+      this.casingGeo = new THREE.CylinderGeometry(0.0055, 0.0055, 0.028, 6);
+      this.casingGeoShell = new THREE.CylinderGeometry(0.01, 0.01, 0.06, 8);
+      this.casingMat = new THREE.MeshStandardMaterial({ color: 0xc89b3c, roughness: 0.3, metalness: 0.9 });
+      this.shellMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.5, metalness: 0.2 });
+      this.dustGeo = new THREE.SphereGeometry(0.12, 6, 5);
+      this.airstrikes = [];
+      this.adrenalineTimer = 0;
+      this.sprayCount = 0;
+      this.sprayTimer = 0;
+      this.playerDead = false;
+      this.deathCam = null;
+      this.downAnim = 0;
+      this.landDip = 0;
+      this.headBob = 0;
+      this.mothership = null;
+
+      this.particles = [];
+      this.playerTracers = [];
+      this.decals = [];
+      this.raycaster = new THREE.Raycaster();
+
+      // Player state
+      const SP = window.UrbanFPS.PLAYER_SPAWN;
+      this.playerPos = new THREE.Vector3(SP.x, 1.72, SP.z);
+      this.velocityY = 0;
+      this.isGrounded = true;
+      this.stance = 'stand'; // 'stand' | 'crouch' | 'prone'
+      this.leanValue = 0; // -1 left .. +1 right
+      this.yaw = 0;
+      this.pitch = 0;
+      this.recoilOffsetPitch = 0;
+      this.recoilOffsetYaw = 0;
+      this.hp = 100;
+      this.armor = 25;
+      this.stamina = 100;
+      this.fragCount = 2;
+      this.smokeCount = 2;
+      this.nvgOn = false;
+      this.visionMode = 'off';
+      this.footstepTimer = 0;
+      this.scopeSwayPhase = 0;
+
+      // Inventory bag
+      this.bag = createEmptyBag();
+      this.weapons.ammoPool = this.bag.ammo;
+      this.inventoryOpen = false;
+      this.supplyCrate = null;
+      this.healCooldown = 0;
+      this.dayNightTimer = DAY_NIGHT_PERIOD;
+      this.fullMapOpen = false;
+      this.fullMapStatic = null;
+
+      // Mounted M2 Browning & Player Downed state
+      this.mountedM2 = null;
+      this.playerDowned = false;
+      this.playerDownedTimer = 0;
+
+      // Match state
+      this.state = 'menu';
+      this.wave = 1;
+      this.score = 0;
+      this.kills = 0;
+      this.headshots = 0;
+      this.wavePauseTimer = 0;
+      this.elapsedTime = 0;
+
+      // Input & Settings
+      this.keys = {};
+      this.mouseDownLeft = false;
+      this.mouseDownMiddle = false;
+      this.justPressedLeft = false;
+      this.justPressedInteract = false;
+      this.justPressedAllySwap = false;
+      this.mouseSens = 1.0;
+      this.adsToggleMode = false;
+
+      this.dom = {
+        hud: document.getElementById('hud'),
+        startScreen: document.getElementById('start-screen'),
+        pauseScreen: document.getElementById('pause-screen'),
+        gameoverScreen: document.getElementById('gameover-screen'),
+        nvgOverlay: document.getElementById('nvg-overlay'),
+        smokeVignette: document.getElementById('smoke-vignette'),
+        scopeOverlay: document.getElementById('scope-overlay'),
+        scopeZoomBadge: document.getElementById('scope-zoom-badge'),
+        scopeHint: document.getElementById('scope-hint'),
+        downedOverlay: document.getElementById('downed-overlay'),
+        downedSub: document.getElementById('downed-sub'),
+        downedReviveFill: document.getElementById('downed-revive-fill'),
+        downedTimer: document.getElementById('downed-timer'),
+        crosshair: document.getElementById('crosshair'),
+        hitmarker: document.getElementById('hitmarker'),
+        damageVignette: document.getElementById('damage-vignette'),
+        hitTint: document.getElementById('hit-tint'),
+        hitDir: document.getElementById('hit-dir'),
+        lowhpVignette: document.getElementById('lowhp-vignette'),
+        scopeReticle: document.getElementById('scope-reticle'),
+        scopeShadow: document.getElementById('scope-shadow'),
+        scopeBreath: document.getElementById('scope-breath'),
+        scopeBreathFill: document.getElementById('scope-breath-fill'),
+        scopeBreathLabel: document.getElementById('scope-breath-label'),
+        damageIndicators: document.getElementById('damage-indicators'),
+        centerBanner: document.getElementById('center-banner'),
+        interactPrompt: document.getElementById('interact-prompt'),
+        interactKey: document.getElementById('interact-key'),
+        interactText: document.getElementById('interact-text'),
+        reviveWrap: document.getElementById('revive-bar-wrap'),
+        reviveText: document.getElementById('revive-text'),
+        reviveFill: document.getElementById('revive-fill'),
+        reloadWrap: document.getElementById('reload-bar-wrap'),
+        reloadFill: document.getElementById('reload-fill'),
+        killfeed: document.getElementById('killfeed'),
+        minimap: document.getElementById('minimap'),
+        squadList: document.getElementById('squad-list'),
+        hp: document.getElementById('hud-hp'),
+        armor: document.getElementById('hud-armor'),
+        hpBar: document.getElementById('hud-hp-bar'),
+        armorBar: document.getElementById('hud-armor-bar'),
+        staminaBar: document.getElementById('hud-stamina-bar'),
+        stance: document.getElementById('hud-stance'),
+        nvgTag: document.getElementById('hud-nvg'),
+        timeOfDay: document.getElementById('hud-timeofday'),
+        wave: document.getElementById('hud-wave'),
+        enemies: document.getElementById('hud-enemies'),
+        supplyTimer: document.getElementById('hud-supply-timer'),
+        score: document.getElementById('hud-score'),
+        kills: document.getElementById('hud-kills'),
+        frag: document.getElementById('hud-frag'),
+        smoke: document.getElementById('hud-smoke'),
+        weaponName: document.getElementById('hud-weapon-name'),
+        opticName: document.getElementById('hud-optic-name'),
+        fireMode: document.getElementById('hud-firemode'),
+        ammoMag: document.getElementById('hud-ammo-mag'),
+        ammoReserve: document.getElementById('hud-ammo-reserve'),
+        slotSupply: document.getElementById('slot-supply'),
+        slotSupplyName: document.getElementById('slot-supply-name'),
+        slotSupplyOptic: document.getElementById('slot-supply-optic'),
+        slots: Array.from(document.querySelectorAll('.weapon-slots .slot')),
+        medkit: document.getElementById('hud-medkit'),
+        plate: document.getElementById('hud-plate'),
+        bagAmmo: document.getElementById('hud-ammo-bag'),
+        weaponCat: document.getElementById('hud-weapon-cat'),
+        dayCycle: document.getElementById('hud-daycycle'),
+        inventory: document.getElementById('inventory-screen'),
+        invEquipped: document.getElementById('inv-equipped'),
+        invStored: document.getElementById('inv-stored'),
+        invConsumables: document.getElementById('inv-consumables'),
+        invAmmo: document.getElementById('inv-ammo'),
+        invCapacity: document.getElementById('inv-capacity'),
+        keyguide: document.getElementById('keyguide'),
+        supply: document.getElementById('supply-screen'),
+        supplyList: document.getElementById('supply-list'),
+        supplyStatus: document.getElementById('supply-status'),
+        fullmap: document.getElementById('fullmap-screen'),
+        fullmapCanvas: document.getElementById('fullmap-canvas'),
+        hostilesLabel: document.getElementById('hud-hostiles-label'),
+        adren: document.getElementById('hud-adren'),
+        airstrike: document.getElementById('hud-airstrike'),
+        adrenTag: document.getElementById('hud-adren-tag'),
+        rangePanel: document.getElementById('range-panel'),
+        rangeStats: document.getElementById('range-stats'),
+        armory: document.getElementById('armory-screen'),
+        armoryList: document.getElementById('armory-list'),
+        gameoverTitle: document.getElementById('go-title')
+      };
+      this.armoryOpen = false;
+
+      this.minimapCtx = this.dom.minimap.getContext('2d');
+      this.hitmarkerTimer = 0;
+      this.damageFlashTimer = 0;
+      this.bannerTimer = 0;
+
+      this._bindEvents();
+      // 무기 사진을 유휴 시간에 미리 만들어 둠 (인벤토리 첫 오픈 시 끊김 방지)
+      const ids = Object.keys(WEAPON_CATALOG);
+      let ti = 0;
+      const warm = () => {
+        if (ti >= ids.length) return;
+        this.thumbs.weaponImage(ids[ti++]);
+        setTimeout(warm, 60);
+      };
+      setTimeout(warm, 1500);
+      this.lastTime = performance.now();
+      this._loop(this.lastTime);
+    }
+
+    _bindEvents() {
+      window.addEventListener('resize', () => {
+        this.camera.aspect = window.innerWidth / window.innerHeight;
+        this.camera.updateProjectionMatrix();
+        this.renderer.setSize(window.innerWidth, window.innerHeight);
+        this.postfx.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      // 모드 선택 카드
+      const modeCards = Array.from(document.querySelectorAll('.mode-card'));
+      const startBtn = document.getElementById('btn-start');
+      const selectMode = (m) => {
+        this.selectedMode = m;
+        modeCards.forEach((c) => c.classList.toggle('selected', c.dataset.mode === m));
+        startBtn.textContent = m === 'online' ? '온라인 방 만들기 / 참가' : `${MODES[m].name} 시작 (CLICK TO DEPLOY)`;
+      };
+      modeCards.forEach((c) => {
+        c.addEventListener('click', () => selectMode(c.dataset.mode));
+        c.addEventListener('dblclick', () => {
+          selectMode(c.dataset.mode);
+          this.audio.init();
+          if (c.dataset.mode === 'online') this.net.openLobby();
+          else this.startNewGame();
+        });
+      });
+      selectMode('ops');
+
+      // 난이도 선택
+      const diffBtns = Array.from(document.querySelectorAll('.diff-btn'));
+      const selectDiff = (d) => {
+        this.difficulty = d;
+        diffBtns.forEach((b) => b.classList.toggle('selected', b.dataset.diff === d));
+        try { localStorage.setItem('urbanops-difficulty', d); } catch (e) { /* 무시 */ }
+      };
+      diffBtns.forEach((b) => b.addEventListener('click', () => selectDiff(b.dataset.diff)));
+      selectDiff(this.difficulty);
+
+      // 전체 지도: 좌클릭 = 분대 이동 지점 지정, 우클릭 = 해제(플레이어 추종)
+      this.dom.fullmapCanvas.addEventListener('mousedown', (e) => {
+        if (!this.fullMapOpen) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.button === 2) { this._setRally(null); return; }
+        if (e.button !== 0) return;
+        const rect = this.dom.fullmapCanvas.getBoundingClientRect();
+        const cx = (e.clientX - rect.left) * (this.dom.fullmapCanvas.width / rect.width);
+        const cy = (e.clientY - rect.top) * (this.dom.fullmapCanvas.height / rect.height);
+        const T = this._fullMapTransform(this.dom.fullmapCanvas);
+        const half = this.map.mapHalfSize;
+        const wx = (cx - 18) / T.scale - half;
+        const wz = (cy - 18) / T.scale - half;
+        if (Math.abs(wx) > half || Math.abs(wz) > half) return;
+        this._setRally({ x: wx, z: wz });
+      });
+
+      startBtn.addEventListener('click', () => {
+        this.audio.init();
+        if (this.selectedMode === 'online') { this.net.openLobby(); return; }
+        this.startNewGame();
+      });
+
+      // ---------- 온라인 로비 ----------
+      const $ = (id) => document.getElementById(id);
+      $('btn-lobby-create').addEventListener('click', () => { this.audio.init(); this.net.host(); });
+      $('btn-lobby-join').addEventListener('click', () => { this.audio.init(); this.net.join($('lobby-code-input').value); });
+      $('lobby-code-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') this.net.join($('lobby-code-input').value); e.stopPropagation(); });
+      $('lobby-name').addEventListener('keydown', (e) => e.stopPropagation());
+      $('btn-lobby-leave').addEventListener('click', () => this.net.leave());
+      $('btn-lobby-close').addEventListener('click', () => this.net.closeLobby());
+      $('btn-lobby-start').addEventListener('click', () => this.net.requestStart());
+      $('btn-lobby-copy').addEventListener('click', () => {
+        const code = this.net.code || '';
+        try { navigator.clipboard.writeText(code); } catch (e) { /* 무시 */ }
+        $('btn-lobby-copy').textContent = '복사됨!';
+        setTimeout(() => { $('btn-lobby-copy').textContent = '코드 복사'; }, 1200);
+      });
+      const syncLobby = () => this.net.setLobby($('lobby-mode').value, $('lobby-diff').value);
+      $('lobby-mode').addEventListener('change', syncLobby);
+      $('lobby-diff').addEventListener('change', syncLobby);
+      $('lobby-chat-input').addEventListener('keydown', (e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') { this.net.sendChat(e.target.value); e.target.value = ''; }
+      });
+      // 게임 중 채팅 입력
+      $('chat-input').addEventListener('keydown', (e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') { this.net.sendChat(e.target.value); e.target.value = ''; this._closeChat(); }
+        else if (e.key === 'Escape') { e.target.value = ''; this._closeChat(); }
+      });
+      document.getElementById('btn-resume').addEventListener('click', () => this.resumeGame());
+      // 온라인에서는 방장만 방 전체를 다시 시작할 수 있음
+      const restart = () => {
+        if (this.net.inGame) {
+          if (this.net.isHost) this.net.requestStart();
+          else this._showBanner('방장이 다시 시작할 때까지 기다려 주세요', 1.6);
+          return;
+        }
+        this.startNewGame(this.mode);
+      };
+      document.getElementById('btn-restart').addEventListener('click', restart);
+      document.getElementById('btn-retry').addEventListener('click', restart);
+      document.getElementById('btn-menu').addEventListener('click', () => this.returnToMenu());
+      // 스토리: 브리핑 → 작전 개시 / 체크포인트 재시작 / 엔딩
+      document.getElementById('btn-story-go').addEventListener('click', () => this._beginStory());
+      document.getElementById('btn-checkpoint').addEventListener('click', () => this._retryCheckpoint());
+      document.getElementById('btn-ending-menu').addEventListener('click', () => this.returnToMenu());
+      document.getElementById('btn-ending-again').addEventListener('click', () => {
+        document.getElementById('ending-screen').classList.add('hidden');
+        this.startNewGame('story');
+      });
+      document.getElementById('btn-go-menu').addEventListener('click', () => this.returnToMenu());
+      document.getElementById('btn-armory-close').addEventListener('click', () => this.toggleArmory(false));
+      this.dom.armory.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-arm]');
+        if (btn) this._equipFromArmory(btn.dataset.arm);
+      });
+      const fxBox = document.getElementById('opt-postfx');
+      fxBox.checked = this.postfx.enabled;
+      fxBox.disabled = !this.postfx.available;
+      fxBox.addEventListener('change', (e) => this.postfx.setEnabled(e.target.checked));
+
+      const sensSlider = document.getElementById('opt-sens');
+      const sensVal = document.getElementById('sens-val');
+      sensSlider.addEventListener('input', (e) => {
+        this.mouseSens = parseFloat(e.target.value);
+        sensVal.textContent = this.mouseSens.toFixed(1);
+      });
+
+      const volSlider = document.getElementById('opt-vol');
+      const volVal = document.getElementById('vol-val');
+      volSlider.addEventListener('input', (e) => {
+        const v = parseFloat(e.target.value);
+        this.audio.setVolume(v);
+        volVal.textContent = `${Math.round(v * 100)}%`;
+      });
+
+      document.getElementById('opt-ads-toggle').addEventListener('change', (e) => {
+        this.adsToggleMode = e.target.checked;
+      });
+
+      document.addEventListener('pointerlockchange', () => {
+        const locked = document.pointerLockElement === this.renderer.domElement;
+        if (!locked && this.state === 'playing' && !this._uiOpen()) {
+          this.pauseGame();
+        }
+      });
+
+      document.getElementById('btn-inv-close').addEventListener('click', () => this.toggleInventory(false));
+      this.dom.inventory.addEventListener('click', (e) => this._onInventoryClick(e));
+      this.dom.supply.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-take]');
+        if (btn && !btn.disabled) this._takeSupplyItem(parseInt(btn.dataset.take, 10));
+      });
+      document.getElementById('btn-supply-close').addEventListener('click', () => this.closeSupply());
+
+      // 해킹 화면 버튼 · 편집기
+      document.getElementById('btn-hack-run').addEventListener('click', () => this._runHack());
+      document.getElementById('btn-hack-hint').addEventListener('click', () => this._hackHint());
+      document.getElementById('btn-hack-close').addEventListener('click', () => this.closeHack(false));
+      const hackTa = document.getElementById('hack-code');
+      hackTa.addEventListener('input', () => this._hackGutter());
+      hackTa.addEventListener('scroll', () => { document.getElementById('hack-gutter').scrollTop = hackTa.scrollTop; });
+      hackTa.addEventListener('keydown', (e) => {
+        if (e.key === 'Tab') {
+          // Tab = 공백 4칸 들여쓰기
+          e.preventDefault();
+          const s = hackTa.selectionStart;
+          hackTa.value = hackTa.value.slice(0, s) + '    ' + hackTa.value.slice(hackTa.selectionEnd);
+          hackTa.selectionStart = hackTa.selectionEnd = s + 4;
+          this._hackGutter();
+        }
+      });
+
+      document.addEventListener('keydown', (e) => {
+        // 해킹 중에는 게임 조작 대신 코드 입력 (Esc 닫기 · Ctrl+Enter 실행)
+        if (this.hackOpen) {
+          if (e.code === 'Escape') this.closeHack(false);
+          else if (e.code === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); this._runHack(); }
+          return;
+        }
+        // 온라인: Enter = 채팅 입력 (입력 중에는 게임 조작 없음)
+        if (this.chatOpen) return;
+        if (this.net.inGame && e.code === 'Enter' && this.state === 'playing' && !this._uiOpen()) {
+          e.preventDefault();
+          this._openChat();
+          return;
+        }
+        if (this.onlinePause) return;
+        if (e.code === 'Tab') e.preventDefault();
+        if (e.code === 'KeyF' && !this.keys['KeyF']) this.justPressedInteract = true;
+        if (e.code === 'KeyV' && !this.keys['KeyV']) this.justPressedAllySwap = true;
+        const wasDown = this.keys[e.code];
+        this.keys[e.code] = true;
+        if (e.code === 'KeyP' && !wasDown && this.state === 'playing') {
+          this.dom.keyguide.classList.toggle('collapsed');
+          return;
+        }
+        if (e.code === 'KeyM' && !wasDown && this.state === 'playing') {
+          this.toggleFullMap();
+          return;
+        }
+        if (this.state !== 'playing' || this.playerDowned) return;
+
+        // Supply crate selection screen: F / Esc / Tab closes
+        if (this.supplyCrate) {
+          if ((e.code === 'KeyF' || e.code === 'Escape' || e.code === 'Tab' || e.code === 'KeyI') && !wasDown) this.closeSupply();
+          return;
+        }
+
+        // 사격장: Tab = 무기고 패널
+        if (this.mode === 'range' && (e.code === 'Tab' || e.code === 'KeyI') && !wasDown) {
+          this.toggleArmory();
+          return;
+        }
+        if (this.armoryOpen) {
+          if (e.code === 'Escape') this.toggleArmory(false);
+          return;
+        }
+
+        // Inventory bag toggle (Tab / I)
+        if ((e.code === 'Tab' || e.code === 'KeyI') && !wasDown) {
+          this.toggleInventory();
+          return;
+        }
+        if (this.inventoryOpen) {
+          if (e.code === 'Escape') this.toggleInventory(false);
+          return;
+        }
+
+        if (e.code === 'KeyH' && !wasDown) {
+          this._useMedkit();
+          return;
+        }
+        if (e.code === 'KeyJ' && !wasDown) {
+          this._useArmorPlate();
+          return;
+        }
+        if (e.code === 'KeyK' && !wasDown) {
+          this._useAdrenaline();
+          return;
+        }
+        if (e.code === 'KeyX' && !wasDown && !this.mountedM2) {
+          this._callAirstrike();
+          return;
+        }
+        if (e.code === 'KeyY' && !wasDown && this.mode === 'range') {
+          this.range.clearHoles();
+          this.range.resetStats();
+          this._showBanner('표적 탄흔 · 기록 초기화', 1.2);
+          return;
+        }
+
+        if (e.code === 'KeyN' && !wasDown) {
+          // 끔 → 야간투시(증폭) → 열감지(백열) → 끔
+          const next = this.visionMode === 'off' ? 'nvg' : this.visionMode === 'nvg' ? 'thermal' : 'off';
+          this._setVision(next);
+          this.audio.playNvgToggle(next !== 'off');
+          return;
+        }
+
+        if (e.code === 'KeyG' && this.fragCount > 0 && !this.mountedM2) {
+          this.fragCount -= 1;
+          const dir = new THREE.Vector3(0, 0, -1).applyEuler(this.camera.rotation).normalize();
+          this.throwables.throwGrenade('frag', this.camera.position, dir);
+          return;
+        }
+
+        if (e.code === 'KeyT' && this.smokeCount > 0 && !this.mountedM2) {
+          this.smokeCount -= 1;
+          const dir = new THREE.Vector3(0, 0, -1).applyEuler(this.camera.rotation).normalize();
+          this.throwables.throwGrenade('smoke', this.camera.position, dir);
+          return;
+        }
+
+        if (this.mountedM2) return;
+
+        // 4번: 망치(건설 도구) — 고정 칸, 다시 누르면 들고 있던 총으로
+        if (e.code === 'Digit4' && !wasDown) {
+          if (this.builder.active) this._exitBuild();
+          else if (this.builder.enter()) this._updateWeaponUI();
+          return;
+        }
+        if (this.builder.active) {
+          // R: +15° · B: -15° (누르고 있으면 계속 회전) · 5~9,0: 구조물 빠른 선택 · 휠: 전체 순환
+          if (e.code === 'KeyR') { this.builder.rotate(1); return; }
+          if (e.code === 'KeyB') { this.builder.rotate(-1); return; }
+          const di = ['Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0'].indexOf(e.code);
+          if (di >= 0) { this.builder.select(di); return; }
+          if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3') this._exitBuild();
+        }
+
+        if (e.code === 'Digit1') this._selectWeapon(0);
+        else if (e.code === 'Digit2') this._selectWeapon(1);
+        else if (e.code === 'Digit3') this._selectWeapon(2);
+        else if (e.code === 'KeyR') this.weapons.startReload();
+        else if (e.code === 'KeyB') {
+          const mode = this.weapons.toggleFireMode();
+          this._showBanner(`사격 모드: ${this.weapons.getFireModeLabel(mode)}`, 1.1);
+        } else if (e.code === 'KeyC' || e.code === 'ControlLeft') {
+          // Cycle Stand -> Crouch -> Prone -> Stand
+          this.stance = this.stance === 'stand' ? 'crouch' : this.stance === 'crouch' ? 'prone' : 'stand';
+        } else if (e.code === 'Space' && this.isGrounded) {
+          this.velocityY = 6.8;
+          this.isGrounded = false;
+          this.stance = 'stand';
+        }
+      });
+
+      document.addEventListener('keyup', (e) => {
+        this.keys[e.code] = false;
+      });
+
+      window.addEventListener('wheel', (e) => {
+        if (this.state !== 'playing' || this.playerDowned || this.mountedM2 || this._uiOpen()) return;
+        if (this.builder.active) {
+          this.builder.cycle(e.deltaY > 0 ? 1 : -1);
+          return;
+        }
+        const curW = this.weapons.getCurrentWeapon();
+        if (curW.opticType === 'scope' && this.weapons.isAds) {
+          this.weapons.stepScopeZoom(e.deltaY < 0 ? 1 : -1);
+          return;
+        }
+        const dir = e.deltaY > 0 ? 1 : -1;
+        const count = this.weapons.weapons.length;
+        const next = (this.weapons.currentIndex + dir + count) % count;
+        this._selectWeapon(next);
+      }, { passive: true });
+
+      window.addEventListener('mousedown', (e) => {
+        if (this.state !== 'playing' || this._uiOpen()) return;
+        if (document.pointerLockElement !== this.renderer.domElement) {
+          this.renderer.domElement.requestPointerLock();
+          return;
+        }
+        if (this.playerDowned) return;
+        if (e.button === 0) {
+          this.mouseDownLeft = true;
+          this.justPressedLeft = true;
+        } else if (e.button === 1) {
+          this.mouseDownMiddle = true;
+          e.preventDefault();
+        } else if (e.button === 2 && this.builder.active) {
+          this.builder.dismantleTarget();
+        } else if (e.button === 2 && !this.mountedM2) {
+          if (this.adsToggleMode) this.weapons.isAds = !this.weapons.isAds;
+          else this.weapons.isAds = true;
+        }
+      });
+
+      window.addEventListener('mouseup', (e) => {
+        if (e.button === 0) this.mouseDownLeft = false;
+        else if (e.button === 1) this.mouseDownMiddle = false;
+        else if (e.button === 2 && !this.adsToggleMode) this.weapons.isAds = false;
+      });
+
+      window.addEventListener('contextmenu', (e) => e.preventDefault());
+
+      document.addEventListener('mousemove', (e) => {
+        if (this.state !== 'playing' || this.playerDowned) return;
+        if (document.pointerLockElement !== this.renderer.domElement) return;
+
+        const w = this.weapons.getCurrentWeapon();
+        // Drag-adjustable magnification on EVERY scope via Z or Middle-Button drag
+        if (!this.mountedM2 && w.opticType === 'scope' && this.weapons.isAds && (this.keys['KeyZ'] || this.mouseDownMiddle)) {
+          this.weapons.adjustScopeZoom(-e.movementY * 0.02 * Math.max(1, w.scopeZoom / 4));
+          return;
+        }
+
+        const zoomScale = (!this.mountedM2 && w.opticType === 'scope')
+          ? THREE.MathUtils.lerp(1, 1 / w.scopeZoom, this.weapons.adsProgress)
+          : THREE.MathUtils.lerp(1, w.adsFov / 75, this.weapons.adsProgress);
+        const sens = 0.0021 * this.mouseSens * Math.max(0.08, zoomScale);
+        if (!this.mountedM2) this.weapons.addLookDelta(e.movementX, e.movementY);
+
+        this.yaw -= e.movementX * sens;
+        this.pitch -= e.movementY * sens;
+        this.pitch = Math.max(-Math.PI / 2 + 0.05, Math.min(Math.PI / 2 - 0.05, this.pitch));
+      });
+    }
+
+    // 시야 장비 모드 설정: 'off' | 'nvg'(녹색 증폭) | 'thermal'(열감지 백열)
+    _setVision(mode) {
+      this.visionMode = mode;
+      this.nvgOn = mode !== 'off';
+      const thermal = mode === 'thermal';
+      this.map.setNightVision(mode === 'nvg');
+      this.map.setThermal(thermal);
+      this.enemyManager.setThermal(thermal);
+      this.allyManager.setThermal(thermal);
+      this.dom.nvgOverlay.classList.toggle('hidden', mode === 'off');
+      this.dom.nvgOverlay.classList.toggle('thermal', thermal);
+      this.container.classList.toggle('thermal', thermal);
+      const badge = document.getElementById('nvg-badge');
+      if (badge) badge.textContent = thermal ? '열감지 모드 (백열) // [N: 끄기]' : '4안 야간투시경 // 증폭 모드 [N: 열감지 전환]';
+    }
+
+    _exitBuild() {
+      this.builder.exit();
+      this.weapons.swappingTimer = this.weapons.getCurrentWeapon().drawTime;
+      this.dom.interactPrompt.classList.add('hidden');
+      this._updateWeaponUI();
+    }
+
+    _selectWeapon(idx) {
+      if (this.builder.active) this._exitBuild();
+      if (this.weapons.switchWeapon(idx)) {
+        this._updateWeaponUI();
+      }
+    }
+
+    startNewGame(mode) {
+      this.audio.init();
+      this.mode = mode || this.selectedMode || 'ops';
+      const M = MODES[this.mode];
+      const isRange = this.mode === 'range';
+      // 좀비 모드는 분대 없이 혼자 생존
+      // 좀비 모드는 분대 없이 혼자 생존 · 온라인에서는 친구들이 분대 (AI 분대원 없음)
+      const solo = isRange || this.mode === 'zombie' || this.net.inGame;
+      this.onlinePause = false;
+      this.chatOpen = false;
+      document.getElementById('chat-box').classList.toggle('hidden', !this.net.inGame);
+      this.diff = DIFFICULTIES[this.difficulty] || DIFFICULTIES.normal;
+      this.enemyManager.setDifficulty(this.diff);
+      this.enemyManager.setMode(this.mode);
+      if (this.rallyMarker) { this.scene.remove(this.rallyMarker); this.rallyMarker = null; }
+      this.exhausted = false;
+      this.eyeCur = 1.72;
+      this.healTarget = null;
+      this.healProgress = 0;
+      this.map.setModeAtmosphere(this.mode);
+      this.postfx.setLook(this.mode);
+      this.range.setActive(isRange);
+      this.range.resetStats();
+      this.supplyManager.enabled = !isRange;
+      this._setMothership(this.mode === 'alien');
+      this.dom.hud.dataset.mode = this.mode;
+      if (this.dom.hostilesLabel) this.dom.hostilesLabel.textContent = M.hostiles;
+      this.playerDead = false;
+      this.deathCam = null;
+      this.downAnim = 0;
+      this.shake = 0;
+      this.adrenalineTimer = 0;
+      this.sprayCount = 0;
+      for (const c of this.casings) this.scene.remove(c.mesh);
+      this.casings = [];
+      for (const a of this.airstrikes) if (a.marker) this.scene.remove(a.marker);
+      this.airstrikes = [];
+      this.toggleArmory(false);
+      this.hp = 100;
+      this.armor = 25;
+      this.stamina = 100;
+      this.fragCount = 2;
+      this.smokeCount = 2;
+      this.wave = 1;
+      this.score = 0;
+      this.kills = 0;
+      this.headshots = 0;
+      this.wavePauseTimer = 0;
+      this.mountedM2 = null;
+      this.playerDowned = false;
+      this.playerDownedTimer = 0;
+      this.map.setNightMode(this.mode === 'zombie' || this.mode === 'story', true);
+      this._setVision('off');
+      this.storyFailReason = null;
+      this.closeHack(false);
+      this.playerKills = 0;
+      this.playerHeadshots = 0;
+      this.builder.reset(this.mode === 'range');
+      document.getElementById('ending-screen').classList.add('hidden');
+      document.getElementById('story-screen').classList.add('hidden');
+      if (this.mode !== 'story') this.campaign.cleanup();
+      this.bag = createEmptyBag();
+      if (isRange) {
+        this.bag.airstrike = 2;
+        this.bag.adrenaline = 3;
+        this.bag.medkits = 5;
+      } else if (this.mode === 'zombie') {
+        // 단독 생존: 소생해 줄 분대원이 없으므로 기본 의료품 지급
+        this.bag.medkits = 3;
+        this.bag.adrenaline = 1;
+      }
+      this.weapons.ammoPool = this.bag.ammo;
+      this.inventoryOpen = false;
+      this.dom.inventory.classList.add('hidden');
+      this.supplyCrate = null;
+      this.dom.supply.classList.add('hidden');
+      this.healCooldown = 0;
+      this.dom.nvgOverlay.classList.add('hidden');
+      this.dom.downedOverlay.classList.add('hidden');
+
+      if (isRange) {
+        const rs = this.range.getSpawn();
+        this.playerPos.set(rs.x, 1.72, rs.z);
+      } else {
+        this.playerPos.set(window.UrbanFPS.PLAYER_SPAWN.x, 1.72, window.UrbanFPS.PLAYER_SPAWN.z);
+      }
+      this.dayNightTimer = DAY_NIGHT_PERIOD;
+      this.fullMapOpen = false;
+      this.dom.fullmap.classList.add('hidden');
+      this.velocityY = 0;
+      this.isGrounded = true;
+      this.stance = 'stand';
+      this.leanValue = 0;
+      this.yaw = 0;
+      this.pitch = 0;
+      this.recoilOffsetPitch = 0;
+      this.recoilOffsetYaw = 0;
+
+      // 모드별 시작 무장
+      this.weapons.weapons = M.loadout.map((id) => this.weapons.instantiateWeapon(id));
+      this.weapons.currentIndex = 0;
+      this.weapons.isAds = false;
+      this.weapons.adsProgress = 0;
+      this.weapons.reloading = false;
+      this.weapons._attachCurrentMesh();
+
+      this.throwables.clearAll();
+      this.enemyManager.clearAll();
+      this.supplyManager.reset();
+      if (isRange) {
+        this.allyManager.clearAll();
+        this.fragCount = 6;
+        this.smokeCount = 6;
+      } else {
+        // 스토리 모드는 웨이브 대신 장(章)별 전개로 적이 등장
+        // 온라인 참가자는 적을 직접 만들지 않고 방장의 스냅샷을 받음
+        if (this.mode !== 'story' && !(this.net.inGame && !this.net.isHost)) this.enemyManager.spawnWave(this.wave, this.playerPos);
+        if (solo) this.allyManager.clearAll();
+        else this.allyManager.spawnSquad(this.playerPos);
+        this.allyManager.setRallyPoint(null);
+        this.map.spawnWorldPickups();
+        if (this.mode !== 'ops') {
+          // 특수 모드: 첫 보급은 1분 뒤 (중화기 보급)
+          this.supplyManager.timer = 60;
+        }
+      }
+
+      for (const m2 of this.map.m2Emplacements) {
+        m2.ammo = m2.maxAmmo;
+        m2.meshData.flash.visible = false;
+      }
+
+      this.dom.startScreen.classList.add('hidden');
+      this.dom.pauseScreen.classList.add('hidden');
+      this.dom.gameoverScreen.classList.add('hidden');
+      this.dom.hud.classList.remove('hidden');
+      this.dom.killfeed.innerHTML = '';
+
+      this.map.updateShadowFocus(this.playerPos);
+      this._updateWeaponUI();
+      this._renderSquadUI();
+
+      if (this.mode === 'story') {
+        // 브리핑 화면 → [작전 개시]를 누르면 제1장 시작
+        this.campaign.start();
+        this.state = 'briefing';
+        const intro = document.getElementById('story-intro');
+        intro.innerHTML = window.UrbanFPS.STORY_INTRO.map((p) => `<p>${p}</p>`).join('');
+        document.getElementById('story-diff').textContent = `난이도: ${this.diff.name} · 제한 시간 35분 · 예상 플레이 20~30분`;
+        document.getElementById('story-screen').classList.remove('hidden');
+        this.dom.hud.classList.add('hidden');
+        if (document.pointerLockElement) document.exitPointerLock();
+        return;
+      }
+
+      this.state = 'playing';
+      this._showBanner(isRange ? `${M.start} · [Tab] 무기고 · [F] 진열대 · [Y] 기록 초기화` : `WAVE ${this.wave} // ${M.start} · 난이도 ${this.diff.name}${this.mode === 'zombie' ? ' · 단독 생존' : ''}`, 3.2);
+      this.renderer.domElement.requestPointerLock();
+    }
+
+    _beginStory() {
+      document.getElementById('story-screen').classList.add('hidden');
+      this.dom.hud.classList.remove('hidden');
+      this.state = 'playing';
+      this.lastTime = performance.now();
+      this.campaign.beginChapter(0);
+      this.renderer.domElement.requestPointerLock();
+    }
+
+    // =====================================================================
+    // 스토리 해킹 미니게임: 파이썬 코드의 틀린 한 줄 고치기
+    // =====================================================================
+    openHack(puzzle, label, onSuccess) {
+      this.hack = { puzzle, onSuccess, fails: 0, hints: 0 };
+      this.hackOpen = true;
+      this.keys = {}; // 이동 키가 눌린 채 고정되지 않도록
+      this.mouseDownLeft = false;
+      this.weapons.isAds = false;
+      const el = document.getElementById('hack-screen');
+      document.getElementById('hack-label').textContent = `흑요석 방화벽 우회 // ${label}`;
+      document.getElementById('hack-title').textContent = puzzle.title;
+      document.getElementById('hack-goal').textContent = puzzle.goal;
+      const ta = document.getElementById('hack-code');
+      ta.value = puzzle.code.join('\n');
+      this._hackGutter();
+      this._hackConsole('> python firewall.py\n코드의 틀린 줄 하나를 고친 뒤 [실행]을 누르세요.', '');
+      document.getElementById('btn-hack-hint').classList.remove('glow');
+      document.getElementById('hack-hint').textContent = '';
+      el.classList.remove('hidden');
+      if (document.pointerLockElement) document.exitPointerLock();
+      setTimeout(() => ta.focus(), 30);
+    }
+
+    closeHack(success = false) {
+      if (!this.hackOpen) return;
+      this.hackOpen = false;
+      document.getElementById('hack-screen').classList.add('hidden');
+      const h = this.hack;
+      this.hack = null;
+      if (success && h && h.onSuccess) h.onSuccess();
+      if (this.state === 'playing' && !this.playerDowned) this.renderer.domElement.requestPointerLock();
+    }
+
+    _hackGutter() {
+      const n = document.getElementById('hack-code').value.split('\n').length;
+      document.getElementById('hack-gutter').textContent = Array.from({ length: n }, (_, i) => i + 1).join('\n');
+    }
+
+    _hackConsole(text, cls) {
+      const c = document.getElementById('hack-console');
+      c.textContent = text;
+      c.className = 'hack-console' + (cls ? ' ' + cls : '');
+    }
+
+    _runHack() {
+      const h = this.hack;
+      if (!h) return;
+      const p = h.puzzle;
+      // 주석 제거 + 공백 제거 + 따옴표 통일 → 형식 차이는 무시하고 내용만 비교
+      const norm = (s) => s.split('#')[0].replace(/\s+/g, '').replace(/'/g, '"');
+      const typed = document.getElementById('hack-code').value.replace(/\r/g, '').split('\n').filter((l) => l.trim() !== '');
+      const orig = p.code.filter((l) => l.trim() !== '');
+      const bugIdx = orig.indexOf(p.code[p.bug]);
+      let ok = typed.length === orig.length;
+      let msg = '';
+      if (!ok) {
+        msg = '줄 수가 달라졌습니다 — 틀린 한 줄만 고쳐 주세요.';
+      } else {
+        for (let i = 0; i < orig.length; i++) {
+          if (i === bugIdx) {
+            if (!p.accepts.some((a) => norm(a) === norm(typed[i]))) { ok = false; msg = p.error; }
+          } else if (norm(typed[i]) !== norm(orig[i])) {
+            ok = false;
+            msg = `${i + 1}번째 줄은 원래 문제가 없는 줄입니다. 그 줄은 되돌려 주세요.`;
+            break;
+          }
+        }
+      }
+      if (ok) {
+        this._hackConsole('> python firewall.py\n방화벽 우회 성공 — ACCESS GRANTED\n데이터 다운로드 완료.', 'ok');
+        this.audio.playPickupChime();
+        setTimeout(() => this.closeHack(true), 900);
+      } else {
+        h.fails += 1;
+        this._hackConsole(`> python firewall.py\nTraceback (most recent call last):\n  ${msg}\n\n접근 거부 — 다시 시도하세요. (실패 ${h.fails}회)`, 'err');
+        this.audio.playEmptyClick();
+        if (h.fails >= 2) document.getElementById('btn-hack-hint').classList.add('glow');
+      }
+    }
+
+    _hackHint() {
+      const h = this.hack;
+      if (!h) return;
+      h.hints += 1;
+      const p = h.puzzle;
+      const line = p.bug + 1;
+      document.getElementById('hack-hint').textContent = h.hints === 1
+        ? `힌트: ${line}번째 줄이 틀렸습니다. ${p.hint}`
+        : `정답 예시 (${line}번째 줄): ${p.answer.trim()}`;
+    }
+
+    // 스토리: 사망 → 현재 장의 시작 지점에서 재도전
+    _retryCheckpoint() {
+      this.dom.gameoverScreen.classList.add('hidden');
+      this.dom.hud.classList.remove('hidden');
+      this.playerDowned = false;
+      this.playerDead = false;
+      this.deathCam = null;
+      this.downAnim = 0;
+      this.playerDownedTimer = 0;
+      this.mountedM2 = null;
+      this.dom.downedOverlay.classList.add('hidden');
+      this.campaign.active = true;
+      this.campaign.dom.panel.classList.remove('hidden');
+      this.campaign.retryChapter();
+      this._updateWeaponUI();
+      this.state = 'playing';
+      this.lastTime = performance.now();
+      this.renderer.domElement.requestPointerLock();
+    }
+
+    // 엔딩 화면
+    showEnding(data) {
+      this.state = 'ending';
+      this.mouseDownLeft = false;
+      this.weapons.isAds = false;
+      this.dom.hud.classList.add('hidden');
+      this.dom.scopeOverlay.classList.add('hidden');
+      this._setVision('off');
+      if (document.pointerLockElement) document.exitPointerLock();
+      const el = document.getElementById('ending-screen');
+      document.getElementById('ending-title').textContent = data.title;
+      document.getElementById('ending-title').classList.toggle('perfect', data.perfect);
+      document.getElementById('ending-story').innerHTML = data.story.map((p) => `<p>${p}</p>`).join('');
+      document.getElementById('ending-stats').innerHTML = data.stats.map((s) => `<div><span>${s[0]}</span><strong>${s[1]}</strong></div>`).join('');
+      el.classList.remove('hidden');
+      el.scrollTop = 0;
+      this.audio.playPickupChime();
+    }
+
+    returnToMenu() {
+      this.closeHack(false);
+      if (this.chatOpen) this._closeChat();
+      this.onlinePause = false;
+      if (this.net.online) this.net.leave(); // 메인 메뉴로 나가면 방에서도 나감
+      document.getElementById('chat-box').classList.add('hidden');
+      this.state = 'menu';
+      this.campaign.cleanup();
+      document.getElementById('story-screen').classList.add('hidden');
+      document.getElementById('ending-screen').classList.add('hidden');
+      this.inventoryOpen = false;
+      this.dom.inventory.classList.add('hidden');
+      this.closeSupply(true);
+      this.toggleArmory(false);
+      this.toggleFullMap(false);
+      this.mouseDownLeft = false;
+      this.weapons.isAds = false;
+      this.dom.scopeOverlay.classList.add('hidden');
+      this.dom.downedOverlay.classList.add('hidden');
+      this.dom.pauseScreen.classList.add('hidden');
+      this.dom.gameoverScreen.classList.add('hidden');
+      this.dom.hud.classList.add('hidden');
+      this.dom.startScreen.classList.remove('hidden');
+      if (document.pointerLockElement) document.exitPointerLock();
+    }
+
+    // 외계인 모함 (도시 상공)
+    _setMothership(on) {
+      if (!on) {
+        if (this.mothership) { this.scene.remove(this.mothership); this.mothership = null; }
+        return;
+      }
+      if (this.mothership) return;
+      const g = new THREE.Group();
+      const hullMat = new THREE.MeshStandardMaterial({ color: 0x2a2d3a, roughness: 0.4, metalness: 0.8, fog: false });
+      const hull = new THREE.Mesh(new THREE.CylinderGeometry(150, 190, 16, 48, 1), hullMat);
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(70, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2), hullMat);
+      dome.position.y = 8;
+      const under = new THREE.Mesh(new THREE.CylinderGeometry(190, 60, 24, 48, 1), hullMat);
+      under.position.y = -20;
+      g.add(hull, dome, under);
+      const lightMat = new THREE.MeshBasicMaterial({ color: 0x5dffe0, fog: false });
+      for (let i = 0; i < 36; i++) {
+        const a = (i / 36) * Math.PI * 2;
+        const l = new THREE.Mesh(new THREE.SphereGeometry(3, 8, 6), lightMat);
+        l.position.set(Math.cos(a) * 186, -4, Math.sin(a) * 186);
+        g.add(l);
+      }
+      const core = new THREE.Mesh(new THREE.CircleGeometry(40, 32), new THREE.MeshBasicMaterial({ color: 0xff3b8a, fog: false, transparent: true, opacity: 0.85 }));
+      core.rotation.x = Math.PI / 2;
+      core.position.y = -32.5;
+      g.add(core);
+      g.position.set(40, 300, -260);
+      g.userData.core = core;
+      this.scene.add(g);
+      this.mothership = g;
+    }
+
+    // =====================================================================
+    // 사격장 무기고 (모든 총기 즉시 장착)
+    // =====================================================================
+    toggleArmory(force) {
+      const open = typeof force === 'boolean' ? force : !this.armoryOpen;
+      if (open === this.armoryOpen) return;
+      this.armoryOpen = open;
+      this.dom.armory.classList.toggle('hidden', !open);
+      if (open) {
+        this.mouseDownLeft = false;
+        this.weapons.isAds = false;
+        this._renderArmory();
+        if (document.pointerLockElement) document.exitPointerLock();
+      } else if (this.state === 'playing') {
+        this.renderer.domElement.requestPointerLock();
+      }
+    }
+
+    _renderArmory() {
+      const order = ['AR', 'BR', 'DMR', 'SR', 'SMG', 'LMG', 'GPMG', 'MINIGUN', 'SG', 'PISTOL'];
+      const byCat = {};
+      for (const id of Object.keys(WEAPON_CATALOG)) {
+        const c = WEAPON_CATALOG[id].category;
+        (byCat[c] = byCat[c] || []).push(id);
+      }
+      const cur = this.weapons.weapons.map((w) => w.id);
+      this.dom.armoryList.innerHTML = order.filter((c) => byCat[c]).map((c) => {
+        const cat = WEAPON_CATEGORIES[c];
+        return `<div class="armory-cat"><h3 style="color:${cat.css}">${cat.short} · ${cat.label}</h3><div class="armory-grid">${
+          byCat[c].map((id) => {
+            const w = WEAPON_CATALOG[id];
+            const optic = w.opticType === 'scope' ? `${w.minZoom}-${w.maxZoom}x` : w.opticType === 'ironsight' ? '기계식' : w.opticType === 'none' ? '조준기 없음' : w.opticType === 'greencircle' ? '그린서클' : '레드닷';
+            return `<button class="armory-item${cur.includes(id) ? ' equipped' : ''}" data-arm="${id}" style="--cat:${cat.css}">
+              <img class="inv-wimg" src="${this.thumbs.weaponImage(id)}" alt="${w.shortName}">
+              <strong>${w.name}</strong>
+              <span>${AMMO_LABELS[w.ammoType]} · ${optic}</span>
+              <span>피해 ${w.damage}${w.pellets ? '×' + w.pellets : ''} · ${w.rpm}RPM · 탄창 ${w.magSize}</span>
+            </button>`;
+          }).join('')
+        }</div></div>`;
+      }).join('');
+    }
+
+    _equipFromArmory(id) {
+      const slot = this.weapons.slotFor(id);
+      this.weapons.equipIntoSlot(slot, id);
+      this._updateWeaponUI();
+      this._renderArmory();
+      this._showBanner(`${WEAPON_CATALOG[id].name} 장착 (${slot === 2 ? '3번' : slot + 1 + '번'} 칸)`, 1.3);
+    }
+
+    _openChat() {
+      this.chatOpen = true;
+      this.keys = {};
+      this.mouseDownLeft = false;
+      this.weapons.isAds = false;
+      const box = document.getElementById('chat-box');
+      box.classList.add('open');
+      const inp = document.getElementById('chat-input');
+      setTimeout(() => inp.focus(), 10);
+    }
+
+    _closeChat() {
+      this.chatOpen = false;
+      const inp = document.getElementById('chat-input');
+      inp.blur();
+      document.getElementById('chat-box').classList.remove('open');
+      if (this.state === 'playing' && !document.pointerLockElement) this.renderer.domElement.requestPointerLock();
+    }
+
+    // 온라인: 다른 팀원이 나를 소생시킴
+    _reviveSelf(byName) {
+      this.playerDowned = false;
+      this.downAnim = 0;
+      this.playerDownedTimer = 0;
+      this.hp = 30;
+      this.dom.downedOverlay.classList.add('hidden');
+      this.audio.playPickupChime();
+      this._addKillfeed(`[소생] ${byName}의 도움으로 소생했습니다! (HP 30)`, 'ally');
+      this._showBanner('소생 완료! (체력 30)', 2.2);
+    }
+
+    pauseGame() {
+      if (this.state !== 'playing') return;
+      // 온라인: 게임은 멈추지 않고 메뉴만 표시 (다른 플레이어는 계속 진행)
+      if (this.net.inGame) {
+        if (this.chatOpen || this.onlinePause) return;
+        this.onlinePause = true;
+        this.keys = {};
+        this.mouseDownLeft = false;
+        this.weapons.isAds = false;
+        this.dom.pauseScreen.classList.remove('hidden');
+        return;
+      }
+      this.state = 'paused';
+      this.mouseDownLeft = false;
+      this.mouseDownMiddle = false;
+      this.weapons.isAds = false;
+      this.dom.scopeOverlay.classList.add('hidden');
+      this.dom.pauseScreen.classList.remove('hidden');
+    }
+
+    resumeGame() {
+      if (this.onlinePause) {
+        this.onlinePause = false;
+        this.dom.pauseScreen.classList.add('hidden');
+        this.renderer.domElement.requestPointerLock();
+        return;
+      }
+      if (this.state !== 'paused') return;
+      this.dom.pauseScreen.classList.add('hidden');
+      this.state = 'playing';
+      this.renderer.domElement.requestPointerLock();
+    }
+
+    // =====================================================================
+    // Full tactical map (M)
+    // =====================================================================
+    toggleFullMap(force) {
+      const open = typeof force === 'boolean' ? force : !this.fullMapOpen;
+      const changed = open !== this.fullMapOpen;
+      this.fullMapOpen = open;
+      this.dom.fullmap.classList.toggle('hidden', !this.fullMapOpen);
+      if (this.fullMapOpen) {
+        this._drawFullMap();
+        // 지도를 클릭할 수 있도록 마우스 포인터 해제
+        if (changed && document.pointerLockElement) document.exitPointerLock();
+        this.mouseDownLeft = false;
+        this.weapons.isAds = false;
+      } else if (changed && this.state === 'playing' && !this.inventoryOpen && !this.supplyCrate && !this.armoryOpen) {
+        this.renderer.domElement.requestPointerLock();
+      }
+    }
+
+    // 분대 집결(이동) 지점 지정
+    _setRally(p) {
+      const allies = this.allyManager.allies.filter((a) => a.alive);
+      if (p && allies.length === 0) {
+        this._showBanner('지휘할 분대원이 없습니다', 1.4);
+        return;
+      }
+      this.allyManager.setRallyPoint(p);
+      if (this.rallyMarker) { this.scene.remove(this.rallyMarker); this.rallyMarker = null; }
+      if (p) {
+        const g = new THREE.Group();
+        const y = this.map.getGroundHeightAt(p.x, p.z, 0);
+        g.position.set(p.x, y, p.z);
+        const ring = new THREE.Mesh(new THREE.RingGeometry(2.6, 3.0, 32), new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.7, side: THREE.DoubleSide, depthWrite: false }));
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.y = 0.05;
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.6, 6), new THREE.MeshStandardMaterial({ color: 0xd1d5db, metalness: 0.6, roughness: 0.4 }));
+        pole.position.y = 1.3;
+        const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.55), new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide }));
+        flag.position.set(0.46, 2.3, 0);
+        g.add(ring, pole, flag);
+        g.userData.ring = ring;
+        this.scene.add(g);
+        this.rallyMarker = g;
+        this._addKillfeed(`[지휘] 분대 이동 명령 — 지정 지점으로 이동 (${Math.round(Math.hypot(p.x - this.playerPos.x, p.z - this.playerPos.z))}m)`, 'ally');
+        this._showBanner('분대 이동 지점 지정 · 지도에서 우클릭하면 추종 복귀', 1.8);
+      } else {
+        this._addKillfeed('[지휘] 분대 복귀 — 플레이어 추종', 'ally');
+      }
+      if (this.fullMapOpen) this._drawFullMap();
+    }
+
+    _fullMapTransform(canvas) {
+      const half = this.map.mapHalfSize;
+      const size = canvas.width;
+      const pad = 18;
+      const scale = (size - pad * 2) / (half * 2);
+      return {
+        scale,
+        x: (wx) => pad + (wx + half) * scale,
+        z: (wz) => pad + (wz + half) * scale
+      };
+    }
+
+    _buildFullMapStatic(size) {
+      const c = document.createElement('canvas');
+      c.width = size;
+      c.height = size;
+      const ctx = c.getContext('2d');
+      const T = this._fullMapTransform(c);
+      const half = this.map.mapHalfSize;
+
+      ctx.fillStyle = '#1a1f26';
+      ctx.fillRect(0, 0, size, size);
+      ctx.fillStyle = '#262c35';
+      ctx.fillRect(T.x(-half), T.z(-half), half * 2 * T.scale, half * 2 * T.scale);
+
+      // Static map elements (sidewalks, parks, cover, vehicles, trees)
+      for (const b of this.map.buildingBlocks2D) {
+        ctx.fillStyle = b.color;
+        ctx.fillRect(T.x(b.x), T.z(b.z), Math.max(1, b.w * T.scale), Math.max(1, b.d * T.scale));
+      }
+      // Buildings shaded by height
+      for (const b of this.map.buildings) {
+        const t = Math.min(1, b.floors / 25);
+        const base = b.name ? null : `rgb(${Math.round(70 + t * 80)},${Math.round(82 + t * 82)},${Math.round(100 + t * 80)})`;
+        ctx.fillStyle = base || ({ school: '#a16207', mart: '#0369a1', mall: '#6d28d9', warehouse: '#78716c' }[b.kind] || '#475569');
+        ctx.fillRect(T.x(b.cx - b.w / 2), T.z(b.cz - b.d / 2), b.w * T.scale, b.d * T.scale);
+        ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+        ctx.strokeRect(T.x(b.cx - b.w / 2), T.z(b.cz - b.d / 2), b.w * T.scale, b.d * T.scale);
+        if (b.floors >= 10 || b.name) {
+          ctx.fillStyle = '#f8fafc';
+          ctx.font = `bold ${Math.max(9, Math.round(size / 85))}px "Malgun Gothic", sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(b.name || `${b.floors}F`, T.x(b.cx), T.z(b.cz));
+        }
+      }
+      // M2 emplacements
+      for (const m2 of this.map.m2Emplacements) {
+        ctx.fillStyle = '#facc15';
+        ctx.font = `bold ${Math.max(9, Math.round(size / 80))}px sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.fillText('M2', T.x(m2.x), T.z(m2.z) - 8);
+      }
+      // Grid
+      ctx.strokeStyle = 'rgba(148,163,184,0.12)';
+      ctx.lineWidth = 1;
+      for (let v = -half; v <= half; v += 50) {
+        ctx.beginPath(); ctx.moveTo(T.x(v), T.z(-half)); ctx.lineTo(T.x(v), T.z(half)); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(T.x(-half), T.z(v)); ctx.lineTo(T.x(half), T.z(v)); ctx.stroke();
+      }
+      return c;
+    }
+
+    _drawFullMap() {
+      const canvas = this.dom.fullmapCanvas;
+      const size = Math.floor(Math.min(window.innerWidth * 0.9, window.innerHeight * 0.82));
+      if (canvas.width !== size) {
+        canvas.width = size;
+        canvas.height = size;
+        this.fullMapStatic = null;
+      }
+      if (!this.fullMapStatic) this.fullMapStatic = this._buildFullMapStatic(size);
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(this.fullMapStatic, 0, 0);
+      const T = this._fullMapTransform(canvas);
+      const dot = (x, z, r, color) => {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(T.x(x), T.z(z), r, 0, Math.PI * 2);
+        ctx.fill();
+      };
+
+      for (const c of this.supplyManager.crates) {
+        ctx.fillStyle = '#22c55e';
+        ctx.fillRect(T.x(c.group.position.x) - 5, T.z(c.group.position.z) - 5, 10, 10);
+      }
+      for (const e of this.enemyManager.enemies) {
+        if (!e.alive) continue;
+        const recentlyFired = (this.elapsedTime - e.lastFiredTime) < 2.2;
+        dot(e.group.position.x, e.group.position.z, recentlyFired ? 3.6 : 2.6, (recentlyFired && e.role === 'akm') ? '#ff3b3b' : (e.mapColor || '#f59e0b'));
+      }
+      for (const a of this.allyManager.allies) {
+        dot(a.group.position.x, a.group.position.z, 4, a.downed ? '#ef4444' : '#38bdf8');
+        ctx.fillStyle = '#e0f2fe';
+        ctx.font = '10px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(a.name, T.x(a.group.position.x), T.z(a.group.position.z) - 7);
+      }
+      // 분대 집결 지점
+      const rp = this.allyManager.rallyPoint;
+      if (rp) {
+        const rx = T.x(rp.x);
+        const rz = T.z(rp.z);
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.moveTo(T.x(this.playerPos.x), T.z(this.playerPos.z));
+        ctx.lineTo(rx, rz);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.arc(rx, rz, 9, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = '#38bdf8';
+        ctx.font = 'bold 11px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('분대 집결', rx, rz - 13);
+      }
+      // Player arrow (facing)
+      const px = T.x(this.playerPos.x);
+      const pz = T.z(this.playerPos.z);
+      ctx.save();
+      ctx.translate(px, pz);
+      ctx.rotate(-this.yaw);
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, -10);
+      ctx.lineTo(-7, 7);
+      ctx.lineTo(0, 3);
+      ctx.lineTo(7, 7);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // =====================================================================
+    // Inventory bag (가방)
+    // =====================================================================
+    toggleInventory(force) {
+      const open = typeof force === 'boolean' ? force : !this.inventoryOpen;
+      if (open === this.inventoryOpen) return;
+      this.inventoryOpen = open;
+      if (open) {
+        this.mouseDownLeft = false;
+        this.mouseDownMiddle = false;
+        this.weapons.isAds = false;
+        this.dom.inventory.classList.remove('hidden');
+        this._renderInventory();
+        this._renderPortrait();
+        if (document.pointerLockElement) document.exitPointerLock();
+      } else {
+        this.dom.inventory.classList.add('hidden');
+        if (this.state === 'playing') this.renderer.domElement.requestPointerLock();
+      }
+    }
+
+    // 인벤토리 왼쪽 위: 현재 장비를 갖춘 내 모습 (천천히 회전)
+    _renderPortrait() {
+      const c = document.getElementById('inv-portrait');
+      if (!c || !this.thumbs) return;
+      try {
+        this.thumbs.renderPortrait(c, this.weapons.getCurrentWeapon().id, this.elapsedTime, this.nvgOn);
+      } catch (err) {
+        console.warn('초상 렌더 실패', err);
+      }
+    }
+
+    _bagTotalAmmo() {
+      return Object.values(this.bag.ammo).reduce((s, v) => s + v, 0);
+    }
+
+    _useMedkit() {
+      if (this.bag.medkits <= 0) { this._showBanner('구급상자가 없습니다', 1.0); return false; }
+      if (this.hp >= 100) { this._showBanner('체력이 가득 찼습니다', 1.0); return false; }
+      if (this.healCooldown > 0) return false;
+      this.bag.medkits -= 1;
+      this.hp = Math.min(100, this.hp + 50);
+      this.healCooldown = 1.0;
+      this.audio.playPickupChime();
+      this._showBanner(`구급상자 사용! (체력 +50) · 남은 ${this.bag.medkits}개`, 1.4);
+      if (this.inventoryOpen) this._renderInventory();
+      return true;
+    }
+
+    _useArmorPlate() {
+      if (this.bag.plates <= 0) { this._showBanner('방탄판이 없습니다', 1.0); return false; }
+      if (this.armor >= 100) { this._showBanner('방탄조끼가 최대입니다', 1.0); return false; }
+      this.bag.plates -= 1;
+      this.armor = Math.min(100, this.armor + 50);
+      this.audio.playReloadStage('magIn');
+      this._showBanner(`방탄판 장착! (아머 +50) · 남은 ${this.bag.plates}개`, 1.4);
+      if (this.inventoryOpen) this._renderInventory();
+      return true;
+    }
+
+    // 아드레날린: 20초간 스태미나 무한 · 이동속도 +15% · 체력 서서히 +30
+    _useAdrenaline() {
+      if (this.bag.adrenaline <= 0) { this._showBanner('아드레날린 주사기가 없습니다', 1.0); return false; }
+      if (this.adrenalineTimer > 15) return false;
+      this.bag.adrenaline -= 1;
+      this.adrenalineTimer = 20;
+      this.adrenalineHeal = 30;
+      this.stamina = 100;
+      this.audio.playPickupChime();
+      this._showBanner(`아드레날린 투여! (20초 · 스태미나 무한 · 회복) · 남은 ${this.bag.adrenaline}개`, 1.6);
+      if (this.inventoryOpen) this._renderInventory();
+      return true;
+    }
+
+    // 공습 요청: 조준한 지점에 3.5초 후 포격 6발
+    _callAirstrike() {
+      if (this.bag.airstrike <= 0) { this._showBanner('공습 요청기가 없습니다 (중화기 보급에서 획득)', 1.4); return false; }
+      const dir = new THREE.Vector3(0, 0, -1).applyEuler(this.camera.rotation).normalize();
+      const hit = this.mode === 'range' ? this.range.raycast(this.camera.position, dir, 400) : this.map.raycast(this.camera.position, dir, 400);
+      if (!hit) { this._showBanner('공습 목표 지점을 조준하십시오 (지면/건물)', 1.2); return false; }
+      const p = hit.point.clone();
+      if (p.distanceTo(this.playerPos) < 14) { this._showBanner('위험! 너무 가까운 지점입니다 (14m 이상)', 1.4); return false; }
+      this.bag.airstrike -= 1;
+      // 적색 연막 표지
+      const marker = new THREE.Group();
+      marker.position.copy(p);
+      const smokeMat = new THREE.MeshBasicMaterial({ color: 0xdc2626, transparent: true, opacity: 0.55, depthWrite: false });
+      for (let i = 0; i < 8; i++) {
+        const puff = new THREE.Mesh(new THREE.SphereGeometry(0.6 + Math.random() * 0.6, 8, 6), smokeMat);
+        puff.position.set((Math.random() - 0.5) * 1.5, 0.6 + i * 0.7, (Math.random() - 0.5) * 1.5);
+        marker.add(puff);
+      }
+      this.scene.add(marker);
+      this.airstrikes.push({ pos: p, timer: 3.5, shells: 6, shellTimer: 0, marker, life: 9 });
+      this.audio.playNvgToggle(true);
+      this._addKillfeed('[공습] 포병 사격 요청 — 3.5초 후 탄착! 엄폐하십시오', 'supply');
+      this._showBanner('공습 요청 확인 — 3.5초 후 탄착', 1.8);
+      return true;
+    }
+
+    _updateAirstrikes(dt) {
+      for (let i = this.airstrikes.length - 1; i >= 0; i--) {
+        const a = this.airstrikes[i];
+        a.life -= dt;
+        a.marker.rotation.y += dt * 0.3;
+        a.marker.children.forEach((c, k) => { c.position.y += dt * (0.3 + k * 0.05); });
+        if (a.timer > 0) {
+          a.timer -= dt;
+        } else if (a.shells > 0) {
+          a.shellTimer -= dt;
+          if (a.shellTimer <= 0) {
+            a.shellTimer = 0.28 + Math.random() * 0.2;
+            a.shells -= 1;
+            const ang = Math.random() * Math.PI * 2;
+            const r = Math.sqrt(Math.random()) * 11;
+            const pos = new THREE.Vector3(a.pos.x + Math.cos(ang) * r, a.pos.y + 0.3, a.pos.z + Math.sin(ang) * r);
+            pos.y = this.mode === 'range' ? 0.3 : this.map.getGroundHeightAt(pos.x, pos.z, a.pos.y + 1) + 0.3;
+            this.throwables.detonateAt(pos, this.enemyManager, this.playerPos,
+              (dmg, p) => this._onPlayerHit(dmg, p),
+              (enemy) => {
+                this.kills += 1;
+                this.score += 120;
+                this._creditPlayerKill(false);
+                this._addKillfeed(`[공습] ${enemy.tag} 폭사`, 'headshot');
+              },
+              { scale: 1.7 });
+          }
+        }
+        if (a.life <= 0) {
+          this.scene.remove(a.marker);
+          this.airstrikes.splice(i, 1);
+        }
+      }
+    }
+
+    _weaponCard(info, actionsHtml, isCurrent = false) {
+      const cfg = WEAPON_CATALOG[info.id];
+      const cat = WEAPON_CATEGORIES[cfg.category];
+      const optic = cfg.opticType === 'scope' ? `${cfg.minZoom}-${cfg.maxZoom}x 가변` : cfg.opticType === 'greencircle' ? '그린서클' : cfg.opticType === 'ironsight' ? '기계식' : cfg.opticType === 'none' ? '조준기 없음' : '레드닷';
+      return `
+        <div class="inv-card${isCurrent ? ' current' : ''}" style="--cat:${cat.css}">
+          <div class="inv-card-top">
+            <span class="inv-cat">${cat.short} · ${cat.label}</span>
+            ${isCurrent ? '<span class="inv-cur">손에 든 무기</span>' : ''}
+          </div>
+          <div class="inv-wimg-wrap"><img class="inv-wimg" src="${this.thumbs.weaponImage(info.id)}" alt="${cfg.shortName}" title="${cfg.name}"><span class="inv-wcap">${cfg.shortName}</span></div>
+          <div class="inv-sub">${optic} · ${AMMO_LABELS[cfg.ammoType]} · 탄창 ${info.mag}/${cfg.magSize} · 예비 ${info.reserve}</div>
+          <div class="inv-actions">${actionsHtml}</div>
+        </div>`;
+    }
+
+    _renderInventory() {
+      const ws = this.weapons.weapons;
+      this.dom.invEquipped.innerHTML = ws.map((w, i) => this._weaponCard(
+        w,
+        `<span class="inv-key">${i === 2 ? "3번 · 권총 전용" : (i + 1) + "번 · 주무기"}</span>`,
+        i === this.weapons.currentIndex
+      )).join('');
+
+      const stored = this.bag.weapons;
+      let storedHtml = stored.map((info, i) => this._weaponCard(
+        info,
+        `<button class="inv-btn" data-act="equip" data-idx="${i}">들고 있는 무기와 교체</button>
+         <button class="inv-btn danger" data-act="drop" data-idx="${i}">버리기</button>`
+      )).join('');
+      for (let i = stored.length; i < BAG_LIMITS.weapons; i++) {
+        storedHtml += '<div class="inv-card empty">빈 무기 칸<br><small>무기를 주우면 들고 있던 무기가 이곳에 보관됩니다</small></div>';
+      }
+      this.dom.invStored.innerHTML = storedHtml;
+
+      const b = this.bag;
+      this.dom.invConsumables.innerHTML = `
+        <div class="inv-item"><span class="inv-ico med">✚</span><span>구급상자</span><strong>${b.medkits}/${BAG_LIMITS.medkits}</strong>
+          <button class="inv-btn" data-act="medkit" ${b.medkits <= 0 ? 'disabled' : ''}>사용 [H]</button></div>
+        <div class="inv-item"><span class="inv-ico plate">▣</span><span>방탄판</span><strong>${b.plates}/${BAG_LIMITS.plates}</strong>
+          <button class="inv-btn" data-act="plate" ${b.plates <= 0 ? 'disabled' : ''}>장착 [J]</button></div>
+        <div class="inv-item"><span class="inv-ico med">⚡</span><span>아드레날린</span><strong>${b.adrenaline}/${BAG_LIMITS.adrenaline}</strong>
+          <button class="inv-btn" data-act="adren" ${b.adrenaline <= 0 ? 'disabled' : ''}>사용 [K]</button></div>
+        <div class="inv-item"><span class="inv-ico frag">✈</span><span>공습 요청기 [X]</span><strong>${b.airstrike}/${BAG_LIMITS.airstrike}</strong></div>
+        <div class="inv-item"><span class="inv-ico frag">●</span><span>수류탄 [G]</span><strong>${this.fragCount}/${BAG_LIMITS.frag}</strong></div>
+        <div class="inv-item"><span class="inv-ico smoke">●</span><span>연막탄 [T]</span><strong>${this.smokeCount}/${BAG_LIMITS.smoke}</strong></div>
+        <div class="inv-item"><span class="inv-ico hp">♥</span><span>체력 / 아머</span><strong>${Math.ceil(this.hp)} / ${Math.ceil(this.armor)}</strong></div>`;
+
+      const usedTypes = new Set([...ws.map((w) => w.ammoType), ...stored.map((s) => WEAPON_CATALOG[s.id].ammoType)]);
+      // 내 모습 패널 상태 정보
+      const opStats = document.getElementById('inv-op-stats');
+      if (opStats) {
+        const cw = this.weapons.getCurrentWeapon();
+        opStats.innerHTML = `<div><span>체력</span><b style="color:${this.hp > 40 ? '#4ade80' : '#f87171'}">${Math.ceil(this.hp)}</b></div>
+          <div><span>방탄</span><b style="color:#60a5fa">${Math.ceil(this.armor)}</b></div>
+          <div><span>스태미나</span><b>${Math.ceil(this.stamina)}${this.exhausted ? ' (탈진)' : ''}</b></div>
+          <div><span>손에 든 총</span><b>${cw.shortName}</b></div>
+          <div><span>자세</span><b>${this.stance === 'prone' ? '엎드림' : this.stance === 'crouch' ? '앉음' : '서 있음'}</b></div>
+          <div><span>난이도</span><b>${this.diff.name}</b></div>`;
+      }
+      const STY = window.UrbanFPS.AMMO_STYLES;
+      this.dom.invAmmo.innerHTML = Object.keys(AMMO_LABELS).map((k) => {
+        const n = b.ammo[k] || 0;
+        const pct = Math.min(100, (n / BAG_LIMITS.ammoPerType) * 100);
+        const st = STY[k] || {};
+        return `<div class="inv-ammo-row${usedTypes.has(k) ? ' used' : ''}">
+            <span><i class="ammo-chip ammo-${st.kind || 'can'}" style="--ac:${st.css || '#facc15'};--ab:#${(st.body || 0x444444).toString(16).padStart(6, '0')}"></i>${AMMO_LABELS[k]}</span>
+            <div class="inv-ammo-track"><div style="width:${pct}%"></div></div>
+            <strong>${n}</strong>
+          </div>`;
+      }).join('');
+
+      const slotsUsed = stored.length + b.medkits + b.plates + this.fragCount + this.smokeCount;
+      const slotsMax = BAG_LIMITS.weapons + BAG_LIMITS.medkits + BAG_LIMITS.plates + BAG_LIMITS.frag + BAG_LIMITS.smoke;
+      this.dom.invCapacity.innerHTML = `가방 적재 <strong>${slotsUsed}/${slotsMax}</strong> · 탄약 ${this._bagTotalAmmo()}발 (재장전 시 자동 사용)`;
+    }
+
+    _onInventoryClick(e) {
+      const btn = e.target.closest('[data-act]');
+      if (!btn || btn.disabled) return;
+      const act = btn.dataset.act;
+      const idx = parseInt(btn.dataset.idx, 10);
+      if (act === 'equip') {
+        const info = this.bag.weapons[idx];
+        if (!info) return;
+        const slot = this.weapons.slotFor(info.id);
+        const { oldInfo } = this.weapons.equipIntoSlot(slot, info.id, info.mag, info.reserve);
+        this.bag.weapons[idx] = oldInfo;
+        this._updateWeaponUI();
+        this._addKillfeed(`[가방] ${WEAPON_CATALOG[info.id].shortName} 장착 ↔ ${WEAPON_CATALOG[oldInfo.id].shortName} 보관`, 'supply');
+      } else if (act === 'drop') {
+        const info = this.bag.weapons[idx];
+        if (!info) return;
+        this.bag.weapons.splice(idx, 1);
+        this.map.createDroppedWeaponAt(info.id, info.mag, info.reserve, this.playerPos.x + 0.8, this.playerPos.y - 1.72, this.playerPos.z + 0.8);
+      } else if (act === 'medkit') {
+        this._useMedkit();
+      } else if (act === 'plate') {
+        this._useArmorPlate();
+      } else if (act === 'adren') {
+        this._useAdrenaline();
+      }
+      this._renderInventory();
+    }
+
+    // 플레이어 사망: 카메라가 무릎 꺾이듯 주저앉으며 옆으로 쓰러짐 → 암전 → 결과 화면
+    _beginDeath(attackerPos) {
+      if (this.playerDead) return;
+      if (this.inventoryOpen) this.toggleInventory(false);
+      if (this.supplyCrate) this.closeSupply(true);
+      this.toggleArmory(false);
+      this.playerDead = true;
+      this.playerDowned = true;
+      this.mountedM2 = null;
+      this.weapons.isAds = false;
+      this.mouseDownLeft = false;
+      this.dom.scopeOverlay.classList.add('hidden');
+      this.dom.downedOverlay.classList.add('hidden');
+      const away = attackerPos ? Math.atan2(this.playerPos.x - attackerPos.x, this.playerPos.z - attackerPos.z) : this.yaw;
+      const side = Math.sin(away - this.yaw) >= 0 ? 1 : -1;
+      this.deathCam = {
+        t: 0,
+        startY: this.playerPos.y,
+        groundY: this._groundAt(this.playerPos.x, this.playerPos.z, this.playerPos.y - this.eyeCur),
+        vy: 0,
+        y: this.playerPos.y,
+        roll: this.camera.rotation.z,
+        rollTarget: side * (1.25 + Math.random() * 0.25),
+        pitch: this.pitch,
+        pitchTarget: Math.random() < 0.5 ? -0.25 : 0.45,
+        landed: false,
+        dur: 3.4
+      };
+      this.audio.playPlayerHit();
+    }
+
+    _updateDeathCam(dt) {
+      const d = this.deathCam;
+      d.t += dt;
+      // 무릎이 먼저 꺾이고(0.25s) → 중력으로 낙하 → 바닥 충돌 시 반동
+      if (d.t > 0.12 && !d.landed) {
+        d.vy -= 9.81 * dt * (d.t < 0.35 ? 0.6 : 1.0);
+        d.y += d.vy * dt;
+        const floor = d.groundY + 0.28;
+        if (d.y <= floor) {
+          d.y = floor;
+          if (Math.abs(d.vy) > 2) {
+            d.vy = Math.abs(d.vy) * 0.18;
+            this.shake = Math.max(this.shake, 0.5);
+            this.audio.playBodyFall(0);
+          } else {
+            d.landed = true;
+          }
+        }
+      }
+      const k = 1 - Math.pow(0.02, dt);
+      const fallT = Math.min(1, d.t / 0.9);
+      d.roll += (d.rollTarget * fallT - d.roll) * k * 2.2;
+      d.pitch += (d.pitchTarget - d.pitch) * k * 1.2;
+      this.camera.position.set(this.playerPos.x, d.y, this.playerPos.z);
+      const sh = this.shake * 0.03;
+      this.camera.rotation.set(d.pitch + (Math.random() - 0.5) * sh, this.yaw + (Math.random() - 0.5) * sh, d.roll);
+      // 총이 손에서 떨어져 화면 밖으로
+      this.weapons.weaponRoot.position.y -= dt * 1.4;
+      this.weapons.weaponRoot.rotation.z += dt * 2.0 * Math.sign(d.rollTarget);
+      if (d.t >= d.dur) this.triggerGameOver();
+    }
+
+    triggerGameOver() {
+      this.state = 'gameover';
+      this.playerDead = false;
+      this.deathCam = null;
+      this.inventoryOpen = false;
+      this.dom.inventory.classList.add('hidden');
+      this.toggleFullMap(false);
+      this.closeSupply(true);
+      this.mouseDownLeft = false;
+      this.weapons.isAds = false;
+      this.mountedM2 = null;
+      this.dom.scopeOverlay.classList.add('hidden');
+      this.dom.downedOverlay.classList.add('hidden');
+      this.dom.hud.classList.add('hidden');
+      document.exitPointerLock();
+
+      if (this.dom.gameoverTitle) {
+        this.dom.gameoverTitle.textContent = this.mode === 'story'
+          ? (this.storyFailReason ? '작전 실패 — 프로메테우스 기폭' : '리퍼 0 전사')
+          : this.mode === 'zombie' ? '감염자에게 전멸' : this.mode === 'alien' ? '외계 침공 저지 실패' : '전 분대 전사';
+      }
+      // 스토리: 시간 초과가 아니면 현재 장 체크포인트에서 재도전 가능
+      this.onlinePause = false;
+      if (this.chatOpen) this._closeChat();
+      document.getElementById('btn-retry').textContent = this.net.inGame
+        ? (this.net.isHost ? '방 전체 다시 출격' : '방장이 다시 시작하길 기다리는 중…')
+        : '다시 출격하기';
+      if (this.net.inGame && this.dom.gameoverTitle) this.dom.gameoverTitle.textContent = '팀 전멸 — 작전 실패';
+      const cpBtn = document.getElementById('btn-checkpoint');
+      const reason = document.getElementById('go-reason');
+      const canRetry = this.mode === 'story' && !this.storyFailReason;
+      cpBtn.classList.toggle('hidden', !canRetry);
+      reason.classList.toggle('hidden', this.mode !== 'story');
+      if (this.mode === 'story') {
+        reason.textContent = this.storyFailReason || `${this.campaign.chapter + 1}장에서 쓰러졌습니다. 체크포인트(장 시작 지점)에서 다시 도전할 수 있습니다.`;
+        if (!this.storyFailReason) this.campaign.active = false;
+      }
+      document.getElementById('go-wave').textContent = this.wave;
+      document.getElementById('go-kills').textContent = this.kills;
+      document.getElementById('go-headshots').textContent = this.headshots;
+      document.getElementById('go-score').textContent = this.score;
+      this.dom.gameoverScreen.classList.remove('hidden');
+    }
+
+    _showBanner(text, duration = 2.2) {
+      this.dom.centerBanner.textContent = text;
+      this.dom.centerBanner.classList.remove('hidden');
+      this.bannerTimer = duration;
+    }
+
+    _addKillfeed(text, cls = '') {
+      const item = document.createElement('div');
+      item.className = 'kf-item' + (cls ? ' ' + cls : '');
+      item.textContent = text;
+      this.dom.killfeed.prepend(item);
+      while (this.dom.killfeed.children.length > 5) {
+        this.dom.killfeed.lastChild.remove();
+      }
+      setTimeout(() => {
+        if (item.parentNode) item.remove();
+      }, 4800);
+    }
+
+    _showHitmarker(isCrit) {
+      this.dom.hitmarker.classList.remove('hidden', 'crit');
+      if (isCrit) this.dom.hitmarker.classList.add('crit');
+      this.hitmarkerTimer = 0.14;
+    }
+
+    // ---------------------------------------------------------------
+    // 피격 혈흔 (절차적 텍스처)
+    //  · spray : 화면 가장자리(텍스처 위쪽)에서 안쪽으로 뿌려진 비말
+    //            - 바깥쪽은 뭉친 핏덩이, 안쪽으로 갈수록 작고 길쭉한 방울
+    //            - 방울 테두리가 더 진한 실제 혈액의 마른 테 + 젖은 하이라이트
+    //  · edge  : 공격 방향 화면 테두리를 따라 번지는 불규칙한 붉은 띠
+    // ---------------------------------------------------------------
+    _bloodRng(seed) {
+      let s = seed;
+      return () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
+    }
+
+    _drawDrop(ctx, x, y, r, ang, stretch, rnd, alpha = 1) {
+      // 진행 방향으로 늘어난 물방울 + 꼬리
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(ang);
+      const ry = r * stretch;
+      const g = ctx.createRadialGradient(-r * 0.25, -ry * 0.2, r * 0.1, 0, 0, Math.max(r, ry));
+      g.addColorStop(0, `rgba(${175 + rnd() * 30 | 0},10,10,${0.8 * alpha})`);
+      g.addColorStop(0.7, `rgba(128,2,4,${0.9 * alpha})`);
+      g.addColorStop(1, `rgba(62,0,0,${0.96 * alpha})`);
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      if (stretch > 1.6 && r > 1.4) {
+        // 뒤쪽(원점 방향)으로 가늘어지는 꼬리
+        ctx.beginPath();
+        ctx.moveTo(-r * 0.55, -ry * 0.6);
+        ctx.quadraticCurveTo(0, -ry * (1.6 + rnd() * 1.4), r * 0.55, -ry * 0.6);
+        ctx.fill();
+      }
+      // 마른 테두리
+      if (r > 2.5) {
+        ctx.strokeStyle = `rgba(30,0,0,${0.55 * alpha})`;
+        ctx.lineWidth = Math.min(2.2, r * 0.18);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, r * 0.96, ry * 0.96, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      // 젖은 하이라이트
+      if (r > 3.5) {
+        ctx.fillStyle = `rgba(255,190,180,${0.28 * alpha})`;
+        ctx.beginPath();
+        ctx.ellipse(-r * 0.35, -ry * 0.3, r * 0.22, ry * 0.16, -0.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    _bloodTexture(i) {
+      if (!this._bloodTex) this._bloodTex = [];
+      if (this._bloodTex[i]) return this._bloodTex[i];
+      const S = 512;
+      const cv = document.createElement('canvas');
+      cv.width = S; cv.height = S;
+      const ctx = cv.getContext('2d');
+      const rnd = this._bloodRng(97 + i * 7919);
+      const ox = S * (0.4 + rnd() * 0.2);
+      const oy = -S * 0.06;
+      const spread = 0.65 + rnd() * 0.45; // 부채꼴 반각
+      // 1) 가장자리에 뭉친 핏덩이 (불규칙 윤곽, 겹겹이)
+      const blobAt = (x, y, r, a) => {
+        ctx.beginPath();
+        const n = 14;
+        const pts = [];
+        for (let k = 0; k < n; k++) {
+          const t = (k / n) * Math.PI * 2;
+          pts.push([x + Math.cos(t) * r * (0.7 + rnd() * 0.55), y + Math.sin(t) * r * (0.7 + rnd() * 0.55)]);
+        }
+        ctx.moveTo((pts[0][0] + pts[n - 1][0]) / 2, (pts[0][1] + pts[n - 1][1]) / 2);
+        for (let k = 0; k < n; k++) {
+          const p = pts[k], q = pts[(k + 1) % n];
+          ctx.quadraticCurveTo(p[0], p[1], (p[0] + q[0]) / 2, (p[1] + q[1]) / 2);
+        }
+        ctx.closePath();
+        const g = ctx.createRadialGradient(x, y - r * 0.3, r * 0.1, x, y, r * 1.25);
+        g.addColorStop(0, `rgba(165,8,8,${a})`);
+        g.addColorStop(0.65, `rgba(118,2,4,${a})`);
+        g.addColorStop(1, `rgba(36,0,0,${a})`);
+        ctx.fillStyle = g;
+        ctx.fill();
+        ctx.strokeStyle = `rgba(28,0,0,${a * 0.5})`;
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      };
+      const clumps = 4 + (rnd() * 4 | 0);
+      for (let k = 0; k < clumps; k++) {
+        const a = (rnd() - 0.5) * spread * 1.4;
+        const d = 20 + rnd() * 70;
+        blobAt(ox + Math.sin(a) * d, oy + Math.cos(a) * d, 22 + rnd() * 34, 0.82 + rnd() * 0.15);
+      }
+      // 2) 핏덩이에서 안쪽으로 뻗는 가는 줄기
+      const streaks = 4 + (rnd() * 5 | 0);
+      for (let k = 0; k < streaks; k++) {
+        const a = (rnd() - 0.5) * spread * 2;
+        const d0 = 50 + rnd() * 40;
+        const d1 = d0 + 25 + rnd() * 85;
+        const w0 = 3 + rnd() * 5;
+        const x0 = ox + Math.sin(a) * d0, y0 = oy + Math.cos(a) * d0;
+        const x1 = ox + Math.sin(a) * d1, y1 = oy + Math.cos(a) * d1;
+        const nx = Math.cos(a), ny = -Math.sin(a);
+        ctx.fillStyle = 'rgba(120,2,4,0.85)';
+        ctx.beginPath();
+        ctx.moveTo(x0 + nx * w0, y0 + ny * w0);
+        ctx.quadraticCurveTo((x0 + x1) / 2 + nx * w0 * 0.3, (y0 + y1) / 2 + ny * w0 * 0.3, x1, y1);
+        ctx.quadraticCurveTo((x0 + x1) / 2 - nx * w0 * 0.3, (y0 + y1) / 2 - ny * w0 * 0.3, x0 - nx * w0, y0 - ny * w0);
+        ctx.closePath();
+        ctx.fill();
+        this._drawDrop(ctx, x1, y1, w0 * (0.6 + rnd() * 0.5), -a, 1.3 + rnd() * 0.6, rnd);
+      }
+      // 3) 비말: 멀수록 작고, 진행 방향으로 길쭉
+      const drops = 160 + (rnd() * 80 | 0);
+      for (let k = 0; k < drops; k++) {
+        const a = (rnd() - 0.5) * spread * 2.2;
+        const tt = Math.pow(rnd(), 1.35);
+        const d = 60 + tt * (S * 0.95);
+        const x = ox + Math.sin(a) * d;
+        const y = oy + Math.cos(a) * d;
+        if (x < -10 || x > S + 10 || y > S + 10) continue;
+        const r = Math.max(0.9, (1 - tt * 0.8) * (2 + rnd() * rnd() * 11));
+        const stretch = 1 + tt * (0.6 + rnd() * 2.2);
+        this._drawDrop(ctx, x, y, r, -a, stretch, rnd, 0.75 + rnd() * 0.25);
+      }
+      // 4) 가장자리로 갈수록 투명해지도록 마스크 (사각형 경계가 보이지 않게)
+      ctx.globalCompositeOperation = 'destination-in';
+      const m = ctx.createRadialGradient(ox, oy + S * 0.05, S * 0.15, ox, oy, S * 1.0);
+      m.addColorStop(0, 'rgba(0,0,0,1)');
+      m.addColorStop(0.75, 'rgba(0,0,0,0.85)');
+      m.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = m;
+      ctx.fillRect(0, 0, S, S);
+      ctx.globalCompositeOperation = 'source-over';
+      const url = `url(${cv.toDataURL('image/png')})`;
+      this._bloodTex[i] = url;
+      return url;
+    }
+
+    _bloodEdgeTexture(i) {
+      if (!this._bloodEdgeTex) this._bloodEdgeTex = [];
+      if (this._bloodEdgeTex[i]) return this._bloodEdgeTex[i];
+      const W = 1024, H = 320;
+      const cv = document.createElement('canvas');
+      cv.width = W; cv.height = H;
+      const ctx = cv.getContext('2d');
+      const rnd = this._bloodRng(4441 + i * 1301);
+      // 불규칙하게 번진 피 얼룩 띠 (위쪽 = 화면 가장자리)
+      for (let k = 0; k < 260; k++) {
+        const x = rnd() * W;
+        const y = Math.pow(rnd(), 2.2) * H * 0.75;
+        const r = (1 - y / H) * (18 + rnd() * 46);
+        const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+        const a = 0.18 + rnd() * 0.3;
+        g.addColorStop(0, `rgba(${80 + rnd() * 40 | 0},0,2,${a})`);
+        g.addColorStop(1, 'rgba(60,0,0,0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(x - r, y - r, r * 2, r * 2);
+      }
+      for (let k = 0; k < 90; k++) {
+        const x = rnd() * W;
+        const tt = Math.pow(rnd(), 1.4);
+        const y = 30 + tt * H * 0.85;
+        this._drawDrop(ctx, x, y, Math.max(0.7, (1 - tt) * (1 + rnd() * 5)), 0, 1 + tt * 1.8, rnd, 0.8);
+      }
+      // 좌우 끝과 아래쪽이 자연스럽게 사라지도록
+      ctx.globalCompositeOperation = 'destination-in';
+      const gx = ctx.createLinearGradient(0, 0, W, 0);
+      gx.addColorStop(0, 'rgba(0,0,0,0)'); gx.addColorStop(0.2, 'rgba(0,0,0,1)'); gx.addColorStop(0.8, 'rgba(0,0,0,1)'); gx.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = gx; ctx.fillRect(0, 0, W, H);
+      const gy = ctx.createLinearGradient(0, 0, 0, H);
+      gy.addColorStop(0, 'rgba(0,0,0,1)'); gy.addColorStop(0.55, 'rgba(0,0,0,0.7)'); gy.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = gy; ctx.fillRect(0, 0, W, H);
+      ctx.globalCompositeOperation = 'source-over';
+      const url = `url(${cv.toDataURL('image/png')})`;
+      this._bloodEdgeTex[i] = url;
+      return url;
+    }
+
+    _spawnBloodSplat(relAngle, sev) {
+      const box = document.getElementById('blood-splats');
+      if (!box) return;
+      const W = window.innerWidth, H = window.innerHeight;
+      // 공격자 방향 (화면 좌표: 위 = 정면)
+      const baseA = -relAngle;
+      const edgePoint = (a) => {
+        const dx = Math.sin(a), dy = -Math.cos(a);
+        const t = Math.min((W / 2) / Math.max(1e-3, Math.abs(dx)), (H / 2) / Math.max(1e-3, Math.abs(dy)));
+        return { x: W / 2 + dx * t, y: H / 2 + dy * t, dx, dy };
+      };
+      const add = (cls, tex, a, w, h, inset, op, life, drip) => {
+        const p = edgePoint(a);
+        const el = document.createElement('div');
+        el.className = cls;
+        el.style.backgroundImage = tex;
+        el.style.width = `${w}px`;
+        el.style.height = `${h}px`;
+        el.style.left = `${p.x - p.dx * inset}px`;
+        el.style.top = `${p.y - p.dy * inset}px`;
+        // 텍스처 위쪽(가장자리 쪽)이 화면 바깥을 향하도록 회전
+        el.style.setProperty('--rot', `${Math.atan2(p.dx, -p.dy)}rad`);
+        el.style.setProperty('--op', op.toFixed(2));
+        el.style.setProperty('--drip', `${drip.toFixed(0)}px`);
+        el.style.setProperty('--life', `${life.toFixed(2)}s`);
+        box.appendChild(el);
+        setTimeout(() => el.remove(), life * 1000 + 60);
+      };
+      const m = Math.min(W, H);
+      // 테두리 번짐 1장
+      add('blood-edge', this._bloodEdgeTexture(Math.random() * 4 | 0), baseA, Math.max(W, H) * 0.95, m * (0.32 + sev * 0.18), m * (0.16 + sev * 0.09), 0.6 + sev * 0.35, 1.6 + sev * 0.8, 0);
+      // 비말 1~3장 (공격 방향 주변으로 약간씩 흩어짐)
+      const count = sev > 0.55 ? 3 : sev > 0.2 ? 2 : 1;
+      for (let n = 0; n < count; n++) {
+        const a = baseA + (Math.random() - 0.5) * (0.5 + n * 0.35);
+        const size = m * (0.55 + sev * 0.35 + Math.random() * 0.12);
+        add('blood-splat', this._bloodTexture(Math.random() * 10 | 0), a, size, size, size * (0.44 + Math.random() * 0.06), 0.78 + sev * 0.2, 2.8 + sev * 1.8 + Math.random() * 0.6, 8 + Math.random() * 22);
+      }
+      while (box.children.length > 12) box.firstChild.remove();
+    }
+
+    _onPlayerHit(damage, attackerPos) {
+      if (this.state !== 'playing' || this.playerDowned) return;
+
+      let hpDmg = damage;
+      if (this.armor > 0) {
+        const absorbed = Math.min(this.armor, Math.ceil(damage * 0.6));
+        this.armor -= absorbed;
+        hpDmg = Math.max(1, damage - absorbed);
+      }
+
+      if (this.mode === 'range') hpDmg = Math.min(hpDmg, Math.max(0, this.hp - 1)); // 사격장에서는 사망하지 않음
+      this.hp = Math.max(0, this.hp - hpDmg);
+      this.damageFlashTimer = 0.28;
+      this.hitPulse = Math.min(1, this.hitPulse + damage / 40);
+      this.shake = Math.max(this.shake, Math.min(0.6, damage / 60));
+      // 에임 펀치: 맞는 순간 시점이 툭 튀었다가 제자리로 돌아옴 (조준 중엔 더 크게 느껴짐)
+      {
+        const s = Math.min(1, damage / 45);
+        const ads = this.weapons.adsProgress > 0.5 ? 1.35 : 1;
+        this.recoilOffsetPitch += (0.014 + s * 0.035) * ads;
+        this.recoilOffsetYaw += (Math.random() - 0.5) * (0.02 + s * 0.04) * ads;      }
+      this.audio.playPlayerHit(Math.min(1, damage / 45), hpDmg < damage);
+
+      const dx = attackerPos.x - this.playerPos.x;
+      const dz = attackerPos.z - this.playerPos.z;
+      const angleToEnemy = Math.atan2(-dx, -dz);
+      const relAngle = angleToEnemy - this.yaw;
+
+      const arc = document.createElement('div');
+      arc.className = 'dmg-arc';
+      arc.style.transform = `rotate(${-relAngle}rad)`;
+      this.dom.damageIndicators.appendChild(arc);
+      setTimeout(() => arc.remove(), 420);
+
+      // 화면이 피해량만큼 살짝 붉게 물들고, 공격받은 방향 가장자리에 붉은 빛이 번짐
+      const sev = Math.min(1, hpDmg / 45);
+      this.hitTint = Math.min(0.85, (this.hitTint || 0) + 0.22 + sev * 0.45);
+      if (this.dom.hitDir) {
+        const sx = Math.sin(-relAngle);
+        const sy = -Math.cos(-relAngle);
+        const px = 50 + sx * 62;
+        const py = 50 + sy * 62;
+        const glow = document.createElement('div');
+        glow.className = 'hit-glow';
+        const a = (0.35 + sev * 0.4).toFixed(2);
+        glow.style.background = `radial-gradient(ellipse 70% 70% at ${px.toFixed(1)}% ${py.toFixed(1)}%, rgba(170,8,8,${a}) 0%, rgba(120,0,0,${(a * 0.45).toFixed(2)}) 35%, transparent 62%)`;
+        this.dom.hitDir.appendChild(glow);
+        while (this.dom.hitDir.children.length > 6) this.dom.hitDir.firstChild.remove();
+        setTimeout(() => glow.remove(), 950);
+      }
+      this._spawnBloodSplat(relAngle, sev);
+
+      if (this.hp <= 0) {
+        this.closeHack(false);
+        if (this.chatOpen) this._closeChat();
+        // 온라인: 항상 쓰러짐 상태 → 팀원이 소생 (전원 쓰러지면 방장이 작전 실패 처리)
+        if (this.allyManager.hasAliveAlly() || this.net.inGame) {
+          // Player enters Downed state -> Teammate comes to revive for 8 seconds -> HP 30!
+          if (this.inventoryOpen) this.toggleInventory(false);
+          if (this.supplyCrate) this.closeSupply(true);
+          this.playerDowned = true;
+          this.playerDownedTimer = 0;
+          this.mountedM2 = null;
+          this.weapons.isAds = false;
+          this.mouseDownLeft = false;
+          this.dom.scopeOverlay.classList.add('hidden');
+          this.dom.downedOverlay.classList.remove('hidden');
+          this.downAnim = 0;
+          this.downSide = Math.random() < 0.5 ? -1 : 1;
+          this._addKillfeed('[경고] 치명상! 아군 분대원이 소생하러 이동 중...', 'headshot');
+        } else {
+          this._beginDeath(attackerPos);
+        }
+      }
+    }
+
+    _firePlayerOrM2(dt) {
+      if (this.playerDowned) return;
+
+      // M2 Browning .50cal Turret Firing
+      if (this.mountedM2) {
+        const m2 = this.mountedM2;
+        if (m2.cooldown > 0) m2.cooldown = Math.max(0, m2.cooldown - dt);
+        m2.meshData.flash.visible = m2.cooldown > 0.08;
+        m2.meshData.head.rotation.y = this.yaw;
+        m2.meshData.head.rotation.x = this.pitch;
+
+        if (this.mouseDownLeft && m2.cooldown <= 0 && m2.ammo > 0) {
+          m2.ammo -= 1;
+          m2.cooldown = 0.115; // ~520 RPM .50 BMG
+          m2.meshData.flash.visible = true;
+          m2.meshData.flash.rotation.z = Math.random() * Math.PI;
+          this.audio.playShot('m2browning', 0);
+
+          // 반동 억제 없음: 총구가 들린 만큼 그대로 유지 (직접 끌어내려야 함)
+          this.pitch += 0.011;
+          this.yaw += (Math.random() - 0.5) * 0.012;
+          this.recoilOffsetPitch += 0.01;
+          this.shake = Math.max(this.shake, 0.12);
+
+          const dir = new THREE.Vector3(
+            (Math.random() - 0.5) * 0.008,
+            (Math.random() - 0.5) * 0.008,
+            -1
+          ).normalize().applyEuler(this.camera.rotation);
+
+          const muzzleWorld = new THREE.Vector3(0, 0.02, -1.25).applyMatrix4(m2.meshData.head.matrixWorld);
+          this._performShotRaycast(dir, muzzleWorld, { shortName: 'M2 .50cal', damage: 64, headMultiplier: 2.2 });
+        }
+        this.justPressedLeft = false;
+        return;
+      }
+
+      // 망치를 들고 있으면 좌클릭 = 구조물 설치 (사격 없음)
+      if (this.builder.active) {
+        if (this.justPressedLeft) this.builder.tryPlace();
+        this.justPressedLeft = false;
+        return;
+      }
+      // 고RPM 총기는 한 프레임에 여러 발 발사 (프레임레이트와 무관하게 정확한 연사속도)
+      const justPressed = this.justPressedLeft;
+      this.justPressedLeft = false;
+      for (let k = 0; k < 6; k++) {
+        const shot = this.weapons.tryShoot(this.mouseDownLeft, justPressed && k === 0);
+        if (!shot) break;
+        this._handlePlayerShot(shot);
+      }
+      if (!this.mouseDownLeft) {
+        this.sprayTimer -= dt;
+        if (this.sprayTimer <= 0) this.sprayCount = Math.max(0, this.sprayCount - dt * 12);
+      }
+    }
+
+    _handlePlayerShot(shot) {
+      const { weapon, spread } = shot;
+      // 자세에 따른 안정성 (엎드림/앉음은 신체로 지지되는 실제 효과)
+      const stanceFactor = this.stance === 'prone' ? 0.6 : this.stance === 'crouch' ? 0.82 : 1.0;
+      this.sprayCount = Math.min(30, this.sprayCount + 1);
+      this.sprayTimer = 0.18;
+      // 연사할수록 탄 퍼짐 증가
+      const heat = Math.min(1, this.sprayCount / 12);
+      // 숨 참기 중이면 탄 퍼짐 절반, 헐떡이는 중이면 증가
+      const breathFactor = this.holdingBreath ? 0.45 : this.breathState === 'gasp' ? 1.5 : 1;
+      const finalSpread = spread * stanceFactor * breathFactor * (1 + heat * (weapon.opticType === 'scope' ? 0.6 : 1.4));
+
+      // 반동 억제 없음: 총구 상승량이 시점에 그대로 누적되고 자동으로 돌아오지 않음
+      //  · 연사할수록 상승폭이 커지고(최대 1.45배), 총기별로 한쪽으로 쏠리는 수평 반동
+      const climb = 1 + Math.min(0.45, this.sprayCount * 0.03);
+      const firstShot = this.sprayCount <= 1 ? 1.25 : 1;
+      const vKick = weapon.recoilPitch * stanceFactor * climb * firstShot * (0.85 + Math.random() * 0.3);
+      const bias = ((weapon.id.charCodeAt(0) + weapon.id.length) % 2 === 0 ? 1 : -1) * 0.35;
+      const hKick = (Math.random() - 0.5 + bias * Math.min(1, this.sprayCount / 6)) * 2 * weapon.recoilYaw * stanceFactor;
+      this.pitch = Math.min(Math.PI / 2 - 0.05, this.pitch + vKick);
+      this.yaw += hKick;
+      this.recoilOffsetPitch += vKick * 0.35; // 순간적인 화면 펀치 (영구 상승분과 별개)
+      this.recoilOffsetYaw += hKick * 0.3;
+      if (weapon.damage >= 80) this.shake = Math.max(this.shake, 0.18);
+
+      if (this.mode === 'range') this.range.stats.shots += 1;
+      this._ejectCasing(weapon);
+
+      const muzzleWorld = new THREE.Vector3(
+        this.weapons.adsProgress > 0.6 ? 0 : 0.18,
+        -0.08,
+        weapon.muzzleZ
+      ).applyMatrix4(this.camera.matrixWorld);
+
+      // 산탄총은 펠릿 여러 발 (원형 분산)
+      const pellets = weapon.pellets || 1;
+      for (let p = 0; p < pellets; p++) {
+        let ox = (Math.random() - 0.5) * finalSpread * 2;
+        let oy = (Math.random() - 0.5) * finalSpread * 2;
+        if (pellets > 1) {
+          const a = Math.random() * Math.PI * 2;
+          const r = Math.sqrt(Math.random()) * finalSpread;
+          ox = Math.cos(a) * r;
+          oy = Math.sin(a) * r;
+        }
+        const dir = new THREE.Vector3(ox, oy, -1).normalize().applyEuler(this.camera.rotation);
+        this._performShotRaycast(dir, muzzleWorld, weapon);
+      }
+    }
+
+    // 플레이어 본인의 처치 (분대원 처치와 구분) + 건설 자재 보상
+    _creditPlayerKill(headshot = false) {
+      this.playerKills += 1;
+      if (headshot) this.playerHeadshots += 1;
+      this.builder.addMaterials(4);
+      const el = document.getElementById('my-kills');
+      if (el) {
+        el.classList.remove('bump');
+        void el.offsetWidth;
+        el.classList.add('bump');
+      }
+    }
+
+    _enemyTag(enemy) {
+      return enemy.tag || 'AKM 적군';
+    }
+
+    _uiOpen() {
+      return this.inventoryOpen || !!this.supplyCrate || this.armoryOpen || this.fullMapOpen || !!this.hackOpen || !!this.chatOpen || !!this.onlinePause;
+    }
+
+    // 탄피 배출 (물리: 중력 · 바닥 튕김 · 회전)
+    _ejectCasing(weapon) {
+      if (weapon.rpm > 1500 && (this.weapons.shotCounter % 2)) return;
+      const isShell = weapon.ammoType === '12ga';
+      const m = new THREE.Mesh(isShell ? this.casingGeoShell : this.casingGeo, isShell ? this.shellMat : this.casingMat);
+      const ads = this.weapons.adsProgress;
+      const local = new THREE.Vector3(0.1 - ads * 0.05, -0.08 + ads * 0.02, -0.32);
+      m.position.copy(local.applyMatrix4(this.camera.matrixWorld));
+      const right = new THREE.Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion);
+      const up = new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion);
+      const vel = right.multiplyScalar(2.2 + Math.random() * 1.2).add(up.multiplyScalar(1.4 + Math.random() * 0.8));
+      m.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+      this.scene.add(m);
+      this.casings.push({ mesh: m, vel, spin: new THREE.Vector3((Math.random() - 0.5) * 30, (Math.random() - 0.5) * 30, (Math.random() - 0.5) * 30), life: 3.5, bounces: 0 });
+      if (this.casings.length > 90) {
+        const old = this.casings.shift();
+        this.scene.remove(old.mesh);
+      }
+    }
+
+    _updateCasings(dt) {
+      for (let i = this.casings.length - 1; i >= 0; i--) {
+        const c = this.casings[i];
+        c.life -= dt;
+        if (c.bounces < 4) {
+          c.vel.y -= 9.81 * dt;
+          c.mesh.position.addScaledVector(c.vel, dt);
+          c.mesh.rotation.x += c.spin.x * dt;
+          c.mesh.rotation.y += c.spin.y * dt;
+          c.mesh.rotation.z += c.spin.z * dt;
+          const gy = this.mode === 'range' ? 0 : this.map.getGroundHeightAt(c.mesh.position.x, c.mesh.position.z, c.mesh.position.y + 0.2);
+          if (c.mesh.position.y <= gy + 0.006 && c.vel.y < 0) {
+            c.mesh.position.y = gy + 0.006;
+            c.vel.y = -c.vel.y * 0.35;
+            c.vel.x *= 0.55;
+            c.vel.z *= 0.55;
+            c.spin.multiplyScalar(0.5);
+            c.bounces += 1;
+            if (c.bounces >= 4) c.mesh.rotation.set(Math.PI / 2, 0, Math.random() * 6);
+          }
+        }
+        if (c.life <= 0) {
+          this.scene.remove(c.mesh);
+          this.casings.splice(i, 1);
+        }
+      }
+    }
+
+    // 피격 시 혈흔 분무 + 비산 방울
+    _spawnBloodSpray(point, dir, color) {
+      const mistMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.55, depthWrite: false });
+      const mist = new THREE.Mesh(this.dustGeo, mistMat);
+      mist.position.copy(point);
+      this.scene.add(mist);
+      this.particles.push({ mesh: mist, vel: dir.clone().multiplyScalar(1.2), life: 0.35, maxLife: 0.35, mist: true, grow: 5, noGravity: true });
+      const dropGeo = this._dropGeo || (this._dropGeo = new THREE.SphereGeometry(0.018, 4, 3));
+      this._dropMats = this._dropMats || {};
+      const dropMat = this._dropMats[color] || (this._dropMats[color] = new THREE.MeshBasicMaterial({ color }));
+      for (let i = 0; i < 7; i++) {
+        const m = new THREE.Mesh(dropGeo, dropMat);
+        m.position.copy(point);
+        this.scene.add(m);
+        const v = dir.clone().multiplyScalar(2 + Math.random() * 3).add(new THREE.Vector3((Math.random() - 0.5) * 2.5, Math.random() * 2, (Math.random() - 0.5) * 2.5));
+        this.particles.push({ mesh: m, vel: v, life: 0.5 + Math.random() * 0.3 });
+      }
+    }
+
+    // 탄착 흙먼지 / 콘크리트 가루
+    _spawnDust(point, normal, color = 0x9a9387) {
+      const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.5, depthWrite: false });
+      for (let i = 0; i < 2; i++) {
+        const m = new THREE.Mesh(this.dustGeo, mat.clone());
+        m.position.copy(point);
+        this.scene.add(m);
+        const v = (normal ? normal.clone() : new THREE.Vector3(0, 1, 0)).multiplyScalar(0.8 + Math.random()).add(new THREE.Vector3((Math.random() - 0.5) * 0.6, 0.4, (Math.random() - 0.5) * 0.6));
+        this.particles.push({ mesh: m, vel: v, life: 0.7, maxLife: 0.7, mist: true, grow: 3.5, noGravity: true });
+      }
+    }
+
+    // =====================================================================
+    // Supply crate: pick only what you want (보급품 선택)
+    // =====================================================================
+    openSupply(crate) {
+      if (this.inventoryOpen) this.toggleInventory(false);
+      this.supplyCrate = crate;
+      this.mouseDownLeft = false;
+      this.weapons.isAds = false;
+      this.justPressedInteract = false;
+      this.dom.supply.classList.remove('hidden');
+      this._renderSupply();
+      if (document.pointerLockElement) document.exitPointerLock();
+    }
+
+    closeSupply(silent = false) {
+      const crate = this.supplyCrate;
+      if (!crate) return;
+      this.supplyCrate = null;
+      this.justPressedInteract = false;
+      this.dom.supply.classList.add('hidden');
+      if (crate.loot.length === 0) this.supplyManager.removeCrate(crate);
+      if (!silent && this.state === 'playing' && !this.playerDowned) this.renderer.domElement.requestPointerLock();
+    }
+
+    _supplyItemInfo(item) {
+      const b = this.bag;
+      switch (item.kind) {
+        case 'weapon': {
+          const cfg = WEAPON_CATALOG[item.id];
+          const cat = WEAPON_CATEGORIES[cfg.category];
+          const slot = this.weapons.slotFor(item.id);
+          const cur = this.weapons.weapons[slot];
+          const optic = cfg.opticType === 'scope' ? `${cfg.minZoom}-${cfg.maxZoom}x 가변 스코프` : cfg.opticName;
+          return {
+            img: this.thumbs.weaponImage(item.id),
+            color: cat.css, tag: `${cat.short} · ${cat.label}`, name: cfg.name,
+            sub: `${optic} · ${AMMO_LABELS[cfg.ammoType]} · 피해 ${cfg.damage}${cfg.pellets ? '×' + cfg.pellets : ''} · ${cfg.rpm}RPM`,
+            note: `${slot === 2 ? '3번 권총 칸' : (slot + 1) + '번 주무기 칸'}에 장착 · ${cur.shortName}은(는) ${b.weapons.length < BAG_LIMITS.weapons ? '가방으로' : '바닥으로'}`,
+            ok: true
+          };
+        }
+        case 'medkit': {
+          const room = BAG_LIMITS.medkits - b.medkits;
+          return { color: '#f87171', tag: '의료', name: `구급상자 ×${item.n}`, sub: '[H] 사용 시 체력 +50', note: room > 0 ? `가방 여유 ${room}칸` : '가방 가득', ok: room > 0 };
+        }
+        case 'plate': {
+          const room = BAG_LIMITS.plates - b.plates;
+          return { color: '#60a5fa', tag: '방호', name: `방탄판 ×${item.n}`, sub: '[J] 장착 시 아머 +50', note: room > 0 ? `가방 여유 ${room}칸` : '가방 가득', ok: room > 0 };
+        }
+        case 'vest':
+          return { color: '#38bdf8', tag: '방호', name: '방탄조끼 교체', sub: '즉시 아머 100으로 회복', note: this.armor >= 100 ? '아머 최대' : `현재 아머 ${Math.ceil(this.armor)}`, ok: this.armor < 100 };
+        case 'heal':
+          return { color: '#4ade80', tag: '의료', name: '야전 응급처치 키트', sub: '즉시 체력 100으로 회복', note: this.hp >= 100 ? '체력 최대' : `현재 체력 ${Math.ceil(this.hp)}`, ok: this.hp < 100 };
+        case 'ammo': {
+          const room = BAG_LIMITS.ammoPerType - (b.ammo[item.type] || 0);
+          const usable = this.weapons.weapons.some((w) => w.ammoType === item.type);
+          return { color: '#facc15', tag: usable ? '탄약 · 사용 중인 탄종' : '탄약', name: `${AMMO_LABELS[item.type]} ${item.rounds}발`, sub: '가방 보관 · 재장전 시 자동 사용', note: room > 0 ? `여유 ${room}발` : '가방 가득', ok: room > 0 };
+        }
+        case 'frag': {
+          const room = BAG_LIMITS.frag - this.fragCount;
+          return { color: '#84cc16', tag: '투척', name: `수류탄 ×${item.n}`, sub: '[G] 투척', note: room > 0 ? `여유 ${room}개` : '가득', ok: room > 0 };
+        }
+        case 'smoke': {
+          const room = BAG_LIMITS.smoke - this.smokeCount;
+          return { color: '#94a3b8', tag: '투척', name: `연막탄 ×${item.n}`, sub: '[T] 투척', note: room > 0 ? `여유 ${room}개` : '가득', ok: room > 0 };
+        }
+        case 'adrenaline': {
+          const room = BAG_LIMITS.adrenaline - b.adrenaline;
+          return { color: '#f472b6', tag: '의료 · 신규', name: `아드레날린 주사기 ×${item.n}`, sub: '[K] 20초간 스태미나 무한 · 이동 +15% · 체력 +30', note: room > 0 ? `여유 ${room}개` : '가득', ok: room > 0 };
+        }
+        case 'airstrike': {
+          const room = BAG_LIMITS.airstrike - b.airstrike;
+          return { color: '#ef4444', tag: '지원 · 신규', name: `공습 요청기 ×${item.n}`, sub: '[X] 조준 지점에 3.5초 후 포격 6발 (반경 11m)', note: room > 0 ? `여유 ${room}개` : '가득', ok: room > 0 };
+        }
+        case 'materials': {
+          const room = 400 - this.builder.materials;
+          return { color: '#fbbf24', tag: '건설 · 신규', name: `건설 자재 ×${item.n}`, sub: '[4] 망치로 모래주머니·벽·진지 건설', note: room > 0 ? `현재 ${this.builder.materials} / 400` : '가득', ok: room > 0 && !this.builder.unlimited };
+        }
+        case 'ammocrate': {
+          const need = this.weapons.weapons.some((w) => w.reserve < w.reserveMax);
+          return { color: '#facc15', tag: '탄약 · 신규', name: '탄약 보급 상자', sub: '장착한 모든 총기의 예비탄을 최대로 보충', note: need ? '보충 가능' : '모두 가득', ok: need };
+        }
+        default:
+          return { color: '#94a3b8', tag: '', name: item.kind, sub: '', note: '', ok: false };
+      }
+    }
+
+    _renderSupply() {
+      const crate = this.supplyCrate;
+      if (!crate) return;
+      const html = crate.loot.map((item, i) => {
+        const info = this._supplyItemInfo(item);
+        return `
+          <div class="inv-card supply-card" style="--cat:${info.color}">
+            <div class="inv-card-top"><span class="inv-cat">${info.tag}</span></div>
+            ${info.img ? `<div class="inv-wimg-wrap"><img class="inv-wimg" src="${info.img}" alt="${info.name}"><span class="inv-wcap">${info.name}</span></div>` : `<div class="inv-name">${info.name}</div>`}
+            <div class="inv-sub">${info.sub}</div>
+            <div class="inv-sub">${info.note}</div>
+            <div class="inv-actions"><button class="inv-btn" data-take="${i}" ${info.ok ? '' : 'disabled'}>가져가기</button></div>
+          </div>`;
+      }).join('');
+      this.dom.supplyList.innerHTML = html || '<div class="inv-card empty">보급 상자가 비었습니다</div>';
+      const T = SUPPLY_TYPES[crate.type || 'standard'];
+      const badge = this.dom.supply.querySelector('.badge');
+      if (badge) badge.textContent = `SUPPLY DROP // ${T.label}`;
+      this.dom.supplyStatus.textContent = `HP ${Math.ceil(this.hp)} · 아머 ${Math.ceil(this.armor)} · 가방 무기 ${this.bag.weapons.length}/${BAG_LIMITS.weapons} · 구급 ${this.bag.medkits}/${BAG_LIMITS.medkits} · 방탄판 ${this.bag.plates}/${BAG_LIMITS.plates} · 아드레날린 ${this.bag.adrenaline}/${BAG_LIMITS.adrenaline} · 공습 ${this.bag.airstrike}/${BAG_LIMITS.airstrike}`;
+    }
+
+    _takeSupplyItem(index) {
+      const crate = this.supplyCrate;
+      if (!crate) return;
+      const item = crate.loot[index];
+      if (!item || !this._supplyItemInfo(item).ok) return;
+      let consumed = true;
+      switch (item.kind) {
+        case 'weapon': {
+          const res = this._takeWeapon(item.id, null, null, crate.x + 1.2, 0.1, crate.z + 1.2);
+          this._addKillfeed(`[보급] ${WEAPON_CATALOG[item.id].name} 장착${res.oldInfo ? ` · ${WEAPON_CATALOG[res.oldInfo.id].shortName} ${res.where}` : ''}`, 'supply');
+          break;
+        }
+        case 'medkit': {
+          const take = Math.min(item.n, BAG_LIMITS.medkits - this.bag.medkits);
+          this.bag.medkits += take;
+          item.n -= take;
+          consumed = item.n <= 0;
+          break;
+        }
+        case 'plate': {
+          const take = Math.min(item.n, BAG_LIMITS.plates - this.bag.plates);
+          this.bag.plates += take;
+          item.n -= take;
+          consumed = item.n <= 0;
+          break;
+        }
+        case 'vest': this.armor = 100; break;
+        case 'heal': this.hp = 100; break;
+        case 'ammo': {
+          const take = Math.min(item.rounds, BAG_LIMITS.ammoPerType - (this.bag.ammo[item.type] || 0));
+          this.bag.ammo[item.type] = (this.bag.ammo[item.type] || 0) + take;
+          item.rounds -= take;
+          consumed = item.rounds <= 0;
+          break;
+        }
+        case 'frag': {
+          const take = Math.min(item.n, BAG_LIMITS.frag - this.fragCount);
+          this.fragCount += take;
+          item.n -= take;
+          consumed = item.n <= 0;
+          break;
+        }
+        case 'smoke': {
+          const take = Math.min(item.n, BAG_LIMITS.smoke - this.smokeCount);
+          this.smokeCount += take;
+          item.n -= take;
+          consumed = item.n <= 0;
+          break;
+        }
+        case 'adrenaline': {
+          const take = Math.min(item.n, BAG_LIMITS.adrenaline - this.bag.adrenaline);
+          this.bag.adrenaline += take;
+          item.n -= take;
+          consumed = item.n <= 0;
+          break;
+        }
+        case 'airstrike': {
+          const take = Math.min(item.n, BAG_LIMITS.airstrike - this.bag.airstrike);
+          this.bag.airstrike += take;
+          item.n -= take;
+          consumed = item.n <= 0;
+          break;
+        }
+        case 'ammocrate':
+          for (const w of this.weapons.weapons) w.reserve = w.reserveMax;
+          break;
+        case 'materials':
+          this.builder.addMaterials(item.n);
+          this._updateWeaponUI();
+          break;
+        default: break;
+      }
+      if (consumed) crate.loot.splice(index, 1);
+      this.audio.playPickupChime();
+      this._renderSupply();
+    }
+
+    // 무기 획득 공통 처리: 권총은 3번 칸, 주무기는 1·2번 칸 (들고 있던 무기는 가방 또는 바닥으로)
+    _takeWeapon(id, mag, reserve, dropX, dropY, dropZ) {
+      const slot = this.weapons.slotFor(id);
+      const { oldInfo } = this.weapons.equipIntoSlot(slot, id, mag, reserve);
+      let where = '';
+      if (oldInfo) {
+        if (this.bag.weapons.length < BAG_LIMITS.weapons) {
+          this.bag.weapons.push(oldInfo);
+          where = '가방 보관';
+        } else {
+          this.map.createDroppedWeaponAt(oldInfo.id, oldInfo.mag, oldInfo.reserve, dropX, dropY, dropZ);
+          where = '바닥에 버림';
+        }
+      }
+      this._updateWeaponUI();
+      return { slot, oldInfo, where };
+    }
+
+    _performShotRaycast(dir, muzzleWorld, weapon) {
+      if (this.mode === 'range') {
+        const hit = this.range.raycast(this.camera.position, dir, 420);
+        if (hit && hit.target) {
+          const res = this.range.registerHit(hit, weapon, dir);
+          this.audio.playHitmarker(hit.zone === 'head');
+          this._showHitmarker(hit.zone === 'head' || hit.zone === 'A');
+          this._spawnImpactSparks(hit.point, hit.zone === 'steel' ? 0xfff1c2 : 0xd9c8a0, 4);
+          this._spawnPlayerTracer(muzzleWorld, hit.point);
+          this.rangeHitText = `${res.dist}m · ${res.zoneLabel}`;
+          this.rangeHitTimer = 1.6;
+        } else if (hit) {
+          this._spawnImpactSparks(hit.point, 0x8a7a62, 3);
+          this._spawnDust(hit.point, hit.normal, 0x8a7a62);
+          this._spawnPlayerTracer(muzzleWorld, hit.point);
+        } else {
+          this._spawnPlayerTracer(muzzleWorld, this.camera.position.clone().addScaledVector(dir, 300));
+        }
+        return;
+      }
+      this.raycaster.set(this.camera.position, dir);
+      this.raycaster.far = 360;
+
+      const envHit = this.map.raycast(this.camera.position, dir, 360);
+      const enemyHits = this.raycaster.intersectObjects(this.enemyManager.hitMeshes, false);
+
+      const envDist = envHit ? envHit.distance : Infinity;
+      const enemyDist = enemyHits.length > 0 ? enemyHits[0].distance : Infinity;
+
+      if (enemyDist < envDist && enemyHits.length > 0) {
+        const hit = enemyHits[0];
+        const { enemy, hitZone } = hit.object.userData;
+        const mult = hitZone === 'head' ? weapon.headMultiplier : hitZone === 'limb' ? 0.75 : 1.0;
+        const dmg = Math.round(weapon.damage * mult);
+        const killed = this.enemyManager.damageEnemy(enemy, dmg, { dir, zone: hitZone, point: hit.point });
+
+        const isHeadshot = hitZone === 'head';
+        this.audio.playHitmarker(isHeadshot || killed);
+        this._showHitmarker(isHeadshot || killed);
+        const blood = enemy.kind === 'alien' ? 0x19c79a : enemy.kind === 'zombie' ? 0x5a1208 : 0x8a0b0b;
+        if (enemy.flying) this._spawnImpactSparks(hit.point, 0xffd27a, 7);
+        else this._spawnBloodSpray(hit.point, dir, blood);
+        this._spawnPlayerTracer(muzzleWorld, hit.point);
+        this.net.sendShot(muzzleWorld, hit.point, weapon.id || 'm2browning');
+
+        if (killed) {
+          this.kills += 1;
+          if (isHeadshot) this.headshots += 1;
+          this._creditPlayerKill(isHeadshot);
+          this.score += isHeadshot ? 160 : 100;
+          const enemyTag = this._enemyTag(enemy);
+          const label = isHeadshot ? `[${weapon.shortName}] HEADSHOT! ${enemyTag} 사살` : `[${weapon.shortName}] ${enemyTag} 사살`;
+          this._addKillfeed(label, isHeadshot ? 'headshot' : '');
+        }
+      } else if (envHit) {
+        this._spawnImpactSparks(envHit.point, 0xd4d4d8, 5);
+        this._spawnDust(envHit.point, envHit.normal);
+        this._spawnBulletDecal(envHit.point, envHit.normal);
+        this._spawnPlayerTracer(muzzleWorld, envHit.point);
+        this.net.sendShot(muzzleWorld, envHit.point, weapon.id || 'm2browning');
+      } else {
+        const farPoint = this.camera.position.clone().addScaledVector(dir, 200);
+        this._spawnPlayerTracer(muzzleWorld, farPoint);
+        this.net.sendShot(muzzleWorld, farPoint, weapon.id || 'm2browning');
+      }
+    }
+
+    _spawnPlayerTracer(start, end) {
+      const geo = new THREE.BufferGeometry().setFromPoints([start, end]);
+      const mat = new THREE.LineBasicMaterial({ color: 0xffe49e, transparent: true, opacity: 0.65 });
+      const line = new THREE.Line(geo, mat);
+      this.scene.add(line);
+      this.playerTracers.push({ line, life: 0.045 });
+    }
+
+    _spawnImpactSparks(point, colorHex, count) {
+      const geo = new THREE.BoxGeometry(0.05, 0.05, 0.05);
+      const mat = new THREE.MeshBasicMaterial({ color: colorHex });
+      for (let i = 0; i < count; i++) {
+        const m = new THREE.Mesh(geo, mat);
+        m.position.copy(point);
+        this.scene.add(m);
+        this.particles.push({
+          mesh: m,
+          vel: new THREE.Vector3((Math.random() - 0.5) * 4.5, Math.random() * 3.5, (Math.random() - 0.5) * 4.5),
+          life: 0.25 + Math.random() * 0.15
+        });
+      }
+    }
+
+    _spawnBulletDecal(point, normal) {
+      const worldNormal = normal.clone().normalize();
+      const decal = new THREE.Mesh(
+        new THREE.CircleGeometry(0.045, 6),
+        new THREE.MeshBasicMaterial({ color: 0x111111, side: THREE.DoubleSide })
+      );
+      decal.position.copy(point).addScaledVector(worldNormal, 0.012);
+      decal.lookAt(point.clone().add(worldNormal));
+      this.scene.add(decal);
+      this.decals.push(decal);
+      if (this.decals.length > 70) {
+        const old = this.decals.shift();
+        this.scene.remove(old);
+        old.geometry.dispose();
+      }
+    }
+
+    _groundAt(x, z, feetY) {
+      return this.mode === 'range' ? 0 : this.map.getGroundHeightAt(x, z, feetY);
+    }
+
+    _collide(pos, radius, height, feetY) {
+      if (this.mode === 'range') this.range.resolveCollision(pos, radius);
+      else this.map.resolveCircleCollision(pos, radius, height, feetY);
+    }
+
+    _updatePlayer(dt) {
+      if (this.playerDead && this.deathCam) {
+        this._updateDeathCam(dt);
+        return { weaponVis: { usingScopeOverlay: false }, isMoving: false, isSprinting: false };
+      }
+      if (this.playerDowned) {
+        // 치명상: 무릎이 꺾이며 바닥으로 쓰러지는 동작 (스냅 없이 부드럽게)
+        this.downAnim = Math.min(1, this.downAnim + dt * 1.8);
+        const e = this.downAnim * this.downAnim * (3 - 2 * this.downAnim);
+        const groundY = this._groundAt(this.playerPos.x, this.playerPos.z, this.playerPos.y - this.eyeCur);
+        const y = THREE.MathUtils.lerp(this.playerPos.y, groundY + 0.45, e);
+        if (this.downAnim >= 1) {
+          this.playerPos.y = groundY + 0.45;
+          this.eyeCur = 0.45;
+        }
+        this.camera.position.set(this.playerPos.x, y, this.playerPos.z);
+        const breathe = Math.sin(this.elapsedTime * 1.4) * 0.01;
+        this.camera.rotation.set(this.pitch * (1 - e * 0.5) - e * 0.1 + breathe, this.yaw, (this.downSide || 1) * 0.32 * e);
+        this.weapons.update(dt, false, false, 'prone', 0, false);
+        this.weapons.weaponRoot.position.y -= 0.12 * e;
+        return { weaponVis: { usingScopeOverlay: false }, isMoving: false, isSprinting: false };
+      }
+      this.downAnim = 0;
+
+      if (this.mountedM2) {
+        const m2 = this.mountedM2;
+        this.camera.position.set(m2.x, m2.y + 1.48, m2.z);
+        this.recoilOffsetPitch += (0 - this.recoilOffsetPitch) * Math.min(1, dt * 10);
+        this.recoilOffsetYaw += (0 - this.recoilOffsetYaw) * Math.min(1, dt * 10);
+        this.camera.rotation.y = this.yaw + this.recoilOffsetYaw;
+        this.camera.rotation.x = Math.max(-0.85, Math.min(0.85, this.pitch + this.recoilOffsetPitch));
+        this.camera.rotation.z = 0;
+        const weaponVis = this.weapons.update(dt, false, false, 'stand', 0, true);
+        return { weaponVis, isMoving: false, isSprinting: false };
+      }
+
+      // Q/E Lean
+      const targetLean = (this.keys['KeyE'] ? 1 : 0) - (this.keys['KeyQ'] ? 1 : 0);
+      this.leanValue += (targetLean - this.leanValue) * Math.min(1, dt * 12);
+
+      let moveF = 0;
+      let moveR = 0;
+      if (this.keys['KeyW']) moveF += 1;
+      if (this.keys['KeyS']) moveF -= 1;
+      if (this.keys['KeyD']) moveR += 1;
+      if (this.keys['KeyA']) moveR -= 1;
+
+      const isMoving = moveF !== 0 || moveR !== 0;
+      const wantsSprint = (this.keys['ShiftLeft'] || this.keys['ShiftRight']) && moveF > 0 && this.stance === 'stand' && !this.weapons.isAds;
+      let isSprinting = false;
+
+      // 스태미나: 바닥나면 탈진 → 35%까지 회복될 때까지 달리기 불가
+      const adren = this.adrenalineTimer > 0;
+      if (adren) this.exhausted = false;
+      if (wantsSprint && !this.exhausted && (this.stamina > 0 || adren)) {
+        isSprinting = true;
+        if (!adren) {
+          this.stamina = Math.max(0, this.stamina - 22 * dt);
+          if (this.stamina <= 0) this.exhausted = true; // 문구 없이 조용히 탈진 처리
+        }
+      } else {
+        this.stamina = Math.min(100, this.stamina + (this.exhausted ? 11 : 16) * dt);
+        if (this.exhausted && this.stamina >= 35) this.exhausted = false;
+      }
+
+      const curWeapon = this.weapons.getCurrentWeapon();
+      let speed = (curWeapon.id === 'p320' || curWeapon.id === 'glock19' || curWeapon.id === 'uzi' || curWeapon.id === 'mp7') ? 6.6 : 6.1;
+      speed *= curWeapon.moveMul || 1; // 기관총·미니건은 무거워 느림
+      if (adren) speed *= 1.15;
+      if (isSprinting) speed *= curWeapon.moveMul && curWeapon.moveMul < 0.7 ? 1.15 : 1.42;
+      if (this.stance === 'crouch') speed *= 0.6;
+      else if (this.stance === 'prone') speed *= 0.34;
+      if (this.weapons.adsProgress > 0.2) speed *= 0.65;
+
+      // 발 높이는 "현재 실제 눈높이(eyeCur)" 기준으로 계산.
+      // (자세를 바꾼 순간 목표 눈높이로 계산하면 발 위치가 바닥 아래로 잡혀 옥상에서 건물 외벽 충돌로
+      //  옆으로 밀려나던 순간이동 버그 수정)
+      const eyeOffset = this.stance === 'prone' ? 0.42 : this.stance === 'crouch' ? 1.08 : 1.72;
+      const currentFeetY = this.playerPos.y - this.eyeCur;
+      this.eyeCur += (eyeOffset - this.eyeCur) * Math.min(1, dt * 10);
+      const bodyHeight = Math.min(this.stance === 'prone' ? 0.55 : this.stance === 'crouch' ? 1.15 : 1.75, this.eyeCur + 0.05);
+
+      if (isMoving) {
+        const len = Math.hypot(moveF, moveR);
+        moveF /= len;
+        moveR /= len;
+
+        const forwardX = -Math.sin(this.yaw);
+        const forwardZ = -Math.cos(this.yaw);
+        const rightX = Math.cos(this.yaw);
+        const rightZ = -Math.sin(this.yaw);
+
+        this.playerPos.x += (forwardX * moveF + rightX * moveR) * speed * dt;
+        this.playerPos.z += (forwardZ * moveF + rightZ * moveR) * speed * dt;
+        this._collide(this.playerPos, 0.46, bodyHeight, Math.max(0, currentFeetY));
+
+        if (this.isGrounded) {
+          this.footstepTimer -= dt;
+          if (this.footstepTimer <= 0) {
+            this.audio.playFootstep(isSprinting);
+            this.footstepTimer = isSprinting ? 0.31 : this.stance === 'prone' ? 0.72 : this.stance === 'crouch' ? 0.54 : 0.42;
+          }
+        }
+      }
+
+      const groundY = this._groundAt(this.playerPos.x, this.playerPos.z, Math.max(0, currentFeetY));
+      let feet = currentFeetY;
+
+      if (!this.isGrounded || feet > groundY + 0.35) {
+        this.isGrounded = false;
+        this.velocityY -= 19.0 * dt;
+        feet += this.velocityY * dt;
+        if (feet <= groundY) {
+          // 착지: 낙하 속도에 비례해 카메라가 살짝 내려앉음
+          this.landDip = Math.min(0.22, Math.abs(this.velocityY) * 0.018);
+          if (Math.abs(this.velocityY) > 8) this.audio.playLand(Math.abs(this.velocityY) > 13);
+          feet = groundY;
+          this.velocityY = 0;
+          this.isGrounded = true;
+        }
+      } else {
+        feet += (groundY - feet) * Math.min(1, dt * 15);
+      }
+      this.playerPos.y = feet + this.eyeCur;
+
+      this.recoilOffsetPitch += (0 - this.recoilOffsetPitch) * Math.min(1, dt * 10);
+      this.recoilOffsetYaw += (0 - this.recoilOffsetYaw) * Math.min(1, dt * 10);
+
+      let swayX = 0;
+      let swayY = 0;
+      // ---- 숨 참기 (SHIFT): 스코프 조준 중 흔들림 제거 + 정확도 향상, 최대 약 5초 ----
+      if (this.breath === undefined) { this.breath = 1; this.breathState = 'normal'; this.breathRecover = 0; this.holdBlend = 0; }
+      const scopedNow = curWeapon.opticType === 'scope' && this.weapons.adsProgress > 0.5 && !this.mountedM2;
+      const shiftDown = !!(this.keys['ShiftLeft'] || this.keys['ShiftRight']);
+      if (scopedNow && shiftDown && this.breathState === 'normal' && this.breath > 0.05) {
+        if (!this.holdingBreath) { this.holdingBreath = true; this.audio.playBreath?.('in'); }
+      } else if (this.holdingBreath && (!scopedNow || !shiftDown || this.breath <= 0)) {
+        this.holdingBreath = false;
+        if (this.breath <= 0) {
+          // 한계까지 참으면 헐떡임: 잠시 숨 참기 불가 + 흔들림 증가
+          this.breathState = 'gasp';
+          this.breathRecover = 2.2;
+          this.audio.playBreath?.('gasp');
+        } else {
+          this.audio.playBreath?.('out');
+        }
+      }
+      if (this.holdingBreath) {
+        this.breath = Math.max(0, this.breath - dt / 5);
+      } else {
+        if (this.breathState === 'gasp') {
+          this.breathRecover -= dt;
+          if (this.breathRecover <= 0) this.breathState = 'normal';
+          this.breath = Math.min(1, this.breath + dt / 7);
+        } else {
+          this.breath = Math.min(1, this.breath + dt / 3.2);
+        }
+      }
+      this.holdBlend += ((this.holdingBreath ? 1 : 0) - this.holdBlend) * Math.min(1, dt * 7);
+      if (scopedNow) {
+        const gasp = this.breathState === 'gasp' ? 1 + this.breathRecover * 0.55 : 1;
+        // 숨이 바닥날수록 마지막 1초 동안 손이 다시 떨리기 시작
+        const strain = this.holdingBreath && this.breath < 0.2 ? (0.2 - this.breath) * 2.5 : 0;
+        this.scopeSwayPhase += dt * (1.6 + (gasp - 1) * 1.4) * (1 - this.holdBlend * 0.85);
+        const base = this.stance === 'prone' ? 0.0011 : this.stance === 'crouch' ? 0.0026 : 0.0052;
+        const swayAmt = base * gasp * Math.max(strain, 1 - this.holdBlend);
+        const ph = this.scopeSwayPhase;
+        // 리사주 곡선 (8자) + 호흡 상하 + 미세 떨림 → 실제 사람 손 같은 흔들림
+        swayX = (Math.sin(ph) * 0.8 + Math.sin(ph * 2.3 + 1.1) * 0.2) * swayAmt + Math.sin(ph * 0.5) * swayAmt * 0.4;
+        swayY = (Math.cos(ph * 0.7) * 0.85 + Math.sin(ph * 1.9) * 0.15) * swayAmt;
+        if (strain > 0) {
+          swayX += (Math.random() - 0.5) * strain * 0.0016;
+          swayY += (Math.random() - 0.5) * strain * 0.0016;
+        }
+        this.scopeSwayX = swayX;
+        this.scopeSwayY = swayY;
+      } else {
+        this.scopeSwayX = 0;
+        this.scopeSwayY = 0;
+      }
+
+      // 걸음에 따른 머리 흔들림 (조준 시 감소) + 착지 충격 + 폭발 흔들림
+      if (isMoving && this.isGrounded) {
+        this.headBob += dt * (isSprinting ? 13 : this.stance === 'crouch' ? 6.5 : 9.2);
+      }
+      const bobAmt = (isMoving && this.isGrounded ? (isSprinting ? 0.045 : 0.022) : 0) * (1 - this.weapons.adsProgress * 0.8) * (this.stance === 'prone' ? 0.4 : 1);
+      this.bobBlend = THREE.MathUtils.lerp(this.bobBlend || 0, bobAmt, Math.min(1, dt * 8));
+      const bobY = Math.abs(Math.sin(this.headBob)) * this.bobBlend - this.bobBlend * 0.5;
+      const bobRoll = Math.cos(this.headBob) * this.bobBlend * 0.12;
+      this.landDip = Math.max(0, this.landDip - dt * 0.9);
+      const dip = Math.sin(Math.min(1, this.landDip / 0.22) * Math.PI) * this.landDip;
+      this.shake = Math.max(0, this.shake - dt * 1.6);
+      const sh = this.shake * this.shake * 0.035;
+      const shX = (Math.random() - 0.5) * sh;
+      const shY = (Math.random() - 0.5) * sh;
+
+      // Apply camera position + Q/E lean offset
+      const rightX = Math.cos(this.yaw);
+      const rightZ = -Math.sin(this.yaw);
+      this.camera.position.set(
+        this.playerPos.x + rightX * this.leanValue * 0.42,
+        this.playerPos.y - Math.abs(this.leanValue) * 0.06 + bobY - dip,
+        this.playerPos.z + rightZ * this.leanValue * 0.42
+      );
+      this.camera.rotation.y = this.yaw + this.recoilOffsetYaw + swayY + shY;
+      this.camera.rotation.x = Math.max(-1.48, Math.min(1.48, this.pitch + this.recoilOffsetPitch + swayX + shX));
+      this.camera.rotation.z = -this.leanValue * 0.16 + bobRoll;
+
+      const weaponVis = this.weapons.update(dt, isMoving && this.isGrounded, isSprinting, this.stance, this.leanValue, false);
+      return { weaponVis, isMoving, isSprinting };
+    }
+
+    _handleInteractions(dt, rescuer) {
+      if (this.playerDead) {
+        this.dom.interactPrompt.classList.add('hidden');
+        this.justPressedInteract = false;
+        return;
+      }
+      // 사격장: 무기 진열대
+      if (this.mode === 'range') {
+        const rack = this.range.findNearbyRack(this.playerPos, 1.4);
+        if (rack) {
+          const cfg = WEAPON_CATALOG[rack.id];
+          const slot = this.weapons.slotFor(rack.id);
+          this.dom.interactPrompt.classList.remove('hidden');
+          this.dom.interactKey.textContent = 'F';
+          this.dom.interactText.textContent = `${cfg.name} 장착 → ${slot === 2 ? '3번 권총 칸' : slot + 1 + '번 주무기 칸'}`;
+          if (this.justPressedInteract) this._equipFromArmory(rack.id);
+        } else {
+          this.dom.interactPrompt.classList.add('hidden');
+        }
+        this.justPressedInteract = false;
+        this.justPressedAllySwap = false;
+        return;
+      }
+      // Handle Player Downed 8-second Allied Rescue!
+      if (this.playerDowned) {
+        this.dom.interactPrompt.classList.add('hidden');
+        this.dom.reviveWrap.classList.add('hidden');
+
+        if (this.net.inGame) {
+          this.dom.downedSub.textContent = this.net.anyOtherAlive()
+            ? '팀원이 다가와 [F]를 7초간 길게 눌러야 소생합니다… ([Enter] 채팅으로 도움 요청)'
+            : '모든 팀원이 쓰러졌습니다…';
+          this.justPressedInteract = false;
+          this.justPressedAllySwap = false;
+          return;
+        }
+        if (!this.allyManager.hasAliveAlly()) {
+          this.dom.downedOverlay.classList.add('hidden');
+          this.playerDowned = false;
+          this._beginDeath(null);
+          return;
+        }
+        if (rescuer) {
+          const d = rescuer.group.position.distanceTo(this.playerPos);
+          if (d <= 3.6) {
+            this.playerDownedTimer += dt;
+            this.dom.downedSub.textContent = `${rescuer.name}이(가) 소생 처치 중입니다...`;
+            this.dom.downedReviveFill.style.width = `${Math.min(100, (this.playerDownedTimer / 7.0) * 100)}%`;
+            this.dom.downedTimer.textContent = `${Math.min(7.0, this.playerDownedTimer).toFixed(1)} / 7.0s`;
+
+            if (this.playerDownedTimer >= 7.0) {
+              this.playerDowned = false;
+              this.downAnim = 0;
+              this.playerDownedTimer = 0;
+              this.hp = 30;
+              this.dom.downedOverlay.classList.add('hidden');
+              this.audio.playPickupChime();
+              this._addKillfeed(`[소생] ${rescuer.name}의 도움으로 소생했습니다! (HP 30)`, 'ally');
+              this._showBanner('소생 완료! (체력 30)', 2.2);
+            }
+          } else {
+            this.dom.downedSub.textContent = `${rescuer.name}이(가) 당신에게 달려오는 중 (${Math.round(d)}m)...`;
+          }
+        }
+        this.justPressedInteract = false;
+        this.justPressedAllySwap = false;
+        return;
+      }
+
+      // 온라인: 쓰러진 팀원 소생 ([F] 7초)
+      if (this.net.inGame && !this.mountedM2) {
+        const dp = this.net.nearestDowned(this.playerPos, 2.6);
+        if (dp) {
+          this.dom.interactPrompt.classList.remove('hidden');
+          this.dom.interactKey.textContent = 'F';
+          this.dom.interactText.textContent = `${dp.name} 소생 ([F] 7초간 길게 누르기)`;
+          if (this.keys['KeyF']) {
+            if (this.netReviveTarget !== dp.id) { this.netReviveTarget = dp.id; this.netReviveT = 0; }
+            this.netReviveT += dt;
+            this.dom.reviveWrap.classList.remove('hidden');
+            this.dom.reviveText.textContent = `${dp.name} 소생 중... ${Math.min(7, this.netReviveT).toFixed(1)} / 7.0s`;
+            this.dom.reviveFill.style.width = `${Math.min(100, (this.netReviveT / 7) * 100)}%`;
+            if (this.netReviveT >= 7) {
+              this.net.sendRevive(dp.id);
+              dp.state.dn = 0; // 다음 상태 수신 전까지 중복 소생 방지
+              this.netReviveT = 0;
+              this.dom.reviveWrap.classList.add('hidden');
+              this.audio.playPickupChime();
+              this._addKillfeed(`[소생] ${dp.name} 소생 완료!`, 'ally');
+            }
+          } else {
+            this.dom.reviveWrap.classList.add('hidden');
+          }
+          this.justPressedInteract = false;
+          return;
+        }
+        this.netReviveTarget = null;
+      }
+      // 스토리 목표 상호작용 (단말기 해킹 · 인질 해제 · C4 설치 · 폭탄 해제 · 헬기 탑승)
+      if (this.mode === 'story' && !this.mountedM2 && this.campaign.handleInteraction(dt)) {
+        this.justPressedAllySwap = false;
+        return;
+      }
+      // Check M2 dismount first
+      if (this.mountedM2) {
+        this.dom.interactPrompt.classList.remove('hidden');
+        this.dom.interactKey.textContent = 'F';
+        this.dom.interactText.textContent = `M2 브라우닝 하차 (잔탄 ${this.mountedM2.ammo}/${this.mountedM2.maxAmmo})`;
+        if (this.justPressedInteract) {
+          this.mountedM2.meshData.flash.visible = false;
+          this.mountedM2 = null;
+          this.justPressedInteract = false;
+        }
+        this.justPressedAllySwap = false;
+        return;
+      }
+
+      // Check V key ally weapon exchange
+      const nearAliveAlly = this.allyManager.findNearestAliveAlly(this.playerPos, 3.4);
+      if (nearAliveAlly && this.justPressedAllySwap) {
+        const myWpn = this.weapons.getCurrentWeapon();
+        const allyOldId = this.allyManager.swapWeaponWithAlly(nearAliveAlly, myWpn.id);
+        this.weapons.equipIntoSlot(this.weapons.currentIndex, allyOldId);
+        this._updateWeaponUI();
+        const allyCfg = WEAPON_CATALOG[allyOldId];
+        this._addKillfeed(`[무기교환] ${nearAliveAlly.name}와 ${myWpn.shortName} ↔ ${allyCfg.shortName} 교환`, 'ally');
+        this.justPressedAllySwap = false;
+      }
+      this.justPressedAllySwap = false;
+
+      // Priority F interactions:
+      const downedAlly = this.allyManager.findNearestDownedAlly(this.playerPos, 3.5);
+      const nearCrate = this.supplyManager.findNearbyCrate(this.playerPos, 3.4);
+      const nearM2 = this.map.m2Emplacements.find((m) =>
+        Math.hypot(m.x - this.playerPos.x, m.z - this.playerPos.z) < 2.6 && Math.abs((m.y + 1.5) - this.playerPos.y) < 2.2
+      );
+      const nearElev = this.map.elevatorPanels.find((el) =>
+        Math.hypot(el.x - this.playerPos.x, el.z - this.playerPos.z) < 2.6 && Math.abs((el.y + 1.5) - this.playerPos.y) < 2.5
+      );
+      // 부상 팀원이 가까이 있고 구급상자가 있으면 치료가 아이템 줍기보다 우선
+      const injuredAlly = this.allyManager.findNearestInjuredAlly(this.playerPos, 3.2);
+      const nearPickup = (injuredAlly && this.bag.medkits > 0) ? null : this.map.worldPickups.find((p) =>
+        Math.hypot(p.x - this.playerPos.x, p.z - this.playerPos.z) < 2.6 && Math.abs((p.y + 1.5) - this.playerPos.y) < 2.4
+      );
+      if (!injuredAlly) this.healTarget = null;
+
+      if (downedAlly) {
+        this.dom.interactPrompt.classList.remove('hidden');
+        this.dom.interactKey.textContent = 'F';
+        this.dom.interactText.textContent = `${downedAlly.name} 부활 ([F] 7초간 길게 누르기)`;
+
+        if (this.keys['KeyF']) {
+          downedAlly.reviveProgress += dt;
+          this.dom.reviveWrap.classList.remove('hidden');
+          const sec = Math.min(7.0, downedAlly.reviveProgress);
+          this.dom.reviveText.textContent = `${downedAlly.name} 부활 중... ${sec.toFixed(1)} / 7.0s`;
+          this.dom.reviveFill.style.width = `${(sec / 7.0) * 100}%`;
+
+          if (downedAlly.reviveProgress >= 7.0) {
+            this.allyManager.reviveAlly(downedAlly);
+            this.audio.playPickupChime();
+            this._addKillfeed(`[분대] ${downedAlly.name} 부활 완료!`, 'ally');
+            this.dom.reviveWrap.classList.add('hidden');
+          }
+        } else {
+          // 진행도는 유지 (옆에서 아군이 소생 중이면 그 진행도가 계속 쌓임)
+          this.dom.reviveWrap.classList.add('hidden');
+        }
+      } else {
+        this.dom.reviveWrap.classList.add('hidden');
+
+        if (nearCrate) {
+          this.dom.interactPrompt.classList.remove('hidden');
+          this.dom.interactKey.textContent = 'F';
+          this.dom.interactText.textContent = `보급 상자 열기 — 원하는 물품만 골라 가져가기 (${nearCrate.loot.length}종)`;
+          if (this.justPressedInteract) this.openSupply(nearCrate);
+        } else if (nearM2) {
+          this.dom.interactPrompt.classList.remove('hidden');
+          this.dom.interactKey.textContent = 'F';
+          this.dom.interactText.textContent = `M2 브라우닝 .50cal 거치기관총 탑승 (${nearM2.ammo}/${nearM2.maxAmmo})`;
+          if (this.justPressedInteract) {
+            this.mountedM2 = nearM2;
+            this.weapons.isAds = false;
+            this.yaw = nearM2.baseYaw;
+            this.pitch = 0;
+          }
+        } else if (nearElev) {
+          this.dom.interactPrompt.classList.remove('hidden');
+          this.dom.interactKey.textContent = 'F';
+          this.dom.interactText.textContent = nearElev.label || '고속 엘리베이터 이동';
+          if (this.justPressedInteract) {
+            const curFloorIdx = nearElev.floors.findIndex((f) => Math.abs(f.y - (this.playerPos.y - this.eyeCur)) < 3.0);
+            const nextFloor = nearElev.floors[(curFloorIdx + 1) % nearElev.floors.length];
+            this.playerPos.y = nextFloor.y + this.eyeCur;
+            this.velocityY = 0;
+            this.isGrounded = true;
+            this._showBanner(`엘리베이터 이동: ${nextFloor.name}`, 1.6);
+          }
+        } else if (nearPickup) {
+          this.dom.interactPrompt.classList.remove('hidden');
+          this.dom.interactKey.textContent = 'F';
+
+          if (nearPickup.kind === 'weapon') {
+            const cfg = WEAPON_CATALOG[nearPickup.subtype];
+            const cat = WEAPON_CATEGORIES[cfg.category];
+            const slot = this.weapons.slotFor(nearPickup.subtype);
+            const curW = this.weapons.weapons[slot];
+            const bagHasRoom = this.bag.weapons.length < BAG_LIMITS.weapons;
+            const slotName = slot === 2 ? '3번 권총 칸' : `${slot + 1}번 주무기 칸`;
+            this.dom.interactText.textContent = `[${cat.short}] ${cfg.name} → ${slotName} — ${curW.shortName}은(는) ${bagHasRoom ? '가방에 보관' : '바닥에 버림 (가방 가득)'}`;
+            if (this.justPressedInteract) {
+              const px = nearPickup.x;
+              const py = nearPickup.y;
+              const pz = nearPickup.z;
+              this.map.removePickup(nearPickup);
+              const res = this._takeWeapon(nearPickup.subtype, nearPickup.savedMag, nearPickup.savedReserve, px, py, pz);
+              this._addKillfeed(`[무기] ${cfg.name} 장착${res.oldInfo ? ` · ${WEAPON_CATALOG[res.oldInfo.id].shortName} ${res.where}` : ''}`, 'supply');
+            }
+          } else if (nearPickup.kind === 'ammo') {
+            const type = nearPickup.subtype;
+            const rounds = AMMO_BOX_ROUNDS[type] || 40;
+            const room = BAG_LIMITS.ammoPerType - (this.bag.ammo[type] || 0);
+            this.dom.interactText.textContent = room > 0 ? `${AMMO_LABELS[type]} 탄약 ${rounds}발 → 가방` : `${AMMO_LABELS[type]} 탄약 가방 가득 참`;
+            if (this.justPressedInteract && room > 0) {
+              const add = Math.min(room, rounds);
+              this.bag.ammo[type] = (this.bag.ammo[type] || 0) + add;
+              this.audio.playPickupChime();
+              this.map.removePickup(nearPickup);
+              const usable = this.weapons.weapons.some((w) => w.ammoType === type);
+              this._showBanner(`${AMMO_LABELS[type]} +${add}발 가방 보관${usable ? ' (재장전 시 자동 사용)' : ''}`, 1.5);
+            }
+          } else if (nearPickup.kind === 'medkit') {
+            const full = this.bag.medkits >= BAG_LIMITS.medkits;
+            this.dom.interactText.textContent = full ? '구급상자 즉시 사용 (가방 가득 · HP +50)' : `구급상자 → 가방 (${this.bag.medkits}/${BAG_LIMITS.medkits}) · [H] 사용`;
+            if (this.justPressedInteract) {
+              if (full) {
+                this.hp = Math.min(100, this.hp + 50);
+                this._showBanner('구급상자 사용! (체력 +50)', 1.5);
+              } else {
+                this.bag.medkits += 1;
+                this._showBanner(`구급상자 획득 (${this.bag.medkits}/${BAG_LIMITS.medkits}) · [H] 사용`, 1.5);
+              }
+              this.audio.playPickupChime();
+              this.map.removePickup(nearPickup);
+            }
+          } else if (nearPickup.kind === 'armor') {
+            const full = this.bag.plates >= BAG_LIMITS.plates;
+            this.dom.interactText.textContent = full ? '방탄판 즉시 장착 (가방 가득 · 아머 +50)' : `방탄판 → 가방 (${this.bag.plates}/${BAG_LIMITS.plates}) · [J] 장착`;
+            if (this.justPressedInteract) {
+              if (full) this.armor = Math.min(100, this.armor + 50);
+              else this.bag.plates += 1;
+              this.audio.playPickupChime();
+              this.map.removePickup(nearPickup);
+            }
+          } else if (nearPickup.kind === 'grenade') {
+            const isFrag = nearPickup.subtype === 'frag';
+            const count = isFrag ? this.fragCount : this.smokeCount;
+            const max = isFrag ? BAG_LIMITS.frag : BAG_LIMITS.smoke;
+            const label = isFrag ? '수류탄' : '연막탄';
+            this.dom.interactText.textContent = count >= max ? `${label} 가방 가득 참 (${count}/${max})` : `${label} +1 → 가방 (${count}/${max})`;
+            if (this.justPressedInteract && count < max) {
+              if (isFrag) this.fragCount += 1;
+              else this.smokeCount += 1;
+              this.audio.playPickupChime();
+              this.map.removePickup(nearPickup);
+            }
+          }
+        } else if (injuredAlly) {
+          // 부상 팀원 치료: [F] 2.5초 길게 → 구급상자 1개 소모, 체력 +50
+          this.dom.interactPrompt.classList.remove('hidden');
+          this.dom.interactKey.textContent = 'F';
+          if (this.bag.medkits <= 0) {
+            this.dom.interactText.textContent = `${injuredAlly.name} 부상 (HP ${Math.ceil(injuredAlly.hp)}) — 구급상자가 없어 치료 불가 · [V] 무기교환`;
+          } else {
+            this.dom.interactText.textContent = `${injuredAlly.name} 치료 ([F] 길게 · 구급상자 1개 · HP ${Math.ceil(injuredAlly.hp)} → ${Math.min(injuredAlly.maxHp, Math.ceil(injuredAlly.hp + 50))}) · [V] 무기교환`;
+            if (this.keys['KeyF']) {
+              if (this.healTarget !== injuredAlly) { this.healTarget = injuredAlly; this.healProgress = 0; }
+              this.healProgress += dt;
+              this.dom.reviveWrap.classList.remove('hidden');
+              this.dom.reviveText.textContent = `${injuredAlly.name} 치료 중... ${Math.min(2.5, this.healProgress).toFixed(1)} / 2.5s`;
+              this.dom.reviveFill.style.width = `${Math.min(100, (this.healProgress / 2.5) * 100)}%`;
+              if (this.healProgress >= 2.5) {
+                this.bag.medkits -= 1;
+                this.allyManager.healAlly(injuredAlly, 50);
+                this.audio.playPickupChime();
+                this._addKillfeed(`[치료] ${injuredAlly.name} 응급처치 완료 (HP ${Math.ceil(injuredAlly.hp)}) · 구급상자 남은 ${this.bag.medkits}개`, 'ally');
+                this.healTarget = null;
+                this.healProgress = 0;
+                this.dom.reviveWrap.classList.add('hidden');
+              }
+            } else {
+              this.healProgress = Math.max(0, this.healProgress - dt * 2);
+            }
+          }
+        } else if (nearAliveAlly) {
+          this.dom.interactPrompt.classList.remove('hidden');
+          this.dom.interactKey.textContent = 'V';
+          const allyCfg = WEAPON_CATALOG[nearAliveAlly.weaponIds[this.allyManager.swapIndexFor(nearAliveAlly, this.weapons.getCurrentWeapon().id)]];
+          this.dom.interactText.textContent = `${nearAliveAlly.name} (${allyCfg.shortName})와 무기 교환`;
+        } else {
+          this.dom.interactPrompt.classList.add('hidden');
+        }
+      }
+
+      this.justPressedInteract = false;
+    }
+
+    _updateEffects(dt) {
+      for (let i = this.particles.length - 1; i >= 0; i--) {
+        const p = this.particles[i];
+        p.life -= dt;
+        if (!p.noGravity) p.vel.y -= 12 * dt;
+        else p.vel.multiplyScalar(Math.max(0, 1 - dt * 3));
+        p.mesh.position.addScaledVector(p.vel, dt);
+        if (p.mist) {
+          const t = 1 - p.life / p.maxLife;
+          p.mesh.scale.setScalar(1 + t * p.grow);
+          p.mesh.material.opacity = 0.5 * (1 - t);
+        }
+        if (p.life <= 0) {
+          this.scene.remove(p.mesh);
+          if (p.mist) p.mesh.material.dispose();
+          this.particles.splice(i, 1);
+        }
+      }
+      for (let i = this.playerTracers.length - 1; i >= 0; i--) {
+        this.playerTracers[i].life -= dt;
+        if (this.playerTracers[i].life <= 0) {
+          this.scene.remove(this.playerTracers[i].line);
+          this.playerTracers[i].line.geometry.dispose();
+          this.playerTracers.splice(i, 1);
+        }
+      }
+      // Pickups: draw only nearby ones (perf), show name labels up close, spin gently
+      for (const p of this.map.worldPickups) {
+        const dx = p.x - this.playerPos.x;
+        const dz = p.z - this.playerPos.z;
+        const d2 = dx * dx + dz * dz;
+        const near = d2 < 60 * 60 && Math.abs(p.y - this.playerPos.y) < 30;
+        p.group.visible = near;
+        if (!near) continue;
+        p.spinner.rotation.y += dt * 0.9;
+        p.label.visible = d2 < 24 * 24;
+      }
+      if (this.healCooldown > 0) this.healCooldown -= dt;
+    }
+
+    _updateWeaponUI() {
+      const w = this.weapons.getCurrentWeapon();
+      const cat = WEAPON_CATEGORIES[w.category];
+      this.dom.weaponName.textContent = w.name;
+      this.dom.weaponName.style.color = cat.css;
+      this.dom.weaponCat.textContent = `${cat.short} · ${cat.label}`;
+      this.dom.weaponCat.style.borderColor = cat.css;
+      this.dom.weaponCat.style.color = cat.css;
+      this.dom.opticName.textContent = `${w.opticName} · ${AMMO_LABELS[w.ammoType] || w.ammoType}`;
+      this.dom.fireMode.textContent = this.weapons.getFireModeLabel(w.fireMode);
+
+      const opticTag = (wi) => (wi.opticType === 'scope' ? `${wi.scopeZoom.toFixed(1)}x` : wi.opticType === 'greencircle' ? 'GREEN' : wi.opticType === 'ironsight' ? 'IRON' : wi.opticType === 'none' ? 'HIP' : 'DOT');
+      for (let i = 0; i < 3; i++) {
+        const wi = this.weapons.weapons[i];
+        const c = WEAPON_CATEGORIES[wi.category];
+        const nameEl = document.getElementById(`slot-${i}-name`);
+        nameEl.textContent = wi.shortName;
+        nameEl.style.color = c.css;
+        document.getElementById(`slot-${i}-optic`).textContent = `${c.short} · ${opticTag(wi)}`;
+        this.dom.slots[i].style.borderLeftColor = c.css;
+      }
+      // 4번 칸: 망치 (고정 · 교체 불가)
+      this.dom.slotSupply.classList.remove('hidden');
+      this.dom.slotSupplyName.textContent = '망치';
+      this.dom.slotSupplyName.style.color = '#fbbf24';
+      this.dom.slotSupplyOptic.textContent = this.builder.unlimited ? '건설 · 무한' : `건설 · 자재 ${this.builder.materials}`;
+      this.dom.slotSupply.style.borderLeftColor = '#fbbf24';
+
+      this.dom.slots.forEach((el, i) => {
+        el.classList.toggle('active', this.builder.active ? i === 3 : i === this.weapons.currentIndex);
+      });
+    }
+
+    _renderSquadUI() {
+      // 온라인: AI 분대원 대신 접속한 친구들 표시
+      if (this.net.inGame) {
+        const rows = [...this.net.players.values()].map((p) => {
+          const me = p.id === this.net.myId;
+          const st = me ? { hp: Math.ceil(this.hp), dn: this.playerDowned } : (p.state || { hp: 100, dn: 0 });
+          const hp = Math.max(0, Math.min(100, st.hp || 0));
+          return `<div class="squad-row">
+            <div class="squad-row-top"><span class="squad-name" style="color:${p.color}">${p.name.replace(/[<>&]/g, '')}${me ? '<span class="squad-wpn">나</span>' : ''}${p.id === 'H' ? '<span class="squad-wpn">방장</span>' : ''}</span>
+            <span class="${st.dn ? 'squad-status downed' : 'squad-status'}">${st.dn ? 'DOWN [F]' : hp}</span></div>
+            <div class="squad-hp-track"><div class="squad-hp-fill" style="width:${st.dn ? 0 : hp}%;background:${p.color}"></div></div></div>`;
+        }).join('');
+        this.dom.squadList.innerHTML = rows;
+        const title = document.querySelector('.squad-title');
+        if (title) title.textContent = `ONLINE 방 ${this.net.code} (${this.net.players.size}명) // [Enter] 채팅`;
+        return;
+      }
+      const t0 = document.querySelector('.squad-title');
+      if (t0 && t0.textContent.startsWith('ONLINE')) t0.textContent = 'US SF SQUAD (4) // [V] 무기교환';
+      this.dom.squadList.innerHTML = this.allyManager.allies.map((a) => {
+        const wCfg = WEAPON_CATALOG[a.weaponId] || WEAPON_CATALOG.m4a1;
+        const statusCls = a.downed ? 'squad-status downed' : 'squad-status';
+        const statusTxt = a.downed ? 'DOWN [F]' : `${Math.ceil(a.hp)}`;
+        const hpPct = a.downed ? 0 : Math.max(0, (a.hp / a.maxHp) * 100);
+        return `
+          <div class="squad-row">
+            <div class="squad-row-top">
+              <span class="squad-name">${a.name}<span class="squad-wpn">${wCfg.shortName}</span></span>
+              <span class="${statusCls}">${statusTxt}</span>
+            </div>
+            <div class="squad-hp-track"><div class="squad-hp-fill" style="width:${hpPct}%"></div></div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    _updateHUD(dt, weaponVis, isMoving, isSprinting) {
+      const w = this.weapons.getCurrentWeapon();
+      if (this.mountedM2) {
+        this.dom.weaponName.textContent = 'M2 BROWNING .50 CAL';
+        this.dom.opticName.textContent = '.50 BMG 거치 중기관총 (F: 하차)';
+        this.dom.fireMode.textContent = '연발 AUTO';
+        this.dom.ammoMag.textContent = this.mountedM2.ammo;
+        this.dom.ammoReserve.textContent = this.mountedM2.maxAmmo;
+      } else {
+        this.dom.weaponName.textContent = w.name;
+        const zoomTxt = w.opticType === 'scope' ? ` [${w.scopeZoom.toFixed(1)}x / ${w.minZoom}-${w.maxZoom}x]` : '';
+        this.dom.opticName.textContent = `${w.opticName}${zoomTxt} · ${AMMO_LABELS[w.ammoType] || w.ammoType}`;
+        this.dom.fireMode.textContent = this.weapons.getFireModeLabel(w.fireMode);
+        this.dom.ammoMag.textContent = w.mag;
+        this.dom.ammoReserve.textContent = w.reserve;
+        const bagN = this.bag.ammo[w.ammoType] || 0;
+        this.dom.bagAmmo.textContent = bagN > 0 ? `+${bagN} 가방` : '';
+      }
+      this.dom.medkit.textContent = this.bag.medkits;
+      this.dom.plate.textContent = this.bag.plates;
+      if (this.dom.adren) this.dom.adren.textContent = this.bag.adrenaline;
+      if (this.dom.airstrike) this.dom.airstrike.textContent = this.bag.airstrike;
+      if (this.dom.adrenTag) {
+        this.dom.adrenTag.classList.toggle('hidden', this.adrenalineTimer <= 0);
+        this.dom.adrenTag.textContent = `⚡ ADRENALINE ${Math.ceil(this.adrenalineTimer)}s`;
+      }
+      if (this.mode === 'range' && this.dom.rangeStats) {
+        const s = this.range.stats;
+        const acc = s.shots > 0 ? Math.round((s.hits / s.shots) * 100) : 0;
+        const spin = w.spinUp ? ` · 총열 회전 ${Math.round(this.weapons.spin * 100)}%` : '';
+        this.dom.rangeStats.innerHTML = `발사 <b>${s.shots}</b> · 명중 <b>${s.hits}</b> · 명중률 <b>${acc}%</b> · 헤드 <b>${s.heads}</b>${spin}<br><span class="range-last">${this.rangeHitTimer > 0 ? '▶ ' + this.rangeHitText : (s.last ? '최근: ' + s.last : '표적을 사격하세요 (7m ~ 300m)')}</span>`;
+        if (this.rangeHitTimer > 0) this.rangeHitTimer -= dt;
+      }
+      if (this.inventoryOpen && Math.random() < 0.08) this._renderInventory();
+      if (this.inventoryOpen) {
+        this._portraitFrame = (this._portraitFrame || 0) + 1;
+        if (this._portraitFrame % 2 === 0) this._renderPortrait();
+      }
+
+      this.dom.hp.textContent = Math.ceil(this.hp);
+      this.dom.armor.textContent = `+${Math.ceil(this.armor)}`;
+      this.dom.hpBar.style.width = `${this.hp}%`;
+      this.dom.armorBar.style.width = `${this.armor}%`;
+      this.dom.hpBar.style.background = this.hp > 40 ? 'linear-gradient(90deg, #16a34a, #4ade80)' : 'linear-gradient(90deg, #dc2626, #f87171)';
+      this.dom.staminaBar.style.width = `${this.stamina}%`;
+
+      const leanLabel = this.leanValue < -0.25 ? ' · LEAN L' : this.leanValue > 0.25 ? ' · LEAN R' : '';
+      const stanceLabel = this.stance === 'prone' ? 'PRONE (포복)' : this.stance === 'crouch' ? 'CROUCH (앉기)' : isSprinting ? 'SPRINT' : 'STAND';
+      this.dom.stance.textContent = stanceLabel + leanLabel;
+
+      this.dom.nvgTag.textContent = this.visionMode === 'thermal' ? 'THERMAL [N]' : this.nvgOn ? 'NVG ON [N]' : 'NVG OFF [N]';
+      this.dom.nvgTag.classList.toggle('active', this.nvgOn);
+
+      this.dom.frag.textContent = this.fragCount;
+      this.dom.smoke.textContent = this.smokeCount;
+
+      const aliveEnemies = this.enemyManager.aliveCount();
+      this.dom.timeOfDay.textContent = this.map.getTimeLabel();
+      const dnSec = Math.max(0, Math.ceil(this.dayNightTimer));
+      this.dom.dayCycle.textContent = `${this.map.isNight ? '주간' : '야간'} 전환까지 ${String(Math.floor(dnSec / 60)).padStart(2, '0')}:${String(dnSec % 60).padStart(2, '0')}`;
+      this.dom.wave.textContent = `WAVE ${this.wave}`;
+      this.dom.enemies.textContent = aliveEnemies;
+      this.dom.score.textContent = this.score;
+      // 오른쪽 위: 내 처치 수 (분대원 처치 제외)
+      const mk = document.getElementById('my-kills-num');
+      if (mk) {
+        mk.textContent = this.playerKills;
+        document.getElementById('my-kills-hs').textContent = `헤드샷 ${this.playerHeadshots}`;
+      }
+      // 망치를 든 동안 무기 정보 대신 건설 정보
+      if (this.builder.active) {
+        const bt = window.UrbanFPS.BUILD_TYPES[this.builder.typeIdx];
+        this.dom.weaponName.textContent = '망치';
+        this.dom.weaponName.style.color = '#fbbf24';
+        this.dom.weaponCat.textContent = 'TOOL · 4번 고정';
+        this.dom.weaponCat.style.color = '#fbbf24';
+        this.dom.weaponCat.style.borderColor = '#fbbf24';
+        this.dom.opticName.textContent = `${bt.name} — ${bt.desc} (자재 ${bt.cost})`;
+        this.dom.fireMode.textContent = '설치 모드';
+        this.dom.ammoMag.textContent = this.builder.unlimited ? '∞' : this.builder.materials;
+        this.dom.ammoReserve.textContent = '자재';
+        this.dom.bagAmmo.textContent = '';
+        this.dom.slotSupplyOptic.textContent = this.builder.unlimited ? '건설 · 무한' : `건설 · 자재 ${this.builder.materials}`;
+      }
+      this.dom.kills.textContent = this.kills;
+
+      const supSec = Math.max(0, Math.ceil(this.supplyManager.timer));
+      const mm = String(Math.floor(supSec / 60)).padStart(2, '0');
+      const ss = String(supSec % 60).padStart(2, '0');
+      this.dom.supplyTimer.textContent = `${mm}:${ss}`;
+
+      // Smoke vignette when inside smoke cloud
+      this.dom.smokeVignette.style.opacity = this.throwables.isPointInSmoke(this.playerPos) ? '1' : '0';
+
+      // 야간투시/열감지 착용 중 조준: 화면 중앙(레티클)이 가려지지 않도록 시야 형태 전환
+      if (this.nvgOn) {
+        const scoped = !!weaponVis.usingScopeOverlay;
+        const aiming = !scoped && !this.mountedM2 && this.weapons.adsProgress > 0.3;
+        this.dom.nvgOverlay.classList.toggle('scoped', scoped);
+        this.dom.nvgOverlay.classList.toggle('aiming', aiming);
+      }
+      if (weaponVis.usingScopeOverlay) {
+        this.dom.scopeOverlay.classList.remove('hidden');
+        this.dom.scopeZoomBadge.textContent = `${w.scopeZoom.toFixed(1)}x OPTIC (${w.minZoom}-${w.maxZoom}x) // ${w.shortName}`;
+        // 총기별 실제 레티클
+        const SR = window.UrbanFPS.ScopeReticle;
+        if (SR && this.dom.scopeReticle) {
+          const rt = SR.typeFor(w.id);
+          if (this._reticleType !== rt) {
+            this.dom.scopeReticle.innerHTML = SR.svg(rt);
+            this._reticleType = rt;
+          }
+        }
+        // 아이박스 그림자: 흔들림·이동·반동에 따라 눈이 접안렌즈 중심에서 벗어나는 느낌
+        if (this.dom.scopeShadow) {
+          const mv = isMoving ? Math.sin(this.headBob * 1.0) : 0;
+          const tx = (this.scopeSwayY || 0) * -900 + mv * 1.6 + this.recoilOffsetYaw * -700;
+          const ty = (this.scopeSwayX || 0) * 900 + Math.abs(mv) * 1.8 + this.recoilOffsetPitch * 900 + this.shake * 4;
+          const k = this.holdingBreath ? 0.35 : 1;
+          const ad = Math.max(0, 1 - (this.weapons.adsProgress - 0.5) * 2) * 9; // 조준 직후 그림자가 모였다 풀림
+          const cx = Math.max(-14, Math.min(14, tx * k));
+          const cy = Math.max(-14, Math.min(14, ty * k + ad));
+          this.dom.scopeShadow.style.transform = `translate(${cx.toFixed(2)}%, ${cy.toFixed(2)}%) scale(${(1 - ad * 0.012).toFixed(3)})`;
+        }
+        // 숨 참기 게이지
+        if (this.dom.scopeBreath) {
+          const b = this.breath === undefined ? 1 : this.breath;
+          this.dom.scopeBreathFill.style.width = `${(b * 100).toFixed(1)}%`;
+          const st = this.breathState === 'gasp' ? 'gasp' : this.holdingBreath ? (b < 0.25 ? 'holding low' : 'holding') : b >= 0.999 ? 'full' : '';
+          if (this._breathCls !== st) {
+            this.dom.scopeBreath.className = 'scope-breath ' + st;
+            this.dom.scopeOverlay.classList.toggle('holding', !!this.holdingBreath);
+            this.dom.scopeBreathLabel.textContent = this.breathState === 'gasp' ? '숨 고르는 중...' : this.holdingBreath ? '숨 참는 중' : 'SHIFT · 숨 참기';
+            this._breathCls = st;
+          }
+        }
+        this.dom.scopeHint.style.display = 'block';
+        this.dom.crosshair.style.opacity = '0';
+      } else {
+        this.dom.scopeOverlay.classList.add('hidden');
+        this.dom.crosshair.style.opacity = (!this.mountedM2 && this.weapons.adsProgress > 0.25 && w.opticType !== 'none') || this.playerDowned ? '0' : '1';
+        const spreadPx = Math.round(
+          6 + (isMoving ? (isSprinting ? 14 : 7) : 0) + this.recoilOffsetPitch * 220 + Math.min(14, this.sprayCount * 0.9) + (this.stance === 'prone' ? -3 : this.stance === 'crouch' ? -2 : 0)
+        );
+        this.dom.crosshair.querySelector('.ch-top').style.top = `${12 - spreadPx}px`;
+        this.dom.crosshair.querySelector('.ch-bottom').style.bottom = `${12 - spreadPx}px`;
+        this.dom.crosshair.querySelector('.ch-left').style.left = `${12 - spreadPx}px`;
+        this.dom.crosshair.querySelector('.ch-right').style.right = `${12 - spreadPx}px`;
+      }
+
+      if (this.weapons.reloading) {
+        this.dom.reloadWrap.classList.remove('hidden');
+        const pct = Math.min(100, Math.max(0, (1 - this.weapons.reloadTimer / w.reloadTime) * 100));
+        this.dom.reloadFill.style.width = `${pct}%`;
+      } else {
+        this.dom.reloadWrap.classList.add('hidden');
+      }
+
+      if (this.hitmarkerTimer > 0) {
+        this.hitmarkerTimer -= dt;
+        if (this.hitmarkerTimer <= 0) this.dom.hitmarker.classList.add('hidden');
+      }
+      if (this.damageFlashTimer > 0) {
+        this.damageFlashTimer -= dt;
+        this.dom.damageVignette.style.opacity = String(Math.max(0, this.damageFlashTimer / 0.28));
+      } else {
+        this.dom.damageVignette.style.opacity = '0';
+      }
+      // 붉은 틴트: 빠르게 올라오고 천천히 빠짐
+      if (this.hitTint > 0) {
+        this.hitTint = Math.max(0, this.hitTint - dt * (0.9 + this.hitTint * 0.8));
+      }
+      if (this.dom.hitTint) {
+        const t = this.hitTint || 0;
+        const v = t < 0.004 ? '0' : (t * t * (3 - 2 * Math.min(1, t))).toFixed(3);
+        if (this._lastTint !== v) { this.dom.hitTint.style.opacity = v; this._lastTint = v; }
+      }
+      // 저체력: 심장 박동 리듬으로 맥동 (체력이 낮을수록 빠르고 진하게)
+      if (this.dom.lowhpVignette) {
+        const alive = this.state === 'playing' && !this.playerDowned && this.hp > 0;
+        const low = alive ? Math.max(0, (35 - this.hp) / 35) : 0;
+        let op = 0;
+        if (low > 0) {
+          const bpm = 70 + low * 60;
+          this.heartPhase = (this.heartPhase || 0) + dt * bpm / 60;
+          if (this.heartPhase >= 1) {
+            this.heartPhase -= 1;
+            this.audio.playHeartbeat?.(0.5 + low * 0.6);
+          }
+          const p = this.heartPhase;
+          const beat = Math.exp(-Math.pow((p - 0.05) / 0.06, 2)) + 0.7 * Math.exp(-Math.pow((p - 0.24) / 0.06, 2));
+          op = low * (0.45 + 0.55 * beat);
+        } else {
+          this.heartPhase = 0;
+        }
+        const ov = op.toFixed(3);
+        if (this._lastLowHp !== ov) { this.dom.lowhpVignette.style.opacity = ov; this._lastLowHp = ov; }
+      }
+      if (this.bannerTimer > 0) {
+        this.bannerTimer -= dt;
+        if (this.bannerTimer <= 0) this.dom.centerBanner.classList.add('hidden');
+      }
+
+      this._renderSquadUI();
+      this._drawMinimap();
+    }
+
+    _drawMinimap() {
+      const ctx = this.minimapCtx;
+      const size = 176;
+      const half = size / 2;
+      const scale = 0.52;
+
+      ctx.clearRect(0, 0, size, size);
+      ctx.fillStyle = '#0f1620';
+      ctx.fillRect(0, 0, size, size);
+
+      ctx.save();
+      ctx.translate(half, half);
+      ctx.rotate(this.yaw);
+
+      for (const b of this.map.buildingBlocks2D) {
+        if (Math.abs(b.x - this.playerPos.x) > 190 || Math.abs(b.z - this.playerPos.z) > 190) continue;
+        const bx = (b.x - this.playerPos.x) * scale;
+        const bz = (b.z - this.playerPos.z) * scale;
+        ctx.fillStyle = b.color;
+        ctx.fillRect(bx, bz, b.w * scale, b.d * scale);
+      }
+
+      for (const c of this.supplyManager.crates) {
+        const cx = (c.group.position.x - this.playerPos.x) * scale;
+        const cz = (c.group.position.z - this.playerPos.z) * scale;
+        ctx.fillStyle = '#22c55e';
+        ctx.fillRect(cx - 4, cz - 4, 8, 8);
+      }
+      const rp = this.allyManager.rallyPoint;
+      if (rp) {
+        let rx = (rp.x - this.playerPos.x) * scale;
+        let rz = (rp.z - this.playerPos.z) * scale;
+        const rl = Math.hypot(rx, rz);
+        if (rl > half - 8) { rx *= (half - 8) / rl; rz *= (half - 8) / rl; }
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(rx, rz, 5, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // 온라인 친구들 (각자 색)
+      if (this.net.inGame) {
+        for (const p of this.net.players.values()) {
+          if (!p.avatar || p.id === this.net.myId) continue;
+          let ax = (p.avatar.group.position.x - this.playerPos.x) * scale;
+          let az = (p.avatar.group.position.z - this.playerPos.z) * scale;
+          const l = Math.hypot(ax, az);
+          if (l > half - 6) { ax *= (half - 6) / l; az *= (half - 6) / l; }
+          ctx.fillStyle = p.state && p.state.dn ? '#ef4444' : p.color;
+          ctx.beginPath();
+          ctx.arc(ax, az, 3.6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      for (const a of this.allyManager.allies) {
+        const ax = (a.group.position.x - this.playerPos.x) * scale;
+        const az = (a.group.position.z - this.playerPos.z) * scale;
+        if (Math.hypot(ax, az) > half - 4) continue;
+        ctx.fillStyle = a.downed ? '#ef4444' : '#38bdf8';
+        ctx.beginPath();
+        ctx.arc(ax, az, a.downed ? 3.8 : 2.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      for (const e of this.enemyManager.enemies) {
+        if (!e.alive) continue;
+        const ex = (e.group.position.x - this.playerPos.x) * scale;
+        const ez = (e.group.position.z - this.playerPos.z) * scale;
+        if (Math.hypot(ex, ez) > half - 4) continue;
+        const recentlyFired = (this.elapsedTime - e.lastFiredTime) < 2.2;
+        ctx.fillStyle = (recentlyFired && e.role === 'akm') ? '#ff3b3b' : (e.mapColor || '#f59e0b');
+        ctx.beginPath();
+        ctx.arc(ex, ez, recentlyFired ? 3.2 : 2.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.16)';
+      ctx.beginPath();
+      ctx.moveTo(half, half);
+      ctx.lineTo(half - 24, half - 42);
+      ctx.lineTo(half + 24, half - 42);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(half, half - 5);
+      ctx.lineTo(half - 4, half + 4);
+      ctx.lineTo(half + 4, half + 4);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // 낮/밤: 웨이브와 무관하게 5분(300초)마다 전환 (노을/여명 ~7초 페이드)
+    _updateDayNightCycle(dt) {
+      this.dayNightTimer -= dt;
+      if (this.dayNightTimer > 0) return;
+      this.dayNightTimer = DAY_NIGHT_PERIOD;
+      const toNight = !this.map.isNight;
+      this.map.setNightMode(toNight);
+      this._addKillfeed(
+        toNight ? '[기상] 해가 집니다 — 야간전 돌입! 가로등 점등 ([N] 야간투시경)' : '[기상] 동이 틉니다 — 주간전으로 전환',
+        'supply'
+      );
+      this._showBanner(toNight ? '🌙 야간 전환 — 다음 주간까지 5분' : '☀ 주간 전환 — 다음 야간까지 5분', 3.0);
+    }
+
+    _checkWaveProgression(dt) {
+      if (this.mode === 'range' || this.mode === 'story' || this.playerDead) return;
+      if (this.net.inGame && !this.net.isHost) return; // 웨이브는 방장이 관리
+      // NO automatic HP heal or ammo refill between waves!
+      const aliveCount = this.enemyManager.aliveCount();
+      if (aliveCount === 0 && this.wavePauseTimer <= 0) {
+        this.wavePauseTimer = this.mode === 'zombie' ? 6 : 3.2;
+        this.score += 250 * this.wave;
+        this._showBanner(`WAVE ${this.wave} CLEAR! (맵의 구급상자·탄약을 확보하십시오)`, 2.8);
+      } else if (this.wavePauseTimer > 0) {
+        this.wavePauseTimer -= dt;
+        if (this.wavePauseTimer <= 0) {
+          this.wave += 1;
+
+          this.enemyManager.spawnWave(this.wave, this.playerPos);
+          const count = this.enemyManager.aliveCount();
+          const desc = this.mode === 'zombie'
+            ? `감염자 ${count}명 접근${this.wave >= 3 ? ' · 거대 좀비 포함' : ''}`
+            : this.mode === 'alien'
+              ? `외계인 ${count}명 강하${this.wave % 5 === 0 ? ' · ⚠ 외계 지휘관(보스) 출현!' : ''}`
+              : `적 ${count}명 출현 (AKM & SVD 저격수)`;
+          this._showBanner(`WAVE ${this.wave} // ${desc}`, 2.8);
+          this.net.sendWave(this.wave, `WAVE ${this.wave} // ${desc}`);
+        }
+      }
+    }
+
+    _loop(now) {
+      requestAnimationFrame((t) => this._loop(t));
+      const dt = Math.max(0, Math.min(0.05, (now - this.lastTime) / 1000));
+      this.lastTime = Math.max(this.lastTime, now);
+
+      if (this.state === 'playing') {
+        this.elapsedTime += dt;
+        if (this.adrenalineTimer > 0) {
+          this.adrenalineTimer -= dt;
+          if (this.adrenalineHeal > 0 && !this.playerDowned) {
+            const h = Math.min(this.adrenalineHeal, dt * 6);
+            this.adrenalineHeal -= h;
+            this.hp = Math.min(100, this.hp + h);
+          }
+        }
+        if (this.mode === 'range') {
+          // 사격장: 예비탄 무한 (재장전은 직접)
+          for (const wpn of this.weapons.weapons) wpn.reserve = wpn.reserveMax;
+          this.hp = Math.min(100, this.hp + dt * 10);
+        }
+        this.hitPulse = Math.max(0, this.hitPulse - dt * 2.5);
+        const { weaponVis, isMoving, isSprinting } = this._updatePlayer(dt);
+        this._firePlayerOrM2(dt);
+        this._updateCasings(dt);
+        this._updateAirstrikes(dt);
+        this.range.update(dt, this.elapsedTime);
+        this.map.updateShadowFocus(this.playerPos);
+        if (this.mothership) {
+          this.mothership.rotation.y += dt * 0.02;
+          this.mothership.userData.core.material.opacity = 0.6 + Math.sin(this.elapsedTime * 2) * 0.25;
+        }
+
+        this.throwables.update(
+          dt,
+          this.enemyManager,
+          this.playerPos,
+          (dmg, pos) => this._onPlayerHit(dmg, pos),
+          (enemy) => {
+            this.kills += 1;
+            this.score += 120;
+            this._creditPlayerKill(false);
+            this._addKillfeed(`[수류탄] ${this._enemyTag(enemy)} 폭살`, 'headshot');
+          }
+        );
+
+        this.allyManager.setNightGear(this.map.nightBlend > 0.55);
+        const rescuer = this.allyManager.update(
+          dt,
+          this.playerPos,
+          this.playerDowned,
+          this.yaw,
+          this.enemyManager,
+          this.throwables,
+          (ally, enemy) => {
+            this.kills += 1;
+            this.score += 75;
+            this._addKillfeed(`[${ally.name}] ${this._enemyTag(enemy)} 제압`, 'ally');
+          }
+        );
+
+        if (this.net.inGame && !this.net.isHost) {
+          // 온라인 참가자: 방장 스냅샷으로 적을 표시만 (AI 계산 없음)
+          this.enemyManager.updatePuppets(dt, this.playerPos);
+        } else {
+          // 방장/싱글: 적 AI가 원격 플레이어(대리 객체)도 함께 겨냥
+          const targets = this.net.inGame ? this.allyManager.allies.concat(this.net.proxies()) : this.allyManager.allies;
+          this.enemyManager.update(
+            dt,
+            this.playerPos,
+            this.playerDowned,
+            targets,
+            this.throwables,
+            (dmg, pos) => this._onPlayerHit(Math.max(1, Math.round(dmg * this.diff.dmg)), pos),
+            (ally, dmg) => {
+              const d = Math.max(1, Math.round(dmg * this.diff.dmg));
+              if (ally.isRemote) { this.net.damageRemote(ally, d); return; }
+              const newlyDowned = this.allyManager.damageAlly(ally, d);
+              if (newlyDowned) {
+                this._addKillfeed(`[경고] ${ally.name} 쓰러짐! [F] 7초 부활 필요`, 'headshot');
+              }
+            },
+            this.elapsedTime,
+            this.wave
+          );
+        }
+        this.net.update(dt);
+
+        this.supplyManager.update(dt, (info) => {
+          const T = SUPPLY_TYPES[info.type];
+          this._addKillfeed(`[보급품] 수송기 접근 — ${T.label} 투하 예정 (미니맵 녹색 표시)`, 'supply');
+          this._showBanner(info.type === 'heavy' ? '중화기 보급 투하! (기관총 · 대량 탄약 · 공습 요청기)' : info.type === 'medical' ? '의무 보급 투하! (구급상자 · 방탄판 · 아드레날린)' : '일반 보급 투하! (총기 · 탄약 · 소모품)', 3.0);
+        }, () => {
+          this._addKillfeed('[보급품] 보급 상자 낙하산 전개!', 'supply');
+        });
+
+        this._handleInteractions(dt, rescuer);
+        // 망치: 쓰러지거나 탑승 중이면 자동 해제, 아니면 설치 미리보기 갱신
+        if (this.builder.active && (this.playerDowned || this.mountedM2)) this._exitBuild();
+        if (this.builder.active) {
+          if (this._uiOpen()) this.builder.ghost.visible = false;
+          else this.builder.update(dt);
+        }
+        this.builder.animate(dt);
+        if (this.mode !== 'range' && this.mode !== 'story') this._updateDayNightCycle(dt);
+        if (this.mode === 'story') this.campaign.update(dt);
+        if (this.supplyCrate && (this.supplyCrate.collected || Math.hypot(this.supplyCrate.x - this.playerPos.x, this.supplyCrate.z - this.playerPos.z) > 5)) this.closeSupply(true);
+        this.map.updateAtmosphere(dt);
+        if (this.fullMapOpen) this._drawFullMap();
+        this.map.updateNightStreetlights(this.playerPos);
+        this._updateEffects(dt);
+        this._checkWaveProgression(dt);
+        this._updateHUD(dt, weaponVis, isMoving, isSprinting);
+      }
+
+      const deathT = this.deathCam ? Math.min(1, this.deathCam.t / this.deathCam.dur) : (this.state === 'gameover' ? 1 : 0);
+      this.postfx.render(dt, {
+        lowHp: this.state === 'playing' && !this.playerDead ? Math.max(0, (35 - this.hp) / 35) : 0,
+        death: this.playerDowned && !this.playerDead ? 0.25 : deathT,
+        hitPulse: this.hitPulse
+      });
+    }
+  }
+
+  window.addEventListener('DOMContentLoaded', () => {
+    if (typeof THREE === 'undefined') {
+      alert('Three.js 라이브러리를 불러오지 못했습니다. 인터넷 연결을 확인해주세요.');
+      return;
+    }
+    window.UrbanFPS.game = new UrbanFPSGame();
+  });
+})();

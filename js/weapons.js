@@ -961,6 +961,46 @@ window.UrbanFPS.isPistol = function isPistol(id) {
 
 // 고품질 다층 총구 화염 메시
 window.UrbanFPS.createEnhancedMuzzleFlash = function createEnhancedMuzzleFlash(x, y, z) {
+  const T = window.UrbanFPS.flashTextures ? window.UrbanFPS.flashTextures() : null;
+  if (T) {
+    // 절차적 텍스처 + 가산 합성 (블룸과 어울려 실제 발광처럼 보임)
+    const g = new THREE.Group();
+    g.position.set(x, y, z);
+    const mk = (tex, opacity) => new THREE.MeshBasicMaterial({
+      map: tex, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false
+    });
+    // 정면 별 (총열과 수직) 2장: 큰 것 + 작은 것을 엇갈려 겹침
+    const starMat = mk(T.stars[0], 1);
+    const star = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.3), starMat);
+    star.position.z = -0.025;
+    const star2Mat = mk(T.stars[1], 0.85);
+    const star2 = new THREE.Mesh(new THREE.PlaneGeometry(0.17, 0.17), star2Mat);
+    star2.position.z = -0.07;
+    star2.rotation.z = 0.6;
+    g.add(star, star2);
+    // 측면 불꽃 3장 (총열 축을 따라 60°씩 회전) → 옆에서 봐도 입체적인 원뿔 화염
+    const sideMats = [];
+    const sideGeo = new THREE.PlaneGeometry(0.42, 0.105);
+    sideGeo.translate(0.21, 0, 0); // 왼쪽 끝이 총구
+    for (let i = 0; i < 3; i++) {
+      const m = mk(T.sides[i % T.sides.length], 0.95);
+      sideMats.push(m);
+      const holder = new THREE.Group();
+      holder.rotation.z = (i * Math.PI) / 3;
+      const p = new THREE.Mesh(sideGeo, m);
+      p.rotation.y = Math.PI / 2; // +x(텍스처 길이) → -z (총구 앞)
+      holder.add(p);
+      g.add(holder);
+    }
+    // 은은한 빛 번짐
+    const glowMat = mk(T.glow, 0.55);
+    const glow = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 0.55), glowMat);
+    glow.position.z = -0.05;
+    g.add(glow);
+    g.userData = { star, star2, starMat, star2Mat, sideMats, glowMat, glow, stars: T.stars, sides: T.sides };
+    g.visible = false;
+    return g;
+  }
   const flashGroup = new THREE.Group();
   flashGroup.position.set(x, y, z);
 
@@ -1770,10 +1810,26 @@ window.UrbanFPS.WeaponController = class WeaponController {
     this.recoilRoll = (Math.random() - 0.5) * 0.05 * heavy;
     if (w.meshData.slideMesh) this.pistolSlideKick = 0.045;
 
-    this.muzzleFlashTimer = 0.05;
-    w.meshData.muzzleFlash.visible = true;
-    w.meshData.muzzleFlash.rotation.z = Math.random() * Math.PI;
-    w.meshData.muzzleFlash.scale.setScalar((0.85 + Math.random() * 0.45) * (w.spinUp ? 1.6 : 1));
+    const mf = w.meshData.muzzleFlash;
+    const fs = this._flashScale(w);
+    this.muzzleFlashTimer = this.muzzleFlashMax = 0.055 + Math.random() * 0.015;
+    mf.visible = true;
+    mf.rotation.z = Math.random() * Math.PI * 2;
+    mf.scale.setScalar(fs * (0.8 + Math.random() * 0.45) * (w.spinUp ? 1.4 : 1));
+    const U = mf.userData;
+    if (U && U.starMat) {
+      // 매 발 다른 모양: 텍스처 변형 · 길이 · 회전을 무작위로
+      U.starMat.map = U.stars[(Math.random() * U.stars.length) | 0];
+      U.star2Mat.map = U.stars[(Math.random() * U.stars.length) | 0];
+      U.star2.rotation.z = Math.random() * Math.PI * 2;
+      U.star.scale.setScalar(0.75 + Math.random() * 0.5);
+      U.sideMats.forEach((m) => { m.map = U.sides[(Math.random() * U.sides.length) | 0]; });
+      mf.children.forEach((ch) => { if (ch.isGroup) ch.scale.set(0.7 + Math.random() * 0.6, 0.8 + Math.random() * 0.5, 1); });
+      U.glow.scale.setScalar(0.8 + Math.random() * 0.4);
+      const supp = w.id === 'vss';
+      U.supp = supp;
+    }
+    this.lastShotFlash = { strength: fs, suppressed: w.id === 'vss' };
     this.muzzleLight.position.set(w.adsPos.x * (1 - this.adsProgress), 0, w.muzzleZ);
     this.muzzleLight.intensity = w.id === 'vss' ? 0.6 : 3.2;
 
@@ -1784,6 +1840,18 @@ window.UrbanFPS.WeaponController = class WeaponController {
       weapon: w,
       spread: THREE.MathUtils.lerp(w.hipSpread, w.adsSpread, this.adsProgress)
     };
+  }
+
+  // 총기별 화염 크기: 권총·기관단총은 작게, 저격총·산탄총·대구경은 크게, 소음기는 아주 작게
+  _flashScale(w) {
+    if (w.id === 'vss') return 0.3;
+    const cat = w.category;
+    let s = 0.75 + Math.min(1, (w.damage || 30) / 120) * 0.75;
+    if (cat === 'PISTOL') s *= 0.7;
+    else if (cat === 'SMG') s *= 0.8;
+    else if (cat === 'SHOTGUN' || w.id === 'benelli') s *= 1.35;
+    if (w.id === 'm82' || w.id === 'cheytac') s *= 1.25;
+    return s;
   }
 
   // 마우스 이동에 따른 총기 관성 흔들림
@@ -1808,9 +1876,20 @@ window.UrbanFPS.WeaponController = class WeaponController {
 
     if (this.muzzleFlashTimer > 0) {
       this.muzzleFlashTimer -= dt;
+      const mf = w.meshData.muzzleFlash;
       if (this.muzzleFlashTimer <= 0) {
-        w.meshData.muzzleFlash.visible = false;
+        mf.visible = false;
         this.muzzleLight.intensity = 0;
+      } else if (mf.userData && mf.userData.starMat) {
+        // 순간 최대 밝기 → 빠르게 사그라듦 (불꽃은 살짝 앞으로 늘어나며 꺼짐)
+        const k = this.muzzleFlashTimer / (this.muzzleFlashMax || 0.06);
+        const a = Math.pow(k, 0.6) * (mf.userData.supp ? 0.25 : 1);
+        const U = mf.userData;
+        U.starMat.opacity = a;
+        U.star2Mat.opacity = a * 0.85;
+        U.sideMats.forEach((m) => { m.opacity = a * 0.95; });
+        U.glowMat.opacity = a * 0.55;
+        this.muzzleLight.intensity = (w.id === 'vss' ? 0.5 : 3.4) * k * k;
       }
     }
 

@@ -25,10 +25,12 @@ window.UrbanFPS = window.UrbanFPS || {};
 
   // 난이도: 적 체력 · 적이 주는 피해 · 명중률 · 적 수 · 이동 속도
   const DIFFICULTIES = {
-    easy: { name: '쉬움', hp: 0.7, dmg: 0.55, acc: 0.7, count: 0.7, speed: 0.85 },
-    normal: { name: '보통', hp: 1, dmg: 1, acc: 1, count: 1, speed: 1 },
-    hard: { name: '어려움', hp: 1.3, dmg: 1.4, acc: 1.2, count: 1.25, speed: 1.1 },
-    real: { name: '현실', hp: 0.8, dmg: 2.2, acc: 1.25, count: 1.1, speed: 1.1 }
+    // 전체적으로 이전보다 쉬운 밸런스 (보통 = 이전 쉬움과 보통의 중간)
+    // 적 체력(hp)은 한 번 더 2/3 로 낮춤
+    easy: { name: '쉬움', hp: 0.4, dmg: 0.35, acc: 0.55, count: 0.6, speed: 0.8 },
+    normal: { name: '보통', hp: 0.57, dmg: 0.65, acc: 0.8, count: 0.85, speed: 0.92 },
+    hard: { name: '어려움', hp: 0.73, dmg: 1.0, acc: 1.0, count: 1.05, speed: 1.0 },
+    real: { name: '현실', hp: 0.53, dmg: 1.7, acc: 1.05, count: 1.0, speed: 1.05 }
   };
 
   function createEmptyBag() {
@@ -95,9 +97,19 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.rallyMarker = null;
 
       // 폭발 시 화면 흔들림
+      // 전투 이펙트: 건물 손상 · 불 · 연기 기둥 · 총구 연기
+      this.vfx = new window.UrbanFPS.VFX(this.scene, this.map);
+      try { this.vfx.decorateMap(7); } catch (e) { console.warn('vfx decorate failed', e); }
       const onBoom = (pos, scale = 1) => {
         const d = pos.distanceTo(this.playerPos);
         this.shake = Math.max(this.shake, Math.min(1.2, (scale * 14) / (d + 4)));
+        if (this.vfx) this.vfx.addScorch(pos, 2.5 + Math.min(3, scale * 2.2));
+        // 폭발 범위 안의 빨간 드럼통도 유폭
+        for (const dr of this.map.explosiveDrums || []) {
+          if (!dr.alive || dr.exploding) continue;
+          const dd = Math.hypot(dr.x - pos.x, dr.z - pos.z);
+          if (dd < 3.5 * Math.max(1, scale) && Math.abs(pos.y - 0.6) < 4) setTimeout(() => this._damageDrum(dr, 100, false), 80 + dd * 40);
+        }
       };
       this.throwables.onExplosion = onBoom;
       this.enemyManager.onExplosion = onBoom;
@@ -1289,6 +1301,62 @@ window.UrbanFPS = window.UrbanFPS || {};
       return c;
     }
 
+    // 플레이어가 지은 구조물을 지도에 그림. ox/oz: 화면상의 위치 변환, s: 1m 당 픽셀
+    _drawStructuresOnMap(ctx, ox, oz, s, cullX, cullZ, cullR, outline) {
+      const list = this.builder && this.builder.structures;
+      if (!list || !list.length) return;
+      const COL = {
+        sandbag: '#c8a86b', sandbagHigh: '#c8a86b', bunker: '#b89a5e',
+        wood: '#a0703f', crate: '#a0703f',
+        jersey: '#cbd5e1', concrete: '#cbd5e1', corner: '#cbd5e1',
+        steel: '#7dd3fc', wire: '#94a3b8', hedgehog: '#94a3b8',
+        stairs: '#e2e8f0', stairsHigh: '#e2e8f0',
+        floor: '#9ca3af', floorWide: '#9ca3af', floorWood: '#b07d4a'
+      };
+      const minPx = 1.6;
+      for (const st of list) {
+        const pl = st.pl;
+        if (cullR && (Math.abs(pl.x - cullX) > cullR || Math.abs(pl.z - cullZ) > cullR)) continue;
+        const id = st.type.id;
+        ctx.save();
+        ctx.translate(ox(pl.x), oz(pl.z));
+        ctx.rotate(-pl.angle);
+        const dmg = st.maxHp ? st.hp / st.maxHp : 1;
+        ctx.globalAlpha = 0.55 + 0.45 * Math.max(0, dmg);
+        ctx.fillStyle = COL[id] || '#e2e8f0';
+        ctx.strokeStyle = outline || 'rgba(15,23,42,0.9)';
+        ctx.lineWidth = outline ? 1.4 : 1;
+        if (st.type.stairs) {
+          // 계단: 전체 외곽 + 오르는 방향 화살표
+          let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+          for (const p of st.type.parts) { x0 = Math.min(x0, p.x - p.w / 2); x1 = Math.max(x1, p.x + p.w / 2); z0 = Math.min(z0, p.z - p.d / 2); z1 = Math.max(z1, p.z + p.d / 2); }
+          const w = Math.max(minPx, (x1 - x0) * s), h = Math.max(minPx, (z1 - z0) * s);
+          ctx.fillRect(x0 * s, z0 * s, w, h);
+          ctx.strokeRect(x0 * s, z0 * s, w, h);
+          if (h > 6) {
+            ctx.strokeStyle = 'rgba(15,23,42,0.6)';
+            for (let k = 1; k < 4; k++) { const yy = z0 * s + (h * k) / 4; ctx.beginPath(); ctx.moveTo(x0 * s, yy); ctx.lineTo(x0 * s + w, yy); ctx.stroke(); }
+          }
+        } else {
+          for (const p of st.type.parts) {
+            const w = Math.max(minPx, p.w * s), h = Math.max(minPx, p.d * s);
+            const x = p.x * s - w / 2, y = p.z * s - h / 2;
+            if (id === 'wire') {
+              ctx.strokeStyle = COL.wire;
+              ctx.setLineDash([2, 2]);
+              ctx.strokeRect(x, y, w, h);
+              ctx.setLineDash([]);
+            } else {
+              ctx.fillRect(x, y, w, h);
+              if (outline || (w > 4 && h > 3)) ctx.strokeRect(x, y, w, h);
+            }
+          }
+        }
+        ctx.restore();
+      }
+      ctx.globalAlpha = 1;
+    }
+
     _drawFullMap() {
       const canvas = this.dom.fullmapCanvas;
       const size = Math.floor(Math.min(window.innerWidth * 0.9, window.innerHeight * 0.82));
@@ -1308,6 +1376,8 @@ window.UrbanFPS = window.UrbanFPS || {};
         ctx.fill();
       };
 
+      // 지은 구조물 (전체 지도는 축척이 작아서 최소 크기를 보장해 점처럼 보이게)
+      this._drawStructuresOnMap(ctx, T.x, T.z, Math.max(T.scale * 1.8, 2.2), 0, 0, 0, '#fde047');
       for (const c of this.supplyManager.crates) {
         ctx.fillStyle = '#22c55e';
         ctx.fillRect(T.x(c.group.position.x) - 5, T.z(c.group.position.z) - 5, 10, 10);
@@ -2090,8 +2160,93 @@ window.UrbanFPS = window.UrbanFPS || {};
       }
     }
 
+    // ---------------- 폭발하는 빨간 드럼통 ----------------
+    // 피해 누적: 내구도 0 → 즉시 폭발, 약한 피해는 구멍에서 불이 붙어 잠시 후 폭발
+    _damageDrum(d, dmg, byPlayer) {
+      if (!d.alive || d.exploding) return;
+      d.hp -= dmg;
+      if (byPlayer) d.byPlayer = true;
+      if (d.hp <= 0) { this._explodeDrum(d, d.byPlayer); return; }
+      if (!d.fuse) {
+        d.fuse = 1.6 + Math.random() * 0.8;
+        if (this.vfx) d.leakFire = this.vfx.addTempFire(new THREE.Vector3(d.x, 1.0, d.z), 0.35, d.fuse + 0.2, false);
+        this.audio.playSmokeHiss && this.audio.playSmokeHiss(Math.hypot(d.x - this.playerPos.x, d.z - this.playerPos.z));
+        if (!this.burningDrums) this.burningDrums = [];
+        this.burningDrums.push(d);
+      }
+    }
+
+    _explodeDrum(d, byPlayer, remote = false) {
+      if (!d.alive || d.exploding) return;
+      d.exploding = true;
+      const idx = this.map.explosiveDrums.indexOf(d);
+      this.map.removeExplosiveDrum(d);
+      if (!remote && this.net.inGame) this.net.broadcast({ t: 'drum', i: idx });
+      const pos = new THREE.Vector3(d.x, 0.6, d.z);
+      // 온라인 참가자 화면에서는 적 피해를 방장이 판정하므로 연출만
+      const fakeEnemies = { enemies: [], damageEnemy: () => false };
+      const em = remote || (this.net.inGame && !this.net.isHost) ? fakeEnemies : this.enemyManager;
+      this.throwables.detonateAt(pos, em, this.playerPos,
+        (dmg, p) => this._onPlayerHit(dmg, p),
+        (enemy) => {
+          if (!byPlayer) return;
+          this.kills += 1;
+          this.score += 120;
+          this._creditPlayerKill(false);
+          this._addKillfeed(`[드럼통 폭발] ${enemy.tag} 폭사`, 'headshot');
+        },
+        { scale: 1.6 });
+      // 아군·구조물 피해
+      for (const a of this.allyManager.allies) {
+        if (!a.alive || a.downed) continue;
+        const dd = a.group.position.distanceTo(pos);
+        if (dd < 6) this.allyManager.damageAlly(a, Math.round(60 * (1 - dd / 6.5)));
+      }
+      if (!remote) this.builder.applyBlast(pos, 5.5, 50);
+      // 쏟아진 연료가 한동안 불탐 + 불기둥
+      if (this.vfx) this.vfx.addTempFire(new THREE.Vector3(d.x, 0, d.z), 1.1, 18 + Math.random() * 8, true);
+      // 주변 드럼통 연쇄 폭발
+      for (const o of this.map.explosiveDrums) {
+        if (!o.alive || o.exploding || o === d) continue;
+        if (Math.hypot(o.x - d.x, o.z - d.z) < 4.5) {
+          setTimeout(() => this._explodeDrum(o, byPlayer), 150 + Math.random() * 250);
+        }
+      }
+    }
+
+    _updateDrums(dt) {
+      if (!this.burningDrums || !this.burningDrums.length) return;
+      for (let i = this.burningDrums.length - 1; i >= 0; i--) {
+        const d = this.burningDrums[i];
+        if (!d.alive) { this.burningDrums.splice(i, 1); continue; }
+        d.fuse -= dt;
+        if (d.fuse <= 0) {
+          this.burningDrums.splice(i, 1);
+          this._explodeDrum(d, d.byPlayer);
+        }
+      }
+    }
+
+    // 현재 총기 총구의 월드 좌표 (총이 화면에 보일 때만)
+    _muzzleWorld() {
+      const w = this.weapons.getCurrentWeapon();
+      const mf = w && w.meshData && w.meshData.muzzleFlash;
+      if (!mf || this.builder.active || !this.weapons.weaponRoot.visible) return null;
+      this.camera.updateMatrixWorld();
+      return mf.getWorldPosition(this._mwTmp || (this._mwTmp = new THREE.Vector3())).clone();
+    }
+
     _handlePlayerShot(shot) {
       const { weapon, spread } = shot;
+      // 총구 연기
+      if (this.vfx) {
+        const mp = this._muzzleWorld();
+        if (mp) {
+          const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
+          const f = this.weapons.lastShotFlash || { strength: 1 };
+          this.vfx.muzzleSmoke(mp, dir, f.strength, f.suppressed);
+        }
+      }
       // 자세에 따른 안정성 (엎드림/앉음은 신체로 지지되는 실제 효과)
       const stanceFactor = this.stance === 'prone' ? 0.6 : this.stance === 'crouch' ? 0.82 : 1.0;
       this.sprayCount = Math.min(30, this.sprayCount + 1);
@@ -2498,6 +2653,8 @@ window.UrbanFPS = window.UrbanFPS || {};
           this._addKillfeed(label, isHeadshot ? 'headshot' : '');
         }
       } else if (envHit) {
+        const drum = this.map.explosiveDrumAt(envHit.point);
+        if (drum) this._damageDrum(drum, weapon.damage || 30, true);
         this._spawnImpactSparks(envHit.point, 0xd4d4d8, 5);
         this._spawnDust(envHit.point, envHit.normal);
         this._spawnBulletDecal(envHit.point, envHit.normal);
@@ -3416,6 +3573,9 @@ window.UrbanFPS = window.UrbanFPS || {};
         ctx.fillRect(bx, bz, b.w * scale, b.d * scale);
       }
 
+      // 지은 구조물 (레이더는 축척이 작아 크게 + 노란 테두리)
+      this._drawStructuresOnMap(ctx, (x) => (x - this.playerPos.x) * scale, (z) => (z - this.playerPos.z) * scale, scale * 2.2, this.playerPos.x, this.playerPos.z, 190, '#fde047');
+
       for (const c of this.supplyManager.crates) {
         const cx = (c.group.position.x - this.playerPos.x) * scale;
         const cz = (c.group.position.z - this.playerPos.z) * scale;
@@ -3555,6 +3715,11 @@ window.UrbanFPS = window.UrbanFPS || {};
         this._firePlayerOrM2(dt);
         this._updateCasings(dt);
         this._updateAirstrikes(dt);
+        this._updateDrums(dt);
+        if (this.vfx) {
+          this.vfx.update(dt, this.camera.position);
+          this.vfx.barrelWisps(dt, this._muzzleWorld());
+        }
         this.range.update(dt, this.elapsedTime);
         this.map.updateShadowFocus(this.playerPos);
         if (this.mothership) {

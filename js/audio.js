@@ -34,6 +34,171 @@ window.UrbanFPS.AudioEngine = class AudioEngine {
     this.longNoiseBuffer = this.ctx.createBuffer(1, llen, this.ctx.sampleRate);
     const ld = this.longNoiseBuffer.getChannelData(0);
     for (let i = 0; i < llen; i++) ld[i] = Math.random() * 2 - 1;
+
+    this._loadGunSamples();
+  }
+
+  // ---------------------------------------------------------------
+  // 녹음된 실제 총성 (js/gunsamples.js, base64 m4a) → AudioBuffer
+  // ---------------------------------------------------------------
+  _loadGunSamples() {
+    const src = window.UrbanFPS.GUN_SAMPLES;
+    this.samples = {};
+    if (!src || !this.ctx) return;
+    for (const key of Object.keys(src)) {
+      try {
+        const bin = atob(src[key]);
+        const arr = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+        this.ctx.decodeAudioData(arr.buffer).then((buf) => { this.samples[key] = buf; }).catch(() => {});
+      } catch (e) { /* 디코딩 실패 시 합성음 사용 */ }
+    }
+  }
+
+  // 녹음 속 단발 총성 위치 (분석으로 찾은 시작 지점, 길이)
+  static get SHOT_CUTS() {
+    return {
+      A: { buf: 'single2', off: 0.018, len: 1.25 }, // 날카롭고 긴 잔향
+      B: { buf: 'single', off: 0.272, len: 1.1 },   // 묵직한 단발
+      C: { buf: 'multi', off: 1.87, len: 0.95 }     // 중간 톤 단발
+    };
+  }
+
+  // 총기별 녹음 사용법: 어떤 총성을, 어떤 음높이·길이·크기로
+  _shotProfile(id) {
+    const P = {
+      // 권총: 묵직한 단발 녹음을 높고 짧게 + 날카로운 파열음 + 슬라이드 작동 금속음
+      pistol: { cuts: ['B'], rate: 1.55, head: 0.3, gain: 0.7, crack: true, mech: true },
+      magnum: { cuts: ['B'], rate: 1.18, head: 0.6, gain: 0.95, crack: true, mech: true },
+      smg: { cuts: ['A', 'C'], rate: 1.2, head: 0.26, gain: 0.66, auto: true },
+      rifle: { cuts: ['A', 'C'], rate: 1.0, head: 0.36, gain: 0.82, auto: true },
+      battle: { cuts: ['B', 'C'], rate: 0.94, head: 0.42, gain: 0.9, auto: true },
+      dmr: { cuts: ['B', 'A'], rate: 0.95, head: 0.9, gain: 0.92 },
+      sniper: { cuts: ['B'], rate: 0.86, head: 1.1, gain: 1.0 },
+      anti: { cuts: ['B'], rate: 0.7, head: 1.1, gain: 1.15, sub: true },
+      shotgun: { cuts: ['B'], rate: 0.8, head: 0.75, gain: 1.0, sub: true },
+      mg: { cuts: ['B', 'C'], rate: 0.9, head: 0.3, gain: 0.88, auto: true },
+      minigun: { cuts: ['A'], rate: 1.08, head: 0.11, gain: 0.55, auto: true },
+      hmg: { cuts: ['B'], rate: 0.74, head: 0.34, gain: 1.0, auto: true, sub: true }
+    };
+    const map = {
+      p320: 'pistol', glock19: 'pistol', m1911: 'pistol', deagle: 'magnum',
+      uzi: 'smg', ump45: 'smg', mpx: 'smg', mp5: 'smg', vector: 'smg',
+      m4a1: 'rifle', hk416: 'rifle', m16: 'rifle', ar15: 'dmr', m249: 'mg',
+      akm: 'battle', sks: 'dmr', scar: 'battle', mk14: 'dmr', rpk: 'mg',
+      psg1: 'dmr', svd: 'dmr', m24: 'sniper', cheytac: 'anti', m82: 'anti',
+      benelli: 'shotgun', pkm: 'mg', m240: 'mg', m60: 'mg', mg3: 'mg', m134: 'minigun',
+      m2browning: 'hmg'
+    };
+    return P[map[id]] || null;
+  }
+
+  // 녹음된 총성 재생. 성공하면 true
+  _playSampledShot(id, distance) {
+    const prof = this._shotProfile(id);
+    if (!prof || !this.samples) return false;
+    const cutKey = prof.cuts[(this._cutRR = ((this._cutRR || 0) + 1)) % prof.cuts.length];
+    const cut = AudioEngine.SHOT_CUTS[cutKey];
+    const buf = this.samples[cut.buf];
+    if (!buf) return false;
+    const ctx = this.ctx;
+    // 거리: 음속 지연 + 고음 감쇠 + 음량 감쇠
+    const delay = distance > 0 ? Math.min(0.45, distance / 343) : 0;
+    const t = ctx.currentTime + delay;
+    const att = distance > 0 ? Math.max(0.035, 1 / (1 + distance * 0.03)) : 1;
+    const rate = prof.rate * (0.96 + Math.random() * 0.08);
+    // 멀리서 들리는 총성은 잔향(꼬리)을 길게 유지
+    const head = distance > 30 ? Math.max(prof.head, 0.55) : prof.head;
+    const len = Math.min(cut.len, head) / rate;
+
+    const s = ctx.createBufferSource();
+    s.buffer = buf;
+    s.playbackRate.value = rate;
+    const g = ctx.createGain();
+    const vol = prof.gain * att * 1.25;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.003);
+    g.gain.setValueAtTime(vol, t + len * 0.45);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + len);
+    let node = s;
+    if (distance > 0) {
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = Math.max(650, 17000 / (1 + distance * 0.045));
+      node.connect(lp);
+      node = lp;
+    }
+    node.connect(g);
+    g.connect(this.masterGain);
+    s.start(t, cut.off, len * rate + 0.02);
+    s.stop(t + len + 0.03);
+
+    // 권총: 짧고 날카로운 파열음 + 슬라이드가 왕복하는 금속음
+    if (prof.crack) {
+      const n = this._noise();
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 3200;
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.42 * att, t);
+      ng.gain.exponentialRampToValueAtTime(0.001, t + 0.035);
+      n.connect(hp); hp.connect(ng); ng.connect(this.masterGain);
+      n.start(t); n.stop(t + 0.04);
+    }
+    if (prof.mech && distance === 0) {
+      this._playMechClick(t + 0.04, 2600, 1100, 0.05, 0.035);
+      this._playMechClick(t + 0.075, 1900, 800, 0.04, 0.03);
+    }
+
+    // 대구경·산탄총: 가슴을 울리는 저음 보강
+    if (prof.sub && distance < 60) {
+      const o = ctx.createOscillator();
+      const og = ctx.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(70, t);
+      o.frequency.exponentialRampToValueAtTime(30, t + 0.25);
+      og.gain.setValueAtTime(0.55 * att, t);
+      og.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+      o.connect(og); og.connect(this.masterGain);
+      o.start(t); o.stop(t + 0.32);
+    }
+
+    // 플레이어 연사를 멈추면 녹음된 연사 잔향(메아리)을 이어 재생
+    if (distance === 0 && prof.auto) {
+      const nowMs = performance.now();
+      this._burstCount = nowMs - (this._lastAutoMs || 0) < 260 ? (this._burstCount || 0) + 1 : 1;
+      this._lastAutoMs = nowMs;
+      clearTimeout(this._tailTimer);
+      if (this._burstCount >= 3) {
+        const tailRate = rate;
+        this._tailTimer = setTimeout(() => this._playBurstTail(prof, tailRate), 170);
+      }
+    }
+    return true;
+  }
+
+  _playBurstTail(prof, rate) {
+    const buf = this.samples && (this.samples.auto2 || this.samples.auto);
+    if (!buf || !this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const s = ctx.createBufferSource();
+    s.buffer = buf;
+    s.playbackRate.value = rate * 0.98;
+    const g = ctx.createGain();
+    const v = 0.5 * prof.gain * Math.min(1, this._burstCount / 8);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(v, t + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + 1.5);
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 160;
+    s.connect(hp); hp.connect(g); g.connect(this.masterGain);
+    // 연사 녹음의 마지막 발 이후 잔향 구간
+    const off = buf === this.samples.auto2 ? 3.42 : 3.7;
+    s.start(t, off, 1.6);
+    s.stop(t + 1.6);
+    this._burstCount = 0;
   }
 
   setVolume(val) {
@@ -64,6 +229,8 @@ window.UrbanFPS.AudioEngine = class AudioEngine {
       this.playPlasma(distance, weaponId === 'spit');
       return;
     }
+    // 녹음된 실제 총성 우선 (VSS 소음기 등은 합성음 유지)
+    if (weaponId !== 'vss' && this._playSampledShot(weaponId, distance)) return;
     const SOUND_ALIAS = {
       m82: 'cheytac', benelli: 'cheytac', deagle: 'psg1', mk14: 'scar',
       m1911: 'p320', mp5: 'mpx', vector: 'ump45', hk416: 'm4a1',
@@ -301,8 +468,40 @@ window.UrbanFPS.AudioEngine = class AudioEngine {
   }
 
   // 현실적인 다층 장전음
+  // 녹음된 장전음 구간 (분석으로 찾은 동작 구간: 탄창 분리 / 삽입 / 노리쇠)
+  static get RELOAD_CUTS() {
+    return {
+      magOut: [{ buf: 'reload', off: 0.14, len: 0.4 }, { buf: 'reload2', off: 0.05, len: 0.28 }],
+      magIn: [{ buf: 'reload', off: 2.11, len: 0.4 }, { buf: 'reload2', off: 0.88, len: 0.24 }],
+      boltRack: [{ buf: 'reload', off: 3.83, len: 0.48 }, { buf: 'reload2', off: 3.51, len: 0.94 }]
+    };
+  }
+
+  _playReloadSample(stage) {
+    const cuts = AudioEngine.RELOAD_CUTS[stage];
+    if (!cuts || !this.samples) return false;
+    const avail = cuts.filter((c) => this.samples[c.buf]);
+    if (!avail.length) return false;
+    const cut = avail[(Math.random() * avail.length) | 0];
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const s = ctx.createBufferSource();
+    s.buffer = this.samples[cut.buf];
+    s.playbackRate.value = 0.97 + Math.random() * 0.06;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.85, t + 0.006);
+    g.gain.setValueAtTime(0.85, t + cut.len * 0.75);
+    g.gain.exponentialRampToValueAtTime(0.001, t + cut.len);
+    s.connect(g); g.connect(this.masterGain);
+    s.start(t, cut.off, cut.len + 0.02);
+    s.stop(t + cut.len + 0.03);
+    return true;
+  }
+
   playReloadStage(stage) {
     if (!this.ctx || !this.noiseBuffer) return;
+    if (this._playReloadSample(stage === 'magOut' || stage === 'magIn' ? stage : 'boltRack')) return;
     const now = this.ctx.currentTime;
 
     if (stage === 'magOut') {

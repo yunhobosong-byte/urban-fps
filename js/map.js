@@ -1686,13 +1686,80 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.coverPoints.push({ x, y: 0, z, radius: 2.3 });
     }
 
+    // 폭발하는 빨간 연료 드럼통 (경고 띠 · 화염 표지 · 뚜껑 마개)
+    _addExplosiveDrum(x, z) {
+      if (!this.explosiveDrums) this.explosiveDrums = [];
+      if (!this._drumMats) {
+        this._drumMats = {
+          red: new THREE.MeshStandardMaterial({ color: 0xb3261e, roughness: 0.5, metalness: 0.45 }),
+          rim: new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.45, metalness: 0.6 }),
+          label: new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.6 }),
+          black: new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.6 })
+        };
+      }
+      const M = this._drumMats;
+      const g = new THREE.Group();
+      const body = new THREE.Mesh(this.geo.drum, M.red);
+      body.position.y = 0.525;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      g.add(body);
+      for (const y of [0.04, 0.36, 0.69, 1.02]) {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.345, 0.018, 6, 20), M.rim);
+        ring.rotation.x = Math.PI / 2;
+        ring.position.y = y;
+        g.add(ring);
+      }
+      // 노란 경고 표지 (앞뒤)
+      for (const a of [0, Math.PI]) {
+        const lab = new THREE.Mesh(new THREE.CylinderGeometry(0.343, 0.343, 0.2, 12, 1, true, a - 0.5, 1.0), M.label);
+        lab.position.y = 0.53;
+        g.add(lab);
+        const mark = new THREE.Mesh(new THREE.CylinderGeometry(0.345, 0.345, 0.07, 12, 1, true, a - 0.14, 0.28), M.black);
+        mark.position.y = 0.53;
+        g.add(mark);
+      }
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.03, 8), M.rim);
+      cap.position.set(0.18, 1.06, 0.05);
+      g.add(cap);
+      g.position.set(x, 0, z);
+      g.rotation.y = Math.random() * Math.PI * 2;
+      this.scene.add(g);
+      const ray = this._addRayAABB(x - 0.34, x + 0.34, 0, 1.05, z - 0.34, z + 0.34);
+      const collider = this._addCollider(x - 0.38, x + 0.38, 0, 1.08, z - 0.38, z + 0.38, 'drum');
+      this.explosiveDrums.push({ x, z, group: g, hp: 26, alive: true, handle: { ray, collider, navCells: [] } });
+    }
+
+    // 점 p 에 맞닿은 살아있는 폭발 드럼통
+    explosiveDrumAt(p, tol = 0.12) {
+      if (!this.explosiveDrums) return null;
+      for (const d of this.explosiveDrums) {
+        if (!d.alive) continue;
+        if (Math.hypot(p.x - d.x, p.z - d.z) < 0.38 + tol && p.y > -0.1 && p.y < 1.15 + tol) return d;
+      }
+      return null;
+    }
+
+    // 드럼통 제거 (폭발 후): 메시·충돌·사격 판정 삭제
+    removeExplosiveDrum(d) {
+      d.alive = false;
+      this.scene.remove(d.group);
+      this.removeDynamicBox(d.handle);
+    }
+
     _buildOilDrumCluster(x, z, count = 2) {
-      const drumColors = [0x992b2b, 0x3f5236, 0x3b4d63, 0x7c5a2b];
+      const drumColors = [0x992b2b, 0x3f5236, 0x992b2b, 0x3b4d63, 0x7c5a2b, 0x992b2b];
       const offsets = [[0, 0], [0.76, 0.35], [-0.42, 0.72]];
       for (let i = 0; i < Math.min(count, 3); i++) {
         const dx = x + offsets[i][0];
         const dz = z + offsets[i][1];
-        const mat = this._mat(drumColors[(Math.abs(Math.round(x + z)) + i) % drumColors.length], 0.62, 0.45);
+        const color = drumColors[(Math.abs(Math.round(x + z)) + i) % drumColors.length];
+        if (color === 0x992b2b) {
+          // 빨간 드럼통 = 인화성 연료통: 개별 메시로 두고 피해를 받으면 폭발
+          this._addExplosiveDrum(dx, dz);
+          continue;
+        }
+        const mat = this._mat(color, 0.62, 0.45);
         this._placeGeo(this.geo.drum, dx, 0.525, dz, 1, 1, 1, 0, mat);
         this._addRayAABB(dx - 0.34, dx + 0.34, 0, 1.05, dz - 0.34, dz + 0.34);
         this._addCollider(dx - 0.38, dx + 0.38, 0, 1.08, dz - 0.38, dz + 0.38, 'drum');

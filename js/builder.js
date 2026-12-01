@@ -30,7 +30,11 @@ window.UrbanFPS = window.UrbanFPS || {};
     { id: 'crate', name: '발판 상자', desc: '올라서서 벽 너머 사격', cost: 8, hp: 90, parts: [{ x: 0, z: 0, w: 1.2, h: 0.8, d: 1.2, walk: true }] },
     // 계단: 내 쪽(뒤)이 가장 낮고 바라보는 방향(앞)으로 올라감. 칸 높이 ≤ 0.4m → 걸어서 오를 수 있음
     { id: 'stairs', name: '계단', desc: '2m 높이까지 걸어서 오름', cost: 18, hp: 120, stairs: true, parts: stairParts(6, 2.0, 1.4, 3.0) },
-    { id: 'stairsHigh', name: '높은 계단', desc: '3.2m 높이 (벽·탑 위로)', cost: 28, hp: 150, stairs: true, parts: stairParts(8, 3.2, 1.4, 4.0) }
+    { id: 'stairsHigh', name: '높은 계단', desc: '3.2m 높이 (벽·탑 위로)', cost: 28, hp: 150, stairs: true, parts: stairParts(8, 3.2, 1.4, 4.0) },
+    // 바닥: 벽 위에 얹어 2층을 만들거나, 기존 바닥 옆으로 이어 붙일 수 있음 (가장자리 2곳 이상만 받쳐지면 됨)
+    { id: 'floor', name: '바닥', desc: '3×3m 콘크리트 바닥 (벽 위 2층·이어 붙이기)', cost: 15, hp: 160, floor: true, parts: [{ x: 0, z: 0, w: 3.0, h: 0.22, d: 3.0, walk: true }] },
+    { id: 'floorWood', name: '나무 바닥', desc: '3×3m 나무 발판 (가볍고 저렴)', cost: 9, hp: 90, floor: true, parts: [{ x: 0, z: 0, w: 3.0, h: 0.16, d: 3.0, walk: true }] },
+    { id: 'floorWide', name: '넓은 바닥', desc: '4.5×4.5m 콘크리트 슬래브', cost: 28, hp: 220, floor: true, parts: [{ x: 0, z: 0, w: 4.5, h: 0.25, d: 4.5, walk: true }] }
   ];
 
   // 계단 칸들을 부품으로 생성 (각 칸 = 바닥부터 그 칸 높이까지 채운 상자, 윗면은 걸을 수 있음)
@@ -227,6 +231,42 @@ window.UrbanFPS = window.UrbanFPS || {};
       const baseSteps = support ? Math.round(support.pl.angle / STEP) : Math.round(yaw / STEP);
       const steps = (((baseSteps + this.rotOffset) % 24) + 24) % 24;
       const angle = steps * STEP;
+
+      // 바닥 이어 붙이기: 바라보는 바닥(또는 내가 서 있는 바닥) 격자에 맞춰 옆 칸에 같은 높이로 배치
+      const cur = TYPES[this.typeIdx];
+      if (cur && cur.floor) {
+        let ref = support && support.type.floor ? support : null;
+        if (!ref) {
+          const under = this._structureTopAt(g.playerPos.x, g.playerPos.z, feet + 0.1);
+          if (under && under.s.type.floor && Math.abs(under.y - feet) < 0.2) ref = under.s;
+        }
+        if (ref) {
+          let tx = px;
+          let tz = pz;
+          if (!hit || hit.distance > 8.5) { tx = cam.position.x + flat.x * 3.2; tz = cam.position.z + flat.z * 3.2; }
+          const ra = ref.pl.angle;
+          const c = Math.cos(ra);
+          const s = Math.sin(ra);
+          const dx = tx - ref.pl.x;
+          const dz = tz - ref.pl.z;
+          // 월드 → 기준 바닥 로컬 좌표 (회전 역변환)
+          const lx = dx * c - dz * s;
+          const lz = dx * s + dz * c;
+          const size = ref.type.parts[0].w;
+          const cx = Math.round(lx / size);
+          const cz = Math.round(lz / size);
+          const onTop = support === ref && cx === 0 && cz === 0;
+          if (!onTop && (cx !== 0 || cz !== 0)) {
+            const step = (size + cur.parts[0].w) / 2; // 크기가 다른 바닥끼리도 가장자리가 딱 맞게
+            const ox = Math.sign(cx) * step;
+            const oz = Math.sign(cz) * step;
+            const nx = ref.pl.x + ox * c + oz * s;
+            const nz = ref.pl.z - ox * s + oz * c;
+            const ny = ref.pl.y + ref.type.parts[0].h - cur.parts[0].h;
+            return { x: nx, y: ny, z: nz, angle: ra, deg: Math.round(ra / STEP) * 15, dist: Math.hypot(nx - g.playerPos.x, nz - g.playerPos.z), feet, support: null };
+          }
+        }
+      }
       return { x: px, y: py, z: pz, angle, deg: steps * 15, dist: Math.hypot(px - g.playerPos.x, pz - g.playerPos.z), feet, support };
     }
 
@@ -281,15 +321,36 @@ window.UrbanFPS = window.UrbanFPS || {};
           const wx = pl.x + lx * c + lz * s;
           const wz = pl.z - lx * s + lz * c;
           total++;
-          const ground = g.map.getGroundHeightAt(wx, wz, pl.y + 0.1);
-          let supported = Math.abs(ground - pl.y) < 0.15;
+          // 구조물 윗면을 먼저 확인 (구조물 윗면도 걸을 수 있는 지면으로 등록돼 있어서,
+          // 지면 판정을 먼저 하면 받침 구조물이 기록되지 않아 아래가 부서져도 무너지지 않음)
+          let supported = false;
+          const top = this._structureTopAt(wx, wz, pl.y + 0.05);
+          if (top && Math.abs(top.y - pl.y) < 0.15) { supported = true; below.add(top.s); }
           if (!supported) {
-            const top = this._structureTopAt(wx, wz, pl.y + 0.05);
-            if (top && Math.abs(top.y - pl.y) < 0.15) { supported = true; below.add(top.s); }
+            const ground = g.map.getGroundHeightAt(wx, wz, pl.y + 0.1);
+            supported = Math.abs(ground - pl.y) < 0.15;
           }
           if (supported) { ok++; if (pi === 0 && fx === 0 && fz === 0) centerOk = true; }
         }
       });
+      if (type.floor) {
+        // 바닥: 가운데가 비어 있어도 됨 → 받침점 2곳 이상(벽 2개 위, 바닥+벽 등)이거나
+        //       같은 높이의 기존 바닥에 가장자리가 맞닿아 있으면 설치 가능
+        if (ok >= 2) return { ok: true, below: [...below] };
+        const p = type.parts[0];
+        for (const [ex, ez] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const lx = ex * (p.w / 2 + 0.3);
+          const lz = ez * (p.d / 2 + 0.3);
+          const wx = pl.x + lx * c + lz * s;
+          const wz = pl.z - lx * s + lz * c;
+          const top = this._structureTopAt(wx, wz, pl.y + p.h + 0.05);
+          if (top && top.s.type.floor && Math.abs(top.y - (pl.y + p.h)) < 0.12) {
+            below.add(top.s);
+            return { ok: true, below: [...below] };
+          }
+        }
+        return { ok: false, below: [] };
+      }
       return { ok: centerOk && ok / total >= 0.5, below: [...below] };
     }
 
@@ -527,7 +588,8 @@ window.UrbanFPS = window.UrbanFPS || {};
         const above = this.structures.filter((q) => q.below.includes(s));
         for (const q of above) {
           q.below = q.below.filter((b) => b !== s);
-          if (q.below.length === 0 && q.pl.y > this.game.map.getGroundHeightAt(q.pl.x, q.pl.z, q.pl.y + 0.1) + 0.2) {
+          // 지면 높이는 구조물 자신의 윗면(얇은 바닥은 계단 높이 안이라 잡힘)을 제외하고 아래쪽만 조회
+          if (q.below.length === 0 && q.pl.y > this.game.map.getGroundHeightAt(q.pl.x, q.pl.z, q.pl.y - 0.9) + 0.2) {
             this._collapse(q, new V3(q.pl.x, q.pl.y, q.pl.z));
           }
         }
@@ -788,6 +850,39 @@ window.UrbanFPS = window.UrbanFPS || {};
             box(0.05, 0.95, 0.05, M.steelDark, sx, last.h + 0.47, last.z - last.d / 2 + 0.05);
             const rail = box(0.06, 0.06, slopeLen + 0.2, M.steel, sx, (first.h + last.h) / 2 + 0.95, (first.z + last.z) / 2);
             rail.rotation.x = slope;
+          }
+          break;
+        }
+        case 'floor':
+        case 'floorWide': {
+          // 콘크리트 슬래브: 판 4~9장 이음매 + 테두리 보 + 모서리 철근
+          const p = type.parts[0];
+          const n = p.w > 4 ? 3 : 2;
+          const cw = p.w / n;
+          for (let i = 0; i < n; i++) {
+            for (let j = 0; j < n; j++) {
+              box(cw - 0.02, p.h - 0.04, cw - 0.02, (i + j) % 2 ? M.concrete : M.concreteDark, -p.w / 2 + cw * (i + 0.5), p.h / 2 + 0.02, -p.d / 2 + cw * (j + 0.5));
+            }
+          }
+          for (const sz of [-1, 1]) {
+            box(p.w, 0.1, 0.12, M.concreteDark, 0, 0.05, sz * (p.d / 2 - 0.06));
+            box(0.12, 0.1, p.d, M.concreteDark, sz * (p.w / 2 - 0.06), 0.05, 0);
+          }
+          for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+            const rb = box(0.025, 0.18, 0.025, M.rebar, sx * (p.w / 2 - 0.08), p.h + 0.06, sz * (p.d / 2 - 0.08));
+            rb.rotation.z = sx * 0.2;
+          }
+          break;
+        }
+        case 'floorWood': {
+          // 나무 발판: 장선 3개 위에 판자
+          const p = type.parts[0];
+          for (const x of [-1.2, 0, 1.2]) box(0.12, 0.08, p.d, M.woodDark, x, 0.04, 0);
+          const boards = 12;
+          const bw = p.w / boards;
+          for (let i = 0; i < boards; i++) {
+            const b = box(bw - 0.012, 0.06, p.d - 0.02, i % 3 === 1 ? M.woodDark : M.wood, -p.w / 2 + bw * (i + 0.5), p.h - 0.03, 0);
+            b.rotation.z = (Math.random() - 0.5) * 0.015;
           }
           break;
         }

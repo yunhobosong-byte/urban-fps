@@ -162,8 +162,9 @@ window.UrbanFPS = window.UrbanFPS || {};
       } else if (this.mode === 'alien') {
         count = Math.round(Math.min(80, 18 + waveNum * 5) * dc);
         const boss = waveNum % 5 === 0;
+        const spreadAlien = this._spreadSpawner(groundSpawns, playerPos);
         for (let i = 0; i < count; i++) {
-          const p = at(i);
+          const p = spreadAlien(i);
           let role = 'grunt';
           if (boss && i === 0) role = 'overlord';
           else if (i % 4 === 1) role = 'stalker';
@@ -172,13 +173,45 @@ window.UrbanFPS = window.UrbanFPS || {};
         }
       } else {
         count = Math.round(Math.min(90, 25 + waveNum * 5) * dc);
+        const spread = this._spreadSpawner(groundSpawns, playerPos);
         for (let i = 0; i < count; i++) {
-          const p = at(i);
+          const p = spread(i);
           const role = (i % 6 === 5) ? 'svd' : (i % 7 === 3 && i > 0) ? 'rpg' : 'akm';
           this._spawnSoldier(p.x, p.y, p.z, waveNum, p.sp, role);
         }
       }
       return count;
+    }
+
+    // 적을 지도 전체에 흩어서 배치 (서로 최소 간격 유지) → 각자 그 주변을 담당 구역으로 지킴
+    _spreadSpawner(groundSpawns, playerPos) {
+      const placed = [];
+      const half = this.map.mapHalfSize - 6;
+      const free = (x, z) => Math.abs(x) < half && Math.abs(z) < half && (!this.map.isNavFree || this.map.isNavFree(x, z));
+      return (i) => {
+        let best = null;
+        let bestScore = -Infinity;
+        for (let tries = 0; tries < 26; tries++) {
+          const sp = groundSpawns[(Math.random() * groundSpawns.length) | 0];
+          const a = Math.random() * Math.PI * 2;
+          const r = Math.random() * 38;
+          const x = sp.x + Math.cos(a) * r;
+          const z = sp.z + Math.sin(a) * r;
+          if (!free(x, z)) continue;
+          if (playerPos && Math.hypot(x - playerPos.x, z - playerPos.z) < 55) continue;
+          let minD = 60;
+          for (const p of placed) minD = Math.min(minD, Math.hypot(p.x - x, p.z - z));
+          const score = Math.min(minD, 22) + Math.random() * 2;
+          if (score > bestScore) { bestScore = score; best = { x, z, sp }; }
+          if (minD >= 22) break;
+        }
+        if (!best) {
+          const sp = groundSpawns[i % groundSpawns.length];
+          best = { x: sp.x + (Math.random() - 0.5) * 5, z: sp.z + (Math.random() - 0.5) * 5, sp };
+        }
+        placed.push(best);
+        return { x: best.x, y: best.sp.y, z: best.z, sp: best.sp };
+      };
     }
 
     // =====================================================================
@@ -511,6 +544,18 @@ window.UrbanFPS = window.UrbanFPS || {};
         death: null,
         ...fields
       };
+      // 담당 구역: 스폰 위치 중심 반경 안에서만 움직임 (보스는 제한 없음)
+      if (!enemy.home) enemy.home = { x, z };
+      if (enemy.leash == null) {
+        const r = enemy.role;
+        enemy.leash = (r === 'commander' || r === 'overlord') ? Infinity
+          : r === 'svd' ? 14 + Math.random() * 6
+          : r === 'rpg' ? 20 + Math.random() * 8
+          : Math.random() < 0.15 ? 55 + Math.random() * 15 // 일부는 넓게 수색하는 정찰조
+          : 24 + Math.random() * 12;
+        // 오래 교전이 없을 때 구역을 벗어나 수색을 시작하는 시점 (한꺼번에 몰리지 않게 제각각)
+        enemy.huntAfter = 150 + Math.random() * 180;
+      }
       enemy.tag = (ENEMY_INFO[enemy.role] || {}).tag || '적';
       enemy.mapColor = (ENEMY_INFO[enemy.role] || {}).color || '#f59e0b';
       const reg = (m, zone) => { m.userData = { enemy, hitZone: zone }; this.hitMeshes.push(m); };
@@ -2012,6 +2057,79 @@ window.UrbanFPS = window.UrbanFPS || {};
       }
     }
 
+    // ---------- 담당 구역 / 간격 유지 ----------
+    // 목표(플레이어·아군)가 구역 근처(반경 + 30m)에 들어왔는지
+    _targetNearZone(e, targets) {
+      if (!e.home || !isFinite(e.leash)) return true;
+      const r = e.leash + 30;
+      for (const t of targets) {
+        if (Math.hypot(t.pos.x - e.home.x, t.pos.z - e.home.z) < r) return true;
+      }
+      return false;
+    }
+
+    // 남은 적이 적거나 오래 교전이 없으면 구역을 벗어나 수색 (웨이브가 끝나지 않는 문제 방지)
+    _updateHunting(e, now) {
+      if (e.hunting || !isFinite(e.leash)) return;
+      if (e.spawnT == null) e.spawnT = now;
+      if (this._aliveStamp !== now) {
+        this._aliveStamp = now;
+        let n = 0;
+        for (const o of this.enemies) if (o.alive && !o.puppet) n++;
+        this._aliveCount = n;
+      }
+      if (this._aliveCount <= 4 || now - e.spawnT > (e.huntAfter || 200)) e.hunting = true;
+    }
+
+    // 구역 반경 밖으로 나가는 이동을 막고, 많이 벗어났으면 되돌아감
+    _applyZoneLimit(e, pos, mx, mz) {
+      if (e.hunting || !e.home || !isFinite(e.leash)) return { x: mx, z: mz };
+      const hx = pos.x - e.home.x;
+      const hz = pos.z - e.home.z;
+      const hd = Math.hypot(hx, hz);
+      if (hd < e.leash * 0.85) return { x: mx, z: mz };
+      const ux = hx / hd;
+      const uz = hz / hd;
+      const out = mx * ux + mz * uz;
+      if (out > 0) {
+        // 바깥 방향 성분 제거 (경계에서는 옆으로만 이동)
+        const k = Math.min(1, (hd - e.leash * 0.85) / (e.leash * 0.15));
+        mx -= ux * out * k;
+        mz -= uz * out * k;
+      }
+      if (hd > e.leash) {
+        const pull = Math.min(1, (hd - e.leash) / 6);
+        mx -= ux * pull;
+        mz -= uz * pull;
+      }
+      return { x: mx, z: mz };
+    }
+
+    // 4.5m 안의 다른 적에게서 밀어냄 (0.3초마다 갱신)
+    _separation(e, pos, now) {
+      if (e.sepT == null || now - e.sepT > 0.3) {
+        e.sepT = now;
+        let sx = 0;
+        let sz = 0;
+        for (const o of this.enemies) {
+          if (o === e || !o.alive || o.puppet) continue;
+          const op = o.group.position;
+          const dx = pos.x - op.x;
+          const dz = pos.z - op.z;
+          if (Math.abs(dx) > 4.5 || Math.abs(dz) > 4.5 || Math.abs(pos.y - op.y) > 2) continue;
+          const d = Math.hypot(dx, dz);
+          if (d < 4.5 && d > 0.01) {
+            const w = (4.5 - d) / 4.5;
+            sx += (dx / d) * w;
+            sz += (dz / d) * w;
+          }
+        }
+        e.sepX = sx * 1.4;
+        e.sepZ = sz * 1.4;
+      }
+      return e.sepX || e.sepZ ? { x: e.sepX, z: e.sepZ } : null;
+    }
+
     // ---------- 사격형 (병사 · 외계인 전투병 · 보스) ----------
     _updateShooter(e, c) {
       const { dt, targets, playerPos, throwables, onPlayerHit, onAllyHit, elapsedTime, waveNum } = c;
@@ -2142,6 +2260,20 @@ window.UrbanFPS = window.UrbanFPS || {};
             break;
         }
         speedMul = isSniper ? 0.8 : 0.95;
+      } else if (!e.hunting && !this._targetNearZone(e, targets)) {
+        // 담당 구역 밖의 적은 쫓지 않고, 구역 안을 천천히 순찰
+        e.targetPoint = null;
+        if (e.tacticTimer <= 0 || !e.patrolPoint) {
+          e.tacticTimer = 3 + Math.random() * 5;
+          const a = Math.random() * Math.PI * 2;
+          const r = Math.random() * e.leash * 0.8;
+          e.patrolPoint = { x: e.home.x + Math.cos(a) * r, z: e.home.z + Math.sin(a) * r };
+        }
+        const px = e.patrolPoint.x - pos.x;
+        const pz = e.patrolPoint.z - pos.z;
+        const pd = Math.hypot(px, pz);
+        if (pd > 1.2) { moveX = px / pd; moveZ = pz / pd; }
+        speedMul = 0.5;
       } else {
         e.targetPoint = null;
         const distToPlayer = Math.hypot(playerPos.x - pos.x, playerPos.z - pos.z);
@@ -2167,6 +2299,15 @@ window.UrbanFPS = window.UrbanFPS || {};
           }
           speedMul = distToPlayer > 60 ? 1.25 : 1.05;
         }
+      }
+
+      // 몰려다니지 않도록: 구역 경계 제한 + 아군끼리 간격 유지
+      if (!e.isRooftop) {
+        this._updateHunting(e, elapsedTime);
+        const lim = this._applyZoneLimit(e, pos, moveX, moveZ);
+        moveX = lim.x; moveZ = lim.z;
+        const sep = this._separation(e, pos, elapsedTime);
+        if (sep) { moveX += sep.x; moveZ += sep.z; }
       }
 
       if (e.stuckTimer > 0) {

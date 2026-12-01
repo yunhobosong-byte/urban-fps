@@ -297,6 +297,10 @@ window.UrbanFPS = window.UrbanFPS || {};
         case 'unbuild':
           if (this.inGame) g.builder.removeRemote(m.sid, false);
           break;
+        case 'drum':
+          // 다른 플레이어가 터뜨린 드럼통 (같은 맵이므로 번호로 식별)
+          if (this.inGame && g.map.explosiveDrums && g.map.explosiveDrums[m.i]) g._explodeDrum(g.map.explosiveDrums[m.i], false, true);
+          break;
         case 'sdmg':
           if (this.inGame && !this.isHost) g.builder.setHpRemote(m.sid, m.hp);
           break;

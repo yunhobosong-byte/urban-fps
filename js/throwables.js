@@ -60,7 +60,7 @@ window.UrbanFPS.ThrowableManager = class ThrowableManager {
 
   _detonateFrag(pos, enemyManager, playerPos, onPlayerDamaged, onEnemyKilled, opts = {}) {
     const scale = opts.scale || 1;
-    this.audio.playExplosion(pos.distanceTo(playerPos));
+    this.audio.playExplosion(pos.distanceTo(playerPos), pos);
     if (this.onExplosion) this.onExplosion(pos, scale);
 
     const flash = new THREE.Mesh(

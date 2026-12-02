@@ -141,7 +141,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.drawT = 0.3;
       this.dom.panel.classList.remove('hidden');
       this._renderPanel();
-      this.game.audio.playReloadStage('magIn');
+      this.game.audio.playHammerDraw();
       return true;
     }
 
@@ -473,7 +473,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       const { type, pl, geom } = this.lastPlacement;
       if (this.lastReason) {
         this.game._showBanner(this.lastReason, 1.0);
-        this.game.audio.playEmptyClick();
+        this.game.audio.playBuildDenied();
         return;
       }
       this.swingT = 0.45;
@@ -482,8 +482,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       const s = this._spawnStructure(type, pl, geom, pl.below || []);
       s.sid = `${this.sidPrefix || 'L'}-${(this.sidCounter = (this.sidCounter || 0) + 1)}`;
       if (this.onBuilt) this.onBuilt(s.sid, TYPES.indexOf(type), { x: pl.x, y: pl.y, z: pl.z, angle: pl.angle });
-      this.game.audio.playReloadStage('boltRack');
-      setTimeout(() => this.game.audio.playBodyFall(2), 120);
+      this.game.audio.playBuild(type.id);
       this._renderPanel();
     }
 
@@ -572,7 +571,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       if (!s) return;
       this.swingT = 0.45;
       this._removeStructure(s, true);
-      this.game.audio.playReloadStage('magOut');
+      this.game.audio.playDismantle(s.type.id);
       this._renderPanel();
     }
 
@@ -648,7 +647,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       }
       this._removeStructure(s, false, true, fromNet);
       this.game._addKillfeed(`[건설] ${s.type.name} 붕괴!`, 'headshot');
-      this.game.audio.playBodyFall(0);
+      this.game.audio.playCollapse(s.type.id);
       if (this.active) this._renderPanel();
     }
 

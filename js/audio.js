@@ -201,6 +201,283 @@ window.UrbanFPS.AudioEngine = class AudioEngine {
     this._burstCount = 0;
   }
 
+  // ---------------------------------------------------------------
+  // 3D 방향음: 매 프레임 카메라(귀) 위치·방향을 청취자로 설정하고,
+  // 총성·폭발은 발생 위치의 PannerNode(HRTF)를 거쳐 재생 → 좌우·앞뒤 방향을 들을 수 있음
+  // (거리 감쇠는 기존 계산을 쓰므로 패너 자체 감쇠는 끔)
+  // ---------------------------------------------------------------
+  updateListener(camera) {
+    if (!this.ctx || !camera) return;
+    const L = this.ctx.listener;
+    const p = camera.position;
+    const e = camera.matrixWorld.elements;
+    // 카메라 -Z = 앞, +Y = 위
+    const fx = -e[8], fy = -e[9], fz = -e[10];
+    const ux = e[4], uy = e[5], uz = e[6];
+    const t = this.ctx.currentTime;
+    if (L.positionX) {
+      L.positionX.setValueAtTime(p.x, t); L.positionY.setValueAtTime(p.y, t); L.positionZ.setValueAtTime(p.z, t);
+      L.forwardX.setValueAtTime(fx, t); L.forwardY.setValueAtTime(fy, t); L.forwardZ.setValueAtTime(fz, t);
+      L.upX.setValueAtTime(ux, t); L.upY.setValueAtTime(uy, t); L.upZ.setValueAtTime(uz, t);
+    } else {
+      L.setPosition(p.x, p.y, p.z);
+      L.setOrientation(fx, fy, fz, ux, uy, uz);
+    }
+  }
+
+  _spatial(pos, play) {
+    if (!this.ctx || !this.masterGain) return play();
+    const pan = this.ctx.createPanner();
+    pan.panningModel = 'HRTF';
+    pan.distanceModel = 'inverse';
+    pan.refDistance = 1;
+    pan.rolloffFactor = 0; // 거리 감쇠 없음 (방향만)
+    if (pan.positionX) {
+      pan.positionX.value = pos.x; pan.positionY.value = pos.y + 1.2; pan.positionZ.value = pos.z;
+    } else {
+      pan.setPosition(pos.x, pos.y + 1.2, pos.z);
+    }
+    pan.connect(this.masterGain);
+    // 재생 함수 안에서 masterGain 으로 연결되는 모든 노드를 패너로 보냄
+    const saved = this.masterGain;
+    this.masterGain = pan;
+    try { return play(); } finally {
+      this.masterGain = saved;
+      setTimeout(() => { try { pan.disconnect(); } catch (err) { /* 이미 해제 */ } }, 4000);
+    }
+  }
+
+  // ---------------------------------------------------------------
+  // 건설 소리 (망치) — 재질별: wood / metal / concrete / sand
+  // ---------------------------------------------------------------
+  _tone(t, freq, dur, vol, type = 'sine', endFreq = null) {
+    const o = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(freq, t);
+    if (endFreq) o.frequency.exponentialRampToValueAtTime(endFreq, t + dur);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.0005, t + dur);
+    o.connect(g); g.connect(this.masterGain);
+    o.start(t); o.stop(t + dur + 0.02);
+  }
+
+  _burst(t, type, freq, q, dur, vol, endFreq = null) {
+    const n = this._noise(this.longNoiseBuffer);
+    const f = this.ctx.createBiquadFilter();
+    f.type = type;
+    f.frequency.setValueAtTime(freq, t);
+    if (endFreq) f.frequency.exponentialRampToValueAtTime(endFreq, t + dur);
+    f.Q.value = q;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.0005, t + dur);
+    n.connect(f); f.connect(g); g.connect(this.masterGain);
+    n.start(t, Math.random() * 2); n.stop(t + dur + 0.02);
+  }
+
+  // 망치 한 번 내려치는 소리
+  _hammerHit(t, mat, power = 1) {
+    const j = 0.94 + Math.random() * 0.12;
+    if (mat === 'metal') {
+      // 금속: 짧은 타격음 + 비조화 배음이 길게 울림 (쨍-)
+      this._burst(t, 'highpass', 2500, 0.7, 0.03, 0.5 * power);
+      [[540, 0.18], [1310, 0.12], [2230, 0.08], [3170, 0.05]].forEach(([f, v]) => this._tone(t, f * j, 0.5 + Math.random() * 0.3, v * power, 'sine'));
+    } else if (mat === 'wood') {
+      // 나무: 통-통 하는 공명 + 마른 타격음
+      this._burst(t, 'bandpass', 1100 * j, 2.2, 0.06, 0.55 * power);
+      this._tone(t, 230 * j, 0.12, 0.35 * power, 'triangle', 180 * j);
+      this._tone(t, 520 * j, 0.06, 0.15 * power, 'sine');
+    } else if (mat === 'sand') {
+      // 모래주머니: 둔탁한 퍽 + 모래 쓸리는 소리
+      this._tone(t, 120 * j, 0.14, 0.5 * power, 'sine', 60);
+      this._burst(t, 'lowpass', 900, 0.6, 0.12, 0.35 * power);
+      this._burst(t + 0.02, 'bandpass', 3800, 0.9, 0.22, 0.08 * power);
+    } else {
+      // 콘크리트: 묵직한 쿵 + 돌 부딪는 소리 + 잔돌 부스러기
+      this._tone(t, 95 * j, 0.18, 0.55 * power, 'sine', 48);
+      this._burst(t, 'bandpass', 1700 * j, 1.4, 0.07, 0.45 * power);
+      for (let k = 0; k < 4; k++) this._burst(t + 0.04 + Math.random() * 0.15, 'bandpass', 2500 + Math.random() * 2500, 3, 0.03, 0.06 * power);
+    }
+  }
+
+  static matOf(typeId) {
+    if (/sandbag|bunker/.test(typeId)) return 'sand';
+    if (/wood|crate/.test(typeId)) return 'wood';
+    if (/steel|wire|hedgehog/.test(typeId)) return 'metal';
+    return 'concrete';
+  }
+
+  // 설치: 망치질 3번 + 마지막에 내려놓는 소리
+  playBuild(typeId) {
+    if (!this.ctx || !this.longNoiseBuffer) return;
+    const mat = AudioEngine.matOf(typeId || '');
+    const t = this.ctx.currentTime + 0.12;
+    this._hammerHit(t, mat, 0.8);
+    this._hammerHit(t + 0.17, mat, 0.9);
+    this._hammerHit(t + 0.36, mat, 1.1);
+    // 자리 잡는 묵직한 소리
+    this._tone(t + 0.42, 70, 0.22, 0.4, 'sine', 40);
+    this._burst(t + 0.42, 'lowpass', 600, 0.7, 0.18, 0.25);
+    if (mat === 'metal') this._burst(t + 0.45, 'bandpass', 5200, 4, 0.35, 0.05); // 철조망 떨림
+  }
+
+  // 해체: 지렛대로 뜯는 삐걱 소리 + 무너짐
+  playDismantle(typeId) {
+    if (!this.ctx || !this.longNoiseBuffer) return;
+    const mat = AudioEngine.matOf(typeId || '');
+    const t = this.ctx.currentTime + 0.05;
+    if (mat === 'wood') this._tone(t, 340, 0.35, 0.08, 'sawtooth', 210); // 못 빠지는 삐걱
+    else if (mat === 'metal') this._tone(t, 880, 0.3, 0.05, 'square', 620);
+    this._burst(t, 'bandpass', 1200, 1.5, 0.3, 0.2, 500);
+    this._hammerHit(t + 0.25, mat, 0.7);
+    this._burst(t + 0.3, 'lowpass', 700, 0.6, 0.35, 0.3);
+  }
+
+  // 구조물 붕괴: 낮은 우르르 + 재질별 파편이 쏟아지는 소리
+  playCollapse(typeId) {
+    if (!this.ctx || !this.longNoiseBuffer) return;
+    const mat = AudioEngine.matOf(typeId || '');
+    const t = this.ctx.currentTime;
+    this._tone(t, 60, 0.6, 0.45, 'sine', 32);
+    this._burst(t, 'lowpass', 500, 0.6, 0.8, 0.35, 180);
+    for (let k = 0; k < 7; k++) this._hammerHit(t + 0.05 + Math.random() * 0.6, mat, 0.25 + Math.random() * 0.3);
+  }
+
+  // ---------------- 외계인 레일건 ----------------
+  // 충전: 점점 높아지는 전자 윙- 소리 (멀면 작게, 방향음)
+  playRailCharge(distance = 0, pos = null, dur = 0.25) {
+    if (!this.ctx) return;
+    const run = () => {
+      const t = this.ctx.currentTime;
+      const att = Math.max(0.05, 1 / (1 + distance * 0.04));
+      const o = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      o.type = 'sawtooth';
+      o.frequency.setValueAtTime(320, t);
+      o.frequency.exponentialRampToValueAtTime(2600, t + dur);
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = Math.max(900, 6000 / (1 + distance * 0.03));
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.09 * att, t + dur * 0.9);
+      g.gain.exponentialRampToValueAtTime(0.0005, t + dur + 0.03);
+      o.connect(lp); lp.connect(g); g.connect(this.masterGain);
+      o.start(t); o.stop(t + dur + 0.05);
+    };
+    if (pos && distance > 0.5) this._spatial(pos, run); else run();
+  }
+
+  // 발사: 공기를 찢는 날카로운 크랙 + 전기 방전 지직 + 낮은 쿵
+  playRailFire(distance = 0, pos = null, big = false) {
+    if (!this.ctx || !this.longNoiseBuffer) return;
+    const run = () => {
+      const delay = distance > 0 ? Math.min(0.4, distance / 343) : 0;
+      const t = this.ctx.currentTime + delay;
+      const att = Math.max(0.05, 1 / (1 + distance * 0.03)) * (big ? 1.3 : 1);
+      const cut = Math.max(800, 16000 / (1 + distance * 0.045));
+      // 크랙
+      const n = this._noise(this.longNoiseBuffer);
+      const hp = this.ctx.createBiquadFilter();
+      hp.type = 'bandpass';
+      hp.frequency.setValueAtTime(Math.min(cut, 5200), t);
+      hp.frequency.exponentialRampToValueAtTime(Math.min(cut, 1400), t + 0.12);
+      hp.Q.value = 0.8;
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.7 * att, t);
+      ng.gain.exponentialRampToValueAtTime(0.0005, t + 0.16);
+      n.connect(hp); hp.connect(ng); ng.connect(this.masterGain);
+      n.start(t, Math.random() * 2); n.stop(t + 0.18);
+      // 전기 방전: 빠르게 떨리는 사각파
+      const o = this.ctx.createOscillator();
+      const lfo = this.ctx.createOscillator();
+      const lg = this.ctx.createGain();
+      o.type = 'square';
+      o.frequency.setValueAtTime(big ? 180 : 420, t);
+      o.frequency.exponentialRampToValueAtTime(big ? 60 : 120, t + 0.3);
+      lfo.frequency.value = 70;
+      lg.gain.value = big ? 90 : 160;
+      lfo.connect(lg); lg.connect(o.frequency);
+      const of = this.ctx.createBiquadFilter();
+      of.type = 'lowpass';
+      of.frequency.value = Math.min(cut, 3000);
+      const og = this.ctx.createGain();
+      og.gain.setValueAtTime(0.16 * att, t);
+      og.gain.exponentialRampToValueAtTime(0.0005, t + 0.32);
+      o.connect(of); of.connect(og); og.connect(this.masterGain);
+      o.start(t); o.stop(t + 0.34); lfo.start(t); lfo.stop(t + 0.34);
+      // 낮은 충격파
+      const s = this.ctx.createOscillator();
+      const sg = this.ctx.createGain();
+      s.type = 'sine';
+      s.frequency.setValueAtTime(big ? 75 : 110, t);
+      s.frequency.exponentialRampToValueAtTime(35, t + 0.25);
+      sg.gain.setValueAtTime(0.45 * att, t);
+      sg.gain.exponentialRampToValueAtTime(0.0005, t + 0.28);
+      s.connect(sg); sg.connect(this.masterGain);
+      s.start(t); s.stop(t + 0.3);
+    };
+    if (pos && distance > 0.5) this._spatial(pos, run); else run();
+  }
+
+  // ---------------- 근접무기 ----------------
+  playMeleeDraw(id) {
+    if (!this.ctx || !this.longNoiseBuffer) return;
+    const t = this.ctx.currentTime;
+    if (id === 'knife' || id === 'machete') {
+      // 칼집에서 뽑는 금속 마찰음
+      this._burst(t, 'bandpass', 3800, 3, 0.28, 0.12, 6200);
+      this._tone(t + 0.26, 2900, 0.25, 0.04, 'sine');
+    } else {
+      this._burst(t, 'bandpass', 700, 0.8, 0.2, 0.12, 1600);
+    }
+  }
+
+  playMeleeSwing(id) {
+    if (!this.ctx || !this.longNoiseBuffer) return;
+    const t = this.ctx.currentTime;
+    const heavy = id === 'axe' || id === 'bat';
+    const delay = id === 'knife' ? 0.08 : id === 'axe' ? 0.3 : 0.18;
+    // 공기를 가르는 휙 소리 (무거울수록 낮고 길게)
+    this._burst(t + delay, 'bandpass', heavy ? 600 : 1400, 1.2, heavy ? 0.28 : 0.18, heavy ? 0.3 : 0.22, heavy ? 1500 : 3200);
+  }
+
+  playMeleeImpact(id, flesh) {
+    if (!this.ctx || !this.longNoiseBuffer) return;
+    const t = this.ctx.currentTime;
+    if (flesh) {
+      if (id === 'bat') {
+        this._tone(t, 110, 0.16, 0.6, 'sine', 55);
+        this._burst(t, 'lowpass', 900, 0.7, 0.12, 0.45);
+      } else {
+        // 베이는 소리: 둔탁한 타격 + 젖은 찢김
+        this._tone(t, id === 'axe' ? 90 : 140, 0.14, 0.5, 'sine', 50);
+        this._burst(t, 'bandpass', 1800, 1.0, 0.12, 0.4, 700);
+        this._burst(t + 0.03, 'highpass', 4500, 0.7, 0.08, 0.1);
+      }
+    } else {
+      this._hammerHit(t, id === 'bat' ? 'wood' : 'metal', 0.6);
+    }
+  }
+
+  // 망치 꺼내기: 휙 + 손잡이 쥐는 소리
+  playHammerDraw() {
+    if (!this.ctx || !this.longNoiseBuffer) return;
+    const t = this.ctx.currentTime;
+    this._burst(t, 'bandpass', 700, 0.8, 0.18, 0.12, 1800);
+    this._tone(t + 0.16, 420, 0.05, 0.06, 'triangle');
+  }
+
+  // 설치 불가: 망치가 헛도는 둔한 소리
+  playBuildDenied() {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this._tone(t, 180, 0.09, 0.18, 'square', 140);
+    this._tone(t + 0.11, 150, 0.12, 0.16, 'square', 110);
+  }
+
   setVolume(val) {
     this.volume = Math.max(0, Math.min(1, val));
     if (this.masterGain && this.ctx) {
@@ -215,7 +492,12 @@ window.UrbanFPS.AudioEngine = class AudioEngine {
     return src;
   }
 
-  playShot(weaponId, distance = 0) {
+  playShot(weaponId, distance = 0, pos = null) {
+    if (pos && distance > 0) return this._spatial(pos, () => this._playShotCore(weaponId, distance));
+    return this._playShotCore(weaponId, distance);
+  }
+
+  _playShotCore(weaponId, distance = 0) {
     if (!this.ctx || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
     const distAtten = distance > 0 ? Math.max(0.04, 1 / (1 + distance * 0.032)) : 1.0;
@@ -373,7 +655,12 @@ window.UrbanFPS.AudioEngine = class AudioEngine {
     hiss.start(now); hiss.stop(now + 1.25);
   }
 
-  playExplosion(distance = 0) {
+  playExplosion(distance = 0, pos = null) {
+    if (pos && distance > 0.5) return this._spatial(pos, () => this._playExplosionCore(distance));
+    return this._playExplosionCore(distance);
+  }
+
+  _playExplosionCore(distance = 0) {
     if (!this.ctx || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
     const distAtten = Math.max(0.1, 1 / (1 + distance * 0.025));
@@ -812,7 +1099,12 @@ window.UrbanFPS.AudioEngine = class AudioEngine {
   }
 
   // 근접 공격 (할퀴기/물기)
-  playMelee(distance = 0) {
+  playMelee(distance = 0, pos = null) {
+    if (pos && distance > 0.5) return this._spatial(pos, () => this._playMeleeCore(distance));
+    return this._playMeleeCore(distance);
+  }
+
+  _playMeleeCore(distance = 0) {
     if (!this.ctx) return;
     const a = this._att(distance);
     const now = this.ctx.currentTime;

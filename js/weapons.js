@@ -349,7 +349,36 @@ window.UrbanFPS.WEAPON_CATEGORIES = {
     w.recoilPitch *= 2 / 3;
     w.recoilYaw *= 2 / 3;
   }
+  // 유효 사거리(range, m)와 사거리 밖 최소 피해 배율(minDmg) · 원거리 탄 퍼짐(longSpread)
+  //  - 유효 사거리까지는 100% 피해, 그 뒤로 서서히 줄어 minDmg 까지
+  //  - 저격총이 아닌 총은 멀리 쏠수록 탄이 퍼짐 (longSpread: 100m 당 추가 퍼짐)
+  const RANGE = {
+    PISTOL: { range: 22, minDmg: 0.4, longSpread: 0.012 },
+    SMG: { range: 35, minDmg: 0.45, longSpread: 0.01 },
+    SG: { range: 15, minDmg: 0.15, longSpread: 0.012 },
+    AR: { range: 85, minDmg: 0.6, longSpread: 0.0045 },
+    BR: { range: 110, minDmg: 0.65, longSpread: 0.0035 },
+    LMG: { range: 100, minDmg: 0.6, longSpread: 0.005 },
+    GPMG: { range: 130, minDmg: 0.65, longSpread: 0.0045 },
+    MINIGUN: { range: 70, minDmg: 0.55, longSpread: 0.008 },
+    DMR: { range: 180, minDmg: 0.75, longSpread: 0.0012 },
+    SR: { range: 450, minDmg: 0.9, longSpread: 0 }
+  };
+  const PER = { vss: { range: 90 }, sks: { range: 140 }, mpx: { range: 40 }, vector: { range: 30 }, deagle: { range: 35, minDmg: 0.5 }, akm: { range: 75 }, m82: { range: 600 }, cheytac: { range: 650 } };
+  for (const w of Object.values(window.UrbanFPS.WEAPON_CATALOG)) {
+    Object.assign(w, RANGE[w.category] || RANGE.AR, PER[w.id] || {});
+    // 권총은 더 약하게
+    if (w.category === 'PISTOL') w.damage = Math.round(w.damage * 0.7);
+  }
 })();
+
+// 거리 d 에서의 피해 배율
+window.UrbanFPS.damageFalloff = function damageFalloff(w, d) {
+  const r = w.range || 100;
+  if (d <= r) return 1;
+  const min = w.minDmg == null ? 0.6 : w.minDmg;
+  return Math.max(min, 1 - ((d - r) / (r * 1.5)) * (1 - min));
+};
 
 // 각 총기별 고유 외형 정의 (색상 · 총열 · 개머리판 · 탄창 · 부착물)
 const LONG_GUN_LOOKS = {

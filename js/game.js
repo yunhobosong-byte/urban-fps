@@ -71,6 +71,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.range = new RangeManager(this.scene, this.map, this.audio);
       this.campaign = new window.UrbanFPS.Campaign(this);
       this.builder = new window.UrbanFPS.BuildManager(this);
+      this.melee = new window.UrbanFPS.MeleeManager(this);
       // 온라인 협동: 네트워크 관리자 + 동기화 고리
       this.net = new window.UrbanFPS.NetManager(this);
       this.enemyManager.onPuppetHit = (e, dmg, hit) => this.net.sendHit(e, dmg, hit);
@@ -262,6 +263,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         dayCycle: document.getElementById('hud-daycycle'),
         inventory: document.getElementById('inventory-screen'),
         invEquipped: document.getElementById('inv-equipped'),
+        invMelee: document.getElementById('inv-melee'),
         invStored: document.getElementById('inv-stored'),
         invConsumables: document.getElementById('inv-consumables'),
         invAmmo: document.getElementById('inv-ammo'),
@@ -582,7 +584,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         // 4번: 망치(건설 도구) — 고정 칸, 다시 누르면 들고 있던 총으로
         if (e.code === 'Digit4' && !wasDown) {
           if (this.builder.active) this._exitBuild();
-          else if (this.builder.enter()) this._updateWeaponUI();
+          else if (this.builder.enter()) { this.melee.exit(); this._updateWeaponUI(); }
           return;
         }
         if (this.builder.active) {
@@ -593,6 +595,13 @@ window.UrbanFPS = window.UrbanFPS || {};
           if (di >= 0) { this.builder.select(di); return; }
           if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3') this._exitBuild();
         }
+        // 5번: 근접무기 (다시 누르면 나이프 → 마체테 → 도끼 → 야구방망이 순환)
+        if (e.code === 'Digit5' && !wasDown) {
+          this.melee.toggle();
+          this._updateWeaponUI();
+          return;
+        }
+        if (this.melee.active && e.code === 'KeyR') return;
 
         if (e.code === 'Digit1') this._selectWeapon(0);
         else if (e.code === 'Digit2') this._selectWeapon(1);
@@ -647,6 +656,8 @@ window.UrbanFPS = window.UrbanFPS || {};
           e.preventDefault();
         } else if (e.button === 2 && this.builder.active) {
           this.builder.dismantleTarget();
+        } else if (e.button === 2 && this.melee.active) {
+          // 근접무기: 우클릭 조준 없음
         } else if (e.button === 2 && !this.mountedM2) {
           if (this.adsToggleMode) this.weapons.isAds = !this.weapons.isAds;
           else this.weapons.isAds = true;
@@ -709,6 +720,11 @@ window.UrbanFPS = window.UrbanFPS || {};
 
     _selectWeapon(idx) {
       if (this.builder.active) this._exitBuild();
+      if (this.melee.active) {
+        this.melee.exit();
+        this.weapons.swappingTimer = this.weapons.getCurrentWeapon().drawTime;
+        if (idx === this.weapons.currentIndex) { this._updateWeaponUI(); return; }
+      }
       if (this.weapons.switchWeapon(idx)) {
         this._updateWeaponUI();
       }
@@ -716,6 +732,7 @@ window.UrbanFPS = window.UrbanFPS || {};
 
     startNewGame(mode) {
       this.audio.init();
+      if (this.melee) this.melee.exit();
       this.mode = mode || this.selectedMode || 'ops';
       const M = MODES[this.mode];
       const isRange = this.mode === 'range';
@@ -1415,6 +1432,24 @@ window.UrbanFPS = window.UrbanFPS || {};
         ctx.textAlign = 'center';
         ctx.fillText('분대 집결', rx, rz - 13);
       }
+      // 온라인 팀원: 색 점 + 아래에 이름
+      if (this.net.inGame) {
+        for (const p of this.net.players.values()) {
+          if (!p.avatar || p.id === this.net.myId) continue;
+          const pp = p.avatar.group.position;
+          dot(pp.x, pp.z, 5, p.state && p.state.dn ? '#ef4444' : p.color);
+          ctx.font = 'bold 11px "Malgun Gothic", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'top';
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+          const label = (p.name || '대원') + (p.state && p.state.dn ? ' (쓰러짐)' : '');
+          ctx.strokeText(label, T.x(pp.x), T.z(pp.z) + 7);
+          ctx.fillStyle = p.color || '#e0f2fe';
+          ctx.fillText(label, T.x(pp.x), T.z(pp.z) + 7);
+          ctx.textBaseline = 'alphabetic';
+        }
+      }
       // Player arrow (facing)
       const px = T.x(this.playerPos.x);
       const pz = T.z(this.playerPos.z);
@@ -1594,6 +1629,16 @@ window.UrbanFPS = window.UrbanFPS || {};
         i === this.weapons.currentIndex
       )).join('');
 
+      // 근접무기 4종: 클릭하면 5번 칸에 장착
+      if (this.dom.invMelee && this.melee) {
+        this.dom.invMelee.innerHTML = window.UrbanFPS.MELEE_WEAPONS.map((m, i) => `
+          <div class="inv-melee-card${i === this.melee.idx ? ' equipped' : ''}" data-act="melee" data-idx="${i}">
+            <img src="${this.thumbs.meleeImage(m.id, this.melee.models[i])}" alt="${m.name}">
+            <span class="mname">${m.name}</span>
+            <span class="mstat">피해 ${m.dmg} · 사거리 ${m.range}m · ${m.desc}</span>
+            <span class="mtag">${i === this.melee.idx ? (this.melee.active ? '5번 칸 · 손에 듦' : '5번 칸 장착됨') : '클릭: 5번 칸에 장착'}</span>
+          </div>`).join('');
+      }
       const stored = this.bag.weapons;
       let storedHtml = stored.map((info, i) => this._weaponCard(
         info,
@@ -1652,6 +1697,12 @@ window.UrbanFPS = window.UrbanFPS || {};
       if (!btn || btn.disabled) return;
       const act = btn.dataset.act;
       const idx = parseInt(btn.dataset.idx, 10);
+      if (act === 'melee') {
+        this.melee.select(idx);
+        this._updateWeaponUI();
+        this._renderInventory();
+        return;
+      }
       if (act === 'equip') {
         const info = this.bag.weapons[idx];
         if (!info) return;
@@ -2146,6 +2197,12 @@ window.UrbanFPS = window.UrbanFPS || {};
         this.justPressedLeft = false;
         return;
       }
+      // 근접무기: 누르고 있으면 계속 휘두름
+      if (this.melee.active) {
+        if (this.mouseDownLeft) this.melee.attack();
+        this.justPressedLeft = false;
+        return;
+      }
       // 고RPM 총기는 한 프레임에 여러 발 발사 (프레임레이트와 무관하게 정확한 연사속도)
       const justPressed = this.justPressedLeft;
       this.justPressedLeft = false;
@@ -2255,7 +2312,20 @@ window.UrbanFPS = window.UrbanFPS || {};
       const heat = Math.min(1, this.sprayCount / 12);
       // 숨 참기 중이면 탄 퍼짐 절반, 헐떡이는 중이면 증가
       const breathFactor = this.holdingBreath ? 0.45 : this.breathState === 'gasp' ? 1.5 : 1;
-      const finalSpread = spread * stanceFactor * breathFactor * (1 + heat * (weapon.opticType === 'scope' ? 0.6 : 1.4));
+      // 저격총이 아닌 총은 먼 곳을 쏠수록 탄이 퍼짐 (조준점이 가리키는 거리 기준)
+      let longSpread = 0;
+      if (weapon.longSpread > 0) {
+        const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
+        const env = this.map.raycast(this.camera.position, fwd, 300);
+        let aimD = env ? env.distance : 300;
+        this.raycaster.set(this.camera.position, fwd);
+        this.raycaster.far = aimD;
+        const eh = this.raycaster.intersectObjects(this.enemyManager.hitMeshes, false);
+        if (eh.length) aimD = eh[0].distance;
+        const over = Math.max(0, aimD - (weapon.range || 60) * 0.5);
+        longSpread = weapon.longSpread * (over / 100) * (weapon.opticType === 'scope' ? 0.6 : 1);
+      }
+      const finalSpread = spread * stanceFactor * breathFactor * (1 + heat * (weapon.opticType === 'scope' ? 0.6 : 1.4)) + longSpread * stanceFactor;
 
       // 반동 억제 없음: 총구 상승량이 시점에 그대로 누적되고 자동으로 돌아오지 않음
       //  · 연사할수록 상승폭이 커지고(최대 1.45배), 총기별로 한쪽으로 쏠리는 수평 반동
@@ -2631,7 +2701,9 @@ window.UrbanFPS = window.UrbanFPS || {};
         const hit = enemyHits[0];
         const { enemy, hitZone } = hit.object.userData;
         const mult = hitZone === 'head' ? weapon.headMultiplier : hitZone === 'limb' ? 0.75 : 1.0;
-        const dmg = Math.round(weapon.damage * mult);
+        // 유효 사거리 밖에서는 피해 감소 (총기별 사거리)
+        const fall = window.UrbanFPS.damageFalloff(weapon, hit.distance);
+        const dmg = Math.max(1, Math.round(weapon.damage * mult * fall));
         const killed = this.enemyManager.damageEnemy(enemy, dmg, { dir, zone: hitZone, point: hit.point });
 
         const isHeadshot = hitZone === 'head';
@@ -3302,9 +3374,17 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.dom.slotSupplyName.style.color = '#fbbf24';
       this.dom.slotSupplyOptic.textContent = this.builder.unlimited ? '건설 · 무한' : `건설 · 자재 ${this.builder.materials}`;
       this.dom.slotSupply.style.borderLeftColor = '#fbbf24';
+      // 5번 칸: 근접무기
+      if (this.melee) {
+        const mn = document.getElementById('slot-melee-name');
+        const mo = document.getElementById('slot-melee-optic');
+        if (mn) mn.textContent = this.melee.cur.name;
+        if (mo) mo.textContent = `근접 · 피해 ${this.melee.cur.dmg}`;
+      }
 
+      const meleeOn = this.melee && this.melee.active;
       this.dom.slots.forEach((el, i) => {
-        el.classList.toggle('active', this.builder.active ? i === 3 : i === this.weapons.currentIndex);
+        el.classList.toggle('active', meleeOn ? i === 4 : this.builder.active ? i === 3 : i === this.weapons.currentIndex);
       });
     }
 
@@ -3413,8 +3493,20 @@ window.UrbanFPS = window.UrbanFPS || {};
         mk.textContent = this.playerKills;
         document.getElementById('my-kills-hs').textContent = `헤드샷 ${this.playerHeadshots}`;
       }
-      // 망치를 든 동안 무기 정보 대신 건설 정보
-      if (this.builder.active) {
+      // 근접무기를 든 동안
+      if (this.melee && this.melee.active) {
+        const mw = this.melee.cur;
+        this.dom.weaponName.textContent = mw.name;
+        this.dom.weaponName.style.color = '#f87171';
+        this.dom.weaponCat.textContent = 'MELEE · 5번';
+        this.dom.weaponCat.style.color = '#f87171';
+        this.dom.weaponCat.style.borderColor = '#f87171';
+        this.dom.opticName.textContent = `${mw.desc} · 피해 ${mw.dmg} · 사거리 ${mw.range}m`;
+        this.dom.fireMode.textContent = '근접';
+        if (this.dom.ammoMag) this.dom.ammoMag.textContent = '∞';
+        if (this.dom.ammoReserve) this.dom.ammoReserve.textContent = '근접';
+      } else if (this.builder.active) {
+        // 망치를 든 동안 무기 정보 대신 건설 정보
         const bt = window.UrbanFPS.BUILD_TYPES[this.builder.typeIdx];
         this.dom.weaponName.textContent = '망치';
         this.dom.weaponName.style.color = '#fbbf24';
@@ -3553,9 +3645,10 @@ window.UrbanFPS = window.UrbanFPS || {};
 
     _drawMinimap() {
       const ctx = this.minimapCtx;
-      const size = 176;
+      // 레이더 창을 기존(176px)의 2/3 크기로 — 보이는 범위는 그대로 340m
+      const size = 118;
       const half = size / 2;
-      const scale = 0.52;
+      const scale = 0.52 * (118 / 176);
 
       ctx.clearRect(0, 0, size, size);
       ctx.fillStyle = '#0f1620';
@@ -3605,8 +3698,11 @@ window.UrbanFPS = window.UrbanFPS || {};
           if (l > half - 6) { ax *= (half - 6) / l; az *= (half - 6) / l; }
           ctx.fillStyle = p.state && p.state.dn ? '#ef4444' : p.color;
           ctx.beginPath();
-          ctx.arc(ax, az, 3.6, 0, Math.PI * 2);
+          ctx.arc(ax, az, 3.2, 0, Math.PI * 2);
           ctx.fill();
+          // 이름은 회전 없이 점 아래에 (회전 좌표를 화면 좌표로 변환해 나중에 그림)
+          const cy = Math.cos(this.yaw), sy = Math.sin(this.yaw);
+          (this._mmLabels || (this._mmLabels = [])).push({ x: half + ax * cy - az * sy, y: half + ax * sy + az * cy, name: p.name || '대원', color: p.color });
         }
       }
       for (const a of this.allyManager.allies) {
@@ -3631,12 +3727,25 @@ window.UrbanFPS = window.UrbanFPS || {};
         ctx.fill();
       }
       ctx.restore();
+      if (this._mmLabels && this._mmLabels.length) {
+        ctx.font = 'bold 9px "Malgun Gothic", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        for (const L of this._mmLabels) {
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+          ctx.strokeText(L.name, L.x, L.y + 4);
+          ctx.fillStyle = L.color || '#e0f2fe';
+          ctx.fillText(L.name, L.x, L.y + 4);
+        }
+        this._mmLabels.length = 0;
+      }
 
       ctx.fillStyle = 'rgba(56, 189, 248, 0.16)';
       ctx.beginPath();
       ctx.moveTo(half, half);
-      ctx.lineTo(half - 24, half - 42);
-      ctx.lineTo(half + 24, half - 42);
+      ctx.lineTo(half - 16, half - 28);
+      ctx.lineTo(half + 16, half - 28);
       ctx.closePath();
       ctx.fill();
 
@@ -3669,11 +3778,21 @@ window.UrbanFPS = window.UrbanFPS || {};
       // NO automatic HP heal or ammo refill between waves!
       const aliveCount = this.enemyManager.aliveCount();
       if (aliveCount === 0 && this.wavePauseTimer <= 0) {
-        this.wavePauseTimer = this.mode === 'zombie' ? 6 : 3.2;
+        // 웨이브 사이 10초 휴식 (보급·치료·재장전·건설 정비)
+        this.wavePauseTimer = 10;
+        this._breakSec = -1;
         this.score += 250 * this.wave;
-        this._showBanner(`WAVE ${this.wave} CLEAR! (맵의 구급상자·탄약을 확보하십시오)`, 2.8);
+        this._showBanner(`WAVE ${this.wave} CLEAR! — 10초 휴식 (구급상자·탄약 확보, 재정비)`, 2.6);
+        this.net.sendWave(this.wave, `WAVE ${this.wave} CLEAR! — 10초 휴식`);
       } else if (this.wavePauseTimer > 0) {
         this.wavePauseTimer -= dt;
+        const sec = Math.ceil(this.wavePauseTimer);
+        if (this.wavePauseTimer <= 7.4 && sec !== this._breakSec && sec > 0) {
+          this._breakSec = sec;
+          this._showBanner(`휴식 시간 — 다음 WAVE ${this.wave + 1}까지 ${sec}초`, 1.2);
+          if (sec === 3) this.audio.playPickupChime();
+          if (this.net.inGame) this.net.sendWave(this.wave, `휴식 시간 — 다음 WAVE ${this.wave + 1}까지 ${sec}초`);
+        }
         if (this.wavePauseTimer <= 0) {
           this.wave += 1;
 
@@ -3716,6 +3835,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         this._updateCasings(dt);
         this._updateAirstrikes(dt);
         this._updateDrums(dt);
+        this.audio.updateListener(this.camera);
         if (this.vfx) {
           this.vfx.update(dt, this.camera.position);
           this.vfx.barrelWisps(dt, this._muzzleWorld());
@@ -3798,6 +3918,8 @@ window.UrbanFPS = window.UrbanFPS || {};
           else this.builder.update(dt);
         }
         this.builder.animate(dt);
+        if (this.melee.active && (this.playerDowned || this.mountedM2 || this.builder.active)) { this.melee.exit(); this._updateWeaponUI(); }
+        this.melee.update(dt);
         if (this.mode !== 'range' && this.mode !== 'story') this._updateDayNightCycle(dt);
         if (this.mode === 'story') this.campaign.update(dt);
         if (this.supplyCrate && (this.supplyCrate.collected || Math.hypot(this.supplyCrate.x - this.playerPos.x, this.supplyCrate.z - this.playerPos.z) > 5)) this.closeSupply(true);

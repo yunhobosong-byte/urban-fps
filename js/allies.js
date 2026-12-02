@@ -599,7 +599,7 @@ window.UrbanFPS.AllyManager = class AllyManager {
             if (a.fireCooldown <= 0) {
               const nearEnemy = aliveEnemies[Math.floor(Math.random() * aliveEnemies.length)];
               a.fireCooldown = 0.6 + Math.random() * 0.4;
-              this.audio.playShot(a.weaponId, pos.distanceTo(playerPos));
+              this.audio.playShot(a.weaponId, pos.distanceTo(playerPos), pos);
             }
           }
         } else {
@@ -703,7 +703,7 @@ window.UrbanFPS.AllyManager = class AllyManager {
             a.weaponMeshData.muzzleFlash.rotation.z = Math.random() * Math.PI;
           }
           a.flashTimer = 0.04;
-          this.audio.playShot(a.weaponId, pos.distanceTo(playerPos));
+          this.audio.playShot(a.weaponId, pos.distanceTo(playerPos), pos);
 
           const muzzleWorld = new THREE.Vector3(0.16, 1.17, wCfg.muzzleZ || -0.78).applyMatrix4(a.group.matrixWorld);
           const ePos = new THREE.Vector3(targetEnemy.group.position.x, targetEnemy.group.position.y + 1.25, targetEnemy.group.position.z);

@@ -2164,3 +2164,22 @@ html, body {
   35% { opacity: var(--op, 0.8); transform: translate(-50%, -50%) rotate(var(--rot)) scaleY(1); }
   100% { opacity: 0; transform: translate(-50%, -50%) rotate(var(--rot)) scaleY(0.92); }
 }
+/* 레이더 창을 2/3 크기로: 바깥 상자도 캔버스 크기에 딱 맞게 (아래 분대 패널 폭을 따라 늘어나지 않음) */
+.minimap-wrapper { align-self: flex-start; width: max-content; padding: 4px; }
+.minimap-label { font-size: 8px; letter-spacing: 0.8px; }
+
+/* 5번 칸: 근접무기 */
+.slot.slot-melee { border-left-color: #f87171; }
+.slot.slot-melee .slot-name { color: #f87171; }
+.inv-melee-title { margin-top: 14px; }
+.inv-melee-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+.inv-melee-card {
+  background: rgba(15, 20, 28, 0.85); border: 1px solid rgba(255, 255, 255, 0.12); border-left: 3px solid #f87171;
+  padding: 6px; display: flex; flex-direction: column; gap: 3px; cursor: pointer; transition: border-color 0.15s, background 0.15s;
+}
+.inv-melee-card:hover { background: rgba(40, 20, 24, 0.9); }
+.inv-melee-card.equipped { border-color: #f87171; box-shadow: 0 0 0 1px rgba(248, 113, 113, 0.4) inset; }
+.inv-melee-card img { width: 100%; height: 54px; object-fit: contain; }
+.inv-melee-card .mname { font-weight: 700; font-size: 12px; color: #fecaca; }
+.inv-melee-card .mstat { font-size: 10px; color: #94a3b8; }
+.inv-melee-card .mtag { font-size: 10px; color: #f87171; font-weight: 700; }

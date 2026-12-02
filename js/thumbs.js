@@ -92,6 +92,33 @@ window.UrbanFPS.Thumbnailer = class Thumbnailer {
     return this.cache[id];
   }
 
+  // 근접무기 사진 (날이 오른쪽을 향하도록 눕혀서 촬영, 캐시)
+  meleeImage(id, model) {
+    const key = `melee:${id}`;
+    if (this.cache[key]) return this.cache[key];
+    try {
+      const g = model.clone(true);
+      g.visible = true;
+      g.traverse((o) => { o.visible = !o.userData.fpOnly; });
+      g.position.set(0, 0, 0);
+      g.rotation.set(0, 0, -Math.PI / 2);
+      const holder = new THREE.Group();
+      holder.add(g);
+      this.scene.add(holder);
+      this.camera.aspect = 2.4;
+      this.camera.updateProjectionMatrix();
+      holder.updateMatrixWorld(true);
+      this._fitCamera(holder, this.camera, 1.1, new THREE.Vector3(0.05, 0.25, 1));
+      const c = this._renderToCanvas(300, 125, this.scene, this.camera);
+      this.scene.remove(holder);
+      this.cache[key] = c.toDataURL('image/png');
+    } catch (err) {
+      console.warn('근접무기 이미지 생성 실패', id, err);
+      this.cache[key] = '';
+    }
+    return this.cache[key];
+  }
+
   // 플레이어 대원 모델 (미군 특수작전 복장)
   _buildOperator() {
     const b = this.rigBuilder;

@@ -17,9 +17,9 @@ window.UrbanFPS = window.UrbanFPS || {};
     walker: { tag: '좀비', color: '#84cc16' },
     runner: { tag: '질주 좀비', color: '#facc15' },
     brute: { tag: '거대 좀비 (브루트)', color: '#ef4444' },
-    grunt: { tag: '외계인 전투병', color: '#22d3ee' },
-    stalker: { tag: '외계 추적자', color: '#a78bfa' },
-    drone: { tag: '외계 드론', color: '#f472b6' },
+    grunt: { tag: '외계인 전투병', color: '#d946ef' },
+    stalker: { tag: '외계 추적자', color: '#a3e635' },
+    drone: { tag: '외계 드론', color: '#fb7185' },
     overlord: { tag: '외계 지휘관 (보스)', color: '#ef4444' }
   };
   window.UrbanFPS.ENEMY_INFO = ENEMY_INFO;
@@ -120,6 +120,10 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.blasts = [];
       this.smokePuffs = [];
       this.bolts = [];
+      for (const r of this.pendingRails || []) this.scene.remove(r.glow);
+      for (const b of this.railBeams || []) this.scene.remove(b.group);
+      this.pendingRails = [];
+      this.railBeams = [];
       this.fx = [];
       this.bloodPools = [];
       this.tracers = [];
@@ -1122,7 +1126,7 @@ window.UrbanFPS = window.UrbanFPS || {};
             pos.y = gy + 0.3;
             d.landed = true;
             this._explosionVisual(pos.clone(), 0xff7a1a, 0.7);
-            this.audio.playExplosion(this._distToListener(pos));
+            this.audio.playExplosion(this._distToListener(pos), pos);
           }
           if (Math.random() < 0.5) this._spawnSmokeTrail(pos.clone());
         }
@@ -1361,6 +1365,142 @@ window.UrbanFPS = window.UrbanFPS || {};
       });
     }
 
+    // =====================================================================
+    // 외계인 레일건: 짧게 충전(총구가 밝아짐) → 즉시 명중하는 전자기 광선
+    //  날아오는 탄이 아니라 순간적으로 꽂히는 광선. 충전 중에 엄폐하면 피할 수 있음
+    // =====================================================================
+    _queueRail(e, muzzle, chosen, opts, playerPos) {
+      const pos = e.group.position;
+      const glow = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 8), this._basic(opts.color || 0x7df9ff, { transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending }));
+      glow.position.copy(muzzle);
+      glow.scale.setScalar(0.2);
+      this.scene.add(glow);
+      const charge = opts.charge || 0.25;
+      if (this.audio.playRailCharge) this.audio.playRailCharge(pos.distanceTo(playerPos), pos, charge);
+      if (!this.pendingRails) this.pendingRails = [];
+      this.pendingRails.push({
+        e, glow, t: charge, max: charge, opts, muzzleLocal: opts.muzzleLocal || null,
+        target: chosen.type === 'player' ? { type: 'player' } : { type: 'ally', ally: chosen.ally },
+        hit: Math.random() < opts.acc
+      });
+    }
+
+    _updateRails(dt, playerPos, playerDowned, onPlayerHit, onAllyHit) {
+      if (this.pendingRails && this.pendingRails.length) {
+        for (let i = this.pendingRails.length - 1; i >= 0; i--) {
+          const r = this.pendingRails[i];
+          r.t -= dt;
+          const e = r.e;
+          // 총구를 따라다니며 점점 커지는 충전 광구
+          if (e.alive && r.muzzleLocal) {
+            e.group.updateMatrixWorld(true);
+            r.glow.position.copy(r.muzzleLocal.clone().applyMatrix4(e.group.matrixWorld));
+          } else if (e.alive && e.flying) {
+            r.glow.position.set(e.group.position.x, e.group.position.y - 0.1, e.group.position.z);
+          }
+          const k = 1 - Math.max(0, r.t) / r.max;
+          r.glow.scale.setScalar(0.2 + k * (r.opts.big ? 2.4 : 1.2));
+          if (r.t > 0) continue;
+          this.pendingRails.splice(i, 1);
+          this.scene.remove(r.glow);
+          r.glow.material.dispose();
+          if (!e.alive) continue;
+          const origin = r.glow.position.clone();
+          let eye;
+          let ally = null;
+          if (r.target.type === 'player') {
+            if (playerDowned) continue;
+            eye = new V3(playerPos.x, playerPos.y - 0.25, playerPos.z);
+          } else {
+            ally = r.target.ally;
+            if (!ally.alive || ally.downed) continue;
+            const ap = ally.group.position;
+            eye = new V3(ap.x, ap.y + 1.3, ap.z);
+          }
+          const dir = new V3().subVectors(eye, origin);
+          const dist = dir.length();
+          dir.normalize();
+          if (!r.hit) {
+            // 빗나감: 목표 옆으로 비껴감
+            const side = new V3(-dir.z, 0, dir.x).normalize();
+            dir.addScaledVector(side, (Math.random() < 0.5 ? -1 : 1) * (0.6 + Math.random() * 1.2) / Math.max(4, dist));
+            dir.y += (Math.random() - 0.4) * 0.8 / Math.max(4, dist);
+            dir.normalize();
+          }
+          const wall = this.map.raycast(origin, dir, 220);
+          const wallD = wall ? wall.distance : 220;
+          let end = origin.clone().addScaledVector(dir, wallD);
+          if (r.hit && wallD + 0.3 >= dist) {
+            end = eye.clone();
+            if (ally) onAllyHit(ally, r.opts.damage);
+            else onPlayerHit(r.opts.damage, e.group.position);
+          }
+          if (r.opts.splash) {
+            this._explodeRocket(end, e.group.position, playerPos, playerDowned, [], onPlayerHit, onAllyHit, { color: r.opts.color, radius: r.opts.splash, damage: r.opts.damage });
+          }
+          const col = r.opts.color || 0x7df9ff;
+          this._spawnRailBeam(origin, end, col, !!r.opts.big);
+          if (this.onFx) this.onFx({ k: 'rl', a: origin, b: end, c: col, big: r.opts.big ? 1 : 0 });
+          if (this.audio.playRailFire) this.audio.playRailFire(e.group.position.distanceTo(playerPos), e.group.position, !!r.opts.big);
+        }
+      }
+      // 광선 잔상 사라짐
+      if (this.railBeams && this.railBeams.length) {
+        for (let i = this.railBeams.length - 1; i >= 0; i--) {
+          const b = this.railBeams[i];
+          b.life -= dt;
+          const k = Math.max(0, b.life / b.max);
+          b.core.material.opacity = k;
+          b.glow.material.opacity = k * 0.55;
+          b.glow.scale.x = b.glow.scale.z = 1 + (1 - k) * 2.5;
+          for (const ring of b.rings) { ring.material.opacity = k * 0.7; ring.scale.setScalar(1 + (1 - k) * 3); }
+          b.flash.material.opacity = k;
+          b.flash.scale.setScalar(1 + (1 - k) * 2);
+          if (b.life <= 0) {
+            this.scene.remove(b.group);
+            b.group.traverse((o) => { if (o.material) o.material.dispose(); });
+            for (const gm of b.geos) gm.dispose();
+            this.railBeams.splice(i, 1);
+          }
+        }
+      }
+    }
+
+    // 광선 시각 효과: 흰 핵 + 색 번짐 + 나선 고리 + 명중 섬광
+    _spawnRailBeam(a, b, color, big) {
+      if (!this.railBeams) this.railBeams = [];
+      const group = new THREE.Group();
+      const d = new V3().subVectors(b, a);
+      const L = Math.max(0.1, d.length());
+      const q = new THREE.Quaternion().setFromUnitVectors(new V3(0, 1, 0), d.clone().normalize());
+      const mid = a.clone().addScaledVector(d, 0.5);
+      const w = big ? 2.2 : 1;
+      const add = (extra) => Object.assign({ transparent: true, opacity: 1, depthWrite: false, blending: THREE.AdditiveBlending }, extra);
+      const coreGeo = new THREE.CylinderGeometry(0.018 * w, 0.018 * w, L, 6, 1, true);
+      const glowGeo = new THREE.CylinderGeometry(0.07 * w, 0.07 * w, L, 8, 1, true);
+      const ringGeo = new THREE.TorusGeometry(0.11 * w, 0.012 * w, 4, 12);
+      const flashGeo = new THREE.SphereGeometry(0.25 * w, 10, 8);
+      const core = new THREE.Mesh(coreGeo, this._basic(0xffffff, add({})));
+      const glow = new THREE.Mesh(glowGeo, this._basic(color, add({ opacity: 0.55 })));
+      for (const m of [core, glow]) { m.position.copy(mid); m.quaternion.copy(q); group.add(m); }
+      const rings = [];
+      const n = Math.min(40, Math.floor(L / 1.2));
+      const tilt = new THREE.Quaternion().setFromAxisAngle(new V3(1, 0, 0), Math.PI / 2);
+      for (let i = 1; i < n; i++) {
+        const ring = new THREE.Mesh(ringGeo, this._basic(color, add({ opacity: 0.7 })));
+        ring.position.copy(a).addScaledVector(d, i / n);
+        ring.quaternion.copy(q).multiply(tilt);
+        group.add(ring);
+        rings.push(ring);
+      }
+      const flash = new THREE.Mesh(flashGeo, this._basic(color, add({})));
+      flash.position.copy(b);
+      group.add(flash);
+      this.scene.add(group);
+      const life = big ? 0.5 : 0.32;
+      this.railBeams.push({ group, core, glow, rings, flash, life, max: life, geos: [coreGeo, glowGeo, ringGeo, flashGeo] });
+    }
+
     _updateBolts(dt, playerPos, playerDowned, allies, onPlayerHit, onAllyHit) {
       const pTarget = new V3(playerPos.x, playerPos.y - 0.6, playerPos.z);
       for (let i = this.bolts.length - 1; i >= 0; i--) {
@@ -1508,7 +1648,7 @@ window.UrbanFPS = window.UrbanFPS || {};
     }
 
     _explodeRocket(pos, shooterPos, playerPos, playerDowned, allies, onPlayerHit, onAllyHit, opts = {}) {
-      this.audio.playExplosion(pos.distanceTo(playerPos));
+      this.audio.playExplosion(pos.distanceTo(playerPos), pos);
       const color = opts.color || 0xff7a1a;
       const mesh = new THREE.Mesh(
         new THREE.SphereGeometry(0.9, 14, 12),
@@ -1633,6 +1773,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       }
       this._updateRockets(dt, playerPos, playerDowned, allies, onPlayerHit, onAllyHit);
       this._updateBolts(dt, playerPos, playerDowned, allies, onPlayerHit, onAllyHit);
+      this._updateRails(dt, playerPos, playerDowned, onPlayerHit, onAllyHit);
       this._updateEffects(dt);
 
       // 시신 처리 (타깃이 없어도 계속)
@@ -1745,6 +1886,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       const noop = () => {};
       this._updateRockets(dt, playerPos, true, [], noop, noop);
       this._updateBolts(dt, playerPos, true, [], noop, noop);
+      this._updateRails(dt, playerPos, true, noop, noop);
       this._updateEffects(dt);
       for (let i = this.enemies.length - 1; i >= 0; i--) {
         const e = this.enemies[i];
@@ -1938,7 +2080,7 @@ window.UrbanFPS = window.UrbanFPS || {};
           e.attackHitDone = true;
           if (dist < e.meleeRange + 0.5 && sameLevel) {
             const dmg = Math.round(e.meleeDmg[0] + Math.random() * (e.meleeDmg[1] - e.meleeDmg[0]));
-            this.audio.playMelee(pos.distanceTo(playerPos));
+            this.audio.playMelee(pos.distanceTo(playerPos), pos);
             if (chosen.type === 'player') c.onPlayerHit(dmg, pos);
             else c.onAllyHit(chosen.ally, dmg);
           }
@@ -2050,10 +2192,8 @@ window.UrbanFPS = window.UrbanFPS || {};
         e.flash.visible = true;
         e.flashTimer = 0.08;
         const origin = new V3(pos.x, pos.y - 0.1, pos.z);
-        this._fireBolt(origin, chosen.eye.clone().add(new V3(0, -0.3, 0)), {
-          color: 0xff4d8a, speed: 34, damage: 9 + Math.round(Math.random() * 4), spread: 0.03 + dist * 0.0004, shooterPos: pos.clone()
-        });
-        this.audio.playShot('plasma', pos.distanceTo(playerPos));
+        // 드론: 짧게 충전하는 소형 레일건
+        this._queueRail(e, origin, chosen, { color: 0xff4d8a, damage: 9 + Math.round(Math.random() * 4), charge: 0.2, acc: Math.min(0.85, Math.max(0.1, (0.55 - dist * 0.005) * this.diff.acc)) }, playerPos);
       }
     }
 
@@ -2353,26 +2493,19 @@ window.UrbanFPS = window.UrbanFPS || {};
         e.group.updateMatrixWorld(true);
         const muzzle = new V3(0.16, 1.14, -0.75).applyMatrix4(e.group.matrixWorld);
         const aim = chosen.eye.clone().add(new V3(0, -0.25, 0));
+        // 명중률: 가까울수록 정확, 멀수록 빗나감 (난이도 반영)
+        const railAcc = (base) => Math.min(0.92, Math.max(0.08, (base - distToTarget * 0.0045 + Math.min(0.12, waveNum * 0.012)) * this.diff.acc));
+        const ml = new V3(0.16, 1.14, -0.75);
         if (isBoss) {
-          if (Math.random() < 0.3) {
-            this._fireBolt(muzzle, aim, { color: 0xff3b6b, speed: 22, damage: 55, spread: 0.01, splash: 5.5, big: true, shooterPos: pos.clone() });
-          } else {
-            for (let k = 0; k < 6; k++) this._fireBolt(muzzle, aim, { color: 0xff4d7a, speed: 38, damage: 12, spread: 0.08, shooterPos: pos.clone() });
-          }
-          this.audio.playShot('plasma', distToPlayer * 0.5);
-          e.fireCooldown = Math.max(0.9, 1.8 - waveNum * 0.04) + Math.random() * 0.6;
+          // 보스: 굵은 광선 + 착탄 폭발
+          this._queueRail(e, muzzle, chosen, { color: 0xff3b6b, damage: 38, splash: 4.5, big: true, charge: 0.6, acc: railAcc(0.8), muzzleLocal: ml }, playerPos);
+          e.fireCooldown = Math.max(1.2, 2.2 - waveNum * 0.04) + Math.random() * 0.6;
         } else {
-          if (e.burstRemaining <= 0) e.burstRemaining = 3;
-          e.burstRemaining -= 1;
-          this._fireBolt(muzzle, aim, {
-            color: 0x5dffb0, speed: 40, damage: 10 + Math.round(Math.random() * 5),
-            spread: Math.max(0.012, 0.035 + distToTarget * 0.0005 - waveNum * 0.0015), shooterPos: pos.clone()
-          });
-          this.audio.playShot('plasma', distToPlayer);
+          // 전투병: 단발 레일건 (점사 대신 묵직한 한 발)
+          this._queueRail(e, muzzle, chosen, { color: 0x7df9ff, damage: 18 + Math.round(Math.random() * 6), charge: 0.28, acc: railAcc(0.66), muzzleLocal: ml }, playerPos);
           e.mag -= 1;
-          if (e.mag <= 0) { e.reloadTimer = 2.4; e.mag = 0; }
-          else if (e.burstRemaining > 0) e.fireCooldown = 0.16;
-          else e.fireCooldown = Math.max(0.8, 1.7 - waveNum * 0.06) + Math.random() * 0.8;
+          if (e.mag <= 0) { e.reloadTimer = 2.6; e.mag = 0; }
+          else e.fireCooldown = Math.max(1.0, 2.0 - waveNum * 0.06) + Math.random() * 0.8;
         }
         return;
       }
@@ -2390,7 +2523,7 @@ window.UrbanFPS = window.UrbanFPS || {};
           e.group.updateMatrixWorld(true);
           const muzzleWorld = new V3(0.2, 1.52, -0.9).applyMatrix4(e.group.matrixWorld);
           this._launchRocket(muzzleWorld, chosen.eye.clone().add(new V3(0, -1.15, 0)), distToTarget, pos.clone(), waveNum);
-          this.audio.playShot('rpg', distToPlayer);
+          this.audio.playShot('rpg', distToPlayer, pos);
           e.reloadTimer = Math.max(3.6, 6.0 - waveNum * 0.15) + Math.random() * 1.5;
           e.fireCooldown = 0.8 + Math.random() * 0.6;
         }
@@ -2400,7 +2533,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         e.flash.visible = true;
         e.flash.rotation.z = Math.random() * Math.PI;
         e.flashTimer = 0.055;
-        this.audio.playShot('svd', distToPlayer);
+        this.audio.playShot('svd', distToPlayer, pos);
         const muzzleWorld = new V3(0.16, 1.15, -1.25).applyMatrix4(e.group.matrixWorld);
         const acc = Math.min(0.95, Math.max(0.24, 0.62 - distToTarget * 0.0025 + Math.min(0.15, waveNum * 0.015)) * this.diff.acc);
         let tracerEnd;
@@ -2423,9 +2556,11 @@ window.UrbanFPS = window.UrbanFPS || {};
         e.flash.visible = true;
         e.flash.rotation.z = Math.random() * Math.PI;
         e.flashTimer = 0.05;
-        this.audio.playShot('akm', distToPlayer);
+        this.audio.playShot('akm', distToPlayer, pos);
         const muzzleWorld = new V3(0.16, 1.15, -1.03).applyMatrix4(e.group.matrixWorld);
-        const accuracy = Math.min(0.9, Math.max(0.12, 0.48 - distToTarget * 0.0055 + Math.min(0.16, waveNum * 0.018)) * this.diff.acc);
+        // AK 소총수: 가까이서는 위협적이지만 멀리서는 잘 못 맞힘 (30m 이후 급격히 감소, 90m 이상은 거의 빗나감)
+        const farMul = distToTarget > 30 ? Math.max(0.12, 1 - (distToTarget - 30) / 65) : 1;
+        const accuracy = Math.min(0.9, Math.max(0.04, (0.48 - distToTarget * 0.0035 + Math.min(0.16, waveNum * 0.018)) * farMul) * this.diff.acc);
         let tracerEnd;
         if (Math.random() < accuracy) {
           tracerEnd = chosen.eye.clone().add(new V3((Math.random() - 0.5) * 0.2, -0.15, (Math.random() - 0.5) * 0.2));

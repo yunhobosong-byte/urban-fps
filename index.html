@@ -150,8 +150,8 @@
     <!-- Top-Left Minimap + Allied SF Squad -->
     <div class="left-column">
       <div class="minimap-wrapper">
-        <canvas id="minimap" width="176" height="176"></canvas>
-        <div class="minimap-label">TACTICAL RADAR (340m)</div>
+        <canvas id="minimap" width="118" height="118"></canvas>
+        <div class="minimap-label">RADAR 340m</div>
       </div>
       <div class="squad-panel" id="squad-panel">
         <div class="squad-title">US SF SQUAD (4) // [V] 무기교환</div>
@@ -173,7 +173,7 @@
           <div><b>마우스 좌/우</b> 사격 / 조준</div>
           <div><b>조준+휠 · Z 드래그</b> 스코프 배율</div>
           <div><b>R</b> 재장전 · <b>B</b> 연발/점사/단발</div>
-          <div><b>1·2</b> 주무기 · <b>3</b> 권총 · <b>4</b> 망치(건설) · <b>휠</b> 전환</div>
+          <div><b>1·2</b> 주무기 · <b>3</b> 권총 · <b>4</b> 망치(건설) · <b>5</b> 근접무기(다시 눌러 교체) · <b>휠</b> 전환</div>
           <div><b>Q / E</b> 좌우 기울이기</div>
           <div><b>C</b> 서기 → 앉기 → 눕기</div>
           <div><b>G / T</b> 수류탄 / 연막탄</div>
@@ -343,6 +343,11 @@
           <span class="slot-name" id="slot-supply-name">망치</span>
           <span class="slot-optic" id="slot-supply-optic">건설 · 고정</span>
         </div>
+        <div class="slot slot-melee" data-slot="4" id="slot-melee">
+          <span class="slot-key">5</span>
+          <span class="slot-name" id="slot-melee-name">나이프</span>
+          <span class="slot-optic" id="slot-melee-optic">근접 · 5번</span>
+        </div>
       </div>
       <div class="ammo-panel">
         <div class="weapon-title-row">
@@ -397,6 +402,8 @@
         <section>
           <h3>장착 무기</h3>
           <div id="inv-equipped" class="inv-list"></div>
+          <h3 class="inv-melee-title">근접무기 · 5번 칸</h3>
+          <div id="inv-melee" class="inv-melee-grid"></div>
         </section>
         <section>
           <h3>가방 무기 보관함 (최대 3)</h3>
@@ -688,6 +695,7 @@
   <script src="js/gunsamples.js"></script>
   <script src="js/scope.js"></script>
   <script src="js/vfx.js"></script>
+  <script src="js/melee.js"></script>
   <!-- 온라인 협동: WebRTC P2P 연결 라이브러리 -->
   <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script src="js/net.js"></script>

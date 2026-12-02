@@ -532,6 +532,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       if (fx.k === 'tr') { m.a = v3a(fx.a); m.b = v3a(fx.b); m.s = fx.s; m.e = fx.e; }
       else if (fx.k === 'rk') { m.o = v3a(fx.o); m.d = [fx.d.x, fx.d.y, fx.d.z]; }
       else if (fx.k === 'bo') { m.o = v3a(fx.o); m.d = [fx.d.x, fx.d.y, fx.d.z]; m.c = fx.c; m.sp = fx.sp; m.big = fx.big; m.sl = fx.sl; }
+      else if (fx.k === 'rl') { m.a = v3a(fx.a); m.b = v3a(fx.b); m.c = fx.c; m.big = fx.big; }
       this.broadcast(m);
     }
 
@@ -541,17 +542,22 @@ window.UrbanFPS = window.UrbanFPS || {};
       if (m.k === 'tr') {
         const a = a3v(m.a);
         em.tracers.push({ line: (() => { const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([a, a3v(m.b)]), new THREE.LineBasicMaterial({ color: m.s ? 0xff6b4a : 0xffcc66, transparent: true, opacity: 0.78 })); g.scene.add(l); return l; })(), life: m.s ? 0.12 : 0.08 });
-        g.audio.playShot(m.s ? 'svd' : 'akm', a.distanceTo(g.playerPos));
+        g.audio.playShot(m.s ? 'svd' : 'akm', a.distanceTo(g.playerPos), a);
         const e = m.e ? em.findById(m.e) : null;
         if (e && e.flash) { e.flash.visible = true; e.flash.rotation.z = Math.random() * Math.PI; e.flashTimer = 0.06; }
       } else if (m.k === 'rk') {
         const o = a3v(m.o);
         em._spawnRocketVisual(o, new V3(m.d[0], m.d[1], m.d[2]).normalize(), o);
-        g.audio.playShot('rpg', o.distanceTo(g.playerPos));
+        g.audio.playShot('rpg', o.distanceTo(g.playerPos), o);
+      } else if (m.k === 'rl') {
+        // 외계인 레일건 광선
+        const a = a3v(m.a);
+        em._spawnRailBeam(a, a3v(m.b), m.c, !!m.big);
+        if (g.audio.playRailFire) g.audio.playRailFire(a.distanceTo(g.playerPos), a, !!m.big);
       } else if (m.k === 'bo') {
         const o = a3v(m.o);
         em._spawnBoltVisual(o, new V3(m.d[0], m.d[1], m.d[2]).normalize(), { color: m.c, speed: m.sp, big: !!m.big, splash: m.sl, damage: 0, shooterPos: o });
-        g.audio.playShot('plasma', o.distanceTo(g.playerPos));
+        g.audio.playShot('plasma', o.distanceTo(g.playerPos), o);
       }
     }
 
@@ -665,7 +671,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([a, b]), new THREE.LineBasicMaterial({ color: 0xffe49e, transparent: true, opacity: 0.6 }));
       g.scene.add(line);
       g.playerTracers.push({ line, life: 0.05 });
-      g.audio.playShot(m.w, a.distanceTo(g.playerPos));
+      g.audio.playShot(m.w, a.distanceTo(g.playerPos), a);
       const av = p.avatar;
       if (av && av.flash) { av.flash.visible = true; av.flash.rotation.z = Math.random() * Math.PI; av.flashT = 0.05; }
     }

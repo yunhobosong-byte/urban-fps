@@ -167,6 +167,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.supplyCrate = null;
       this.healCooldown = 0;
       this.dayNightTimer = DAY_NIGHT_PERIOD;
+      this._clockSynced = false;
       this.fullMapOpen = false;
       this.fullMapStatic = null;
 
@@ -818,6 +819,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         this.playerPos.set(window.UrbanFPS.PLAYER_SPAWN.x, 1.72, window.UrbanFPS.PLAYER_SPAWN.z);
       }
       this.dayNightTimer = DAY_NIGHT_PERIOD;
+      this._clockSynced = false;
       this.fullMapOpen = false;
       this.dom.fullmap.classList.add('hidden');
       this.velocityY = 0;
@@ -1120,7 +1122,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         return `<div class="armory-cat"><h3 style="color:${cat.css}">${cat.short} · ${cat.label}</h3><div class="armory-grid">${
           byCat[c].map((id) => {
             const w = WEAPON_CATALOG[id];
-            const optic = w.opticType === 'scope' ? `${w.minZoom}-${w.maxZoom}x` : w.opticType === 'ironsight' ? '기계식' : w.opticType === 'none' ? '조준기 없음' : w.opticType === 'greencircle' ? '그린서클' : '레드닷';
+            const optic = w.opticType === 'scope' ? window.UrbanFPS.zoomLabel(w) : w.opticType === 'ironsight' ? '기계식' : w.opticType === 'none' ? '조준기 없음' : w.opticType === 'greencircle' ? '그린서클' : '레드닷';
             return `<button class="armory-item${cur.includes(id) ? ' equipped' : ''}" data-arm="${id}" style="--cat:${cat.css}">
               <img class="inv-wimg" src="${this.thumbs.weaponImage(id)}" alt="${w.shortName}">
               <strong>${w.name}</strong>
@@ -1608,7 +1610,7 @@ window.UrbanFPS = window.UrbanFPS || {};
     _weaponCard(info, actionsHtml, isCurrent = false) {
       const cfg = WEAPON_CATALOG[info.id];
       const cat = WEAPON_CATEGORIES[cfg.category];
-      const optic = cfg.opticType === 'scope' ? `${cfg.minZoom}-${cfg.maxZoom}x 가변` : cfg.opticType === 'greencircle' ? '그린서클' : cfg.opticType === 'ironsight' ? '기계식' : cfg.opticType === 'none' ? '조준기 없음' : '레드닷';
+      const optic = cfg.opticType === 'scope' ? (cfg.zoomAdjustable === false ? `${cfg.maxZoom}x 고정` : `${cfg.minZoom}-${cfg.maxZoom}x 가변`) : cfg.opticType === 'greencircle' ? '그린서클' : cfg.opticType === 'ironsight' ? '기계식' : cfg.opticType === 'none' ? '조준기 없음' : '레드닷';
       return `
         <div class="inv-card${isCurrent ? ' current' : ''}" style="--cat:${cat.css}">
           <div class="inv-card-top">
@@ -2497,7 +2499,7 @@ window.UrbanFPS = window.UrbanFPS || {};
           const cat = WEAPON_CATEGORIES[cfg.category];
           const slot = this.weapons.slotFor(item.id);
           const cur = this.weapons.weapons[slot];
-          const optic = cfg.opticType === 'scope' ? `${cfg.minZoom}-${cfg.maxZoom}x 가변 스코프` : cfg.opticName;
+          const optic = cfg.opticType === 'scope' ? (cfg.acog ? cfg.opticName : `${cfg.minZoom}-${cfg.maxZoom}x 가변 스코프`) : cfg.opticName;
           return {
             img: this.thumbs.weaponImage(item.id),
             color: cat.css, tag: `${cat.short} · ${cat.label}`, name: cfg.name,
@@ -3434,7 +3436,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         this.dom.ammoReserve.textContent = this.mountedM2.maxAmmo;
       } else {
         this.dom.weaponName.textContent = w.name;
-        const zoomTxt = w.opticType === 'scope' ? ` [${w.scopeZoom.toFixed(1)}x / ${w.minZoom}-${w.maxZoom}x]` : '';
+        const zoomTxt = w.opticType === 'scope' ? ` [${w.scopeZoom.toFixed(1)}x / ${window.UrbanFPS.zoomLabel(w)}]` : '';
         this.dom.opticName.textContent = `${w.opticName}${zoomTxt} · ${AMMO_LABELS[w.ammoType] || w.ammoType}`;
         this.dom.fireMode.textContent = this.weapons.getFireModeLabel(w.fireMode);
         this.dom.ammoMag.textContent = w.mag;
@@ -3539,7 +3541,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       }
       if (weaponVis.usingScopeOverlay) {
         this.dom.scopeOverlay.classList.remove('hidden');
-        this.dom.scopeZoomBadge.textContent = `${w.scopeZoom.toFixed(1)}x OPTIC (${w.minZoom}-${w.maxZoom}x) // ${w.shortName}`;
+        this.dom.scopeZoomBadge.textContent = w.acog ? `ACOG 4×32 // ${w.shortName}` : `${w.scopeZoom.toFixed(1)}x OPTIC (${w.minZoom}-${w.maxZoom}x) // ${w.shortName}`;
         // 총기별 실제 레티클
         const SR = window.UrbanFPS.ScopeReticle;
         if (SR && this.dom.scopeReticle) {
@@ -3758,8 +3760,28 @@ window.UrbanFPS = window.UrbanFPS || {};
       ctx.fill();
     }
 
+    // 온라인 참가자: 방장의 시간에 맞춤 (처음 맞출 때는 낮/밤을 즉시 전환, 이후엔 자연스럽게 페이드)
+    applyRoomClock(m) {
+      const first = !this._clockSynced;
+      this._clockSynced = true;
+      this.dayNightTimer = m.dn;
+      const night = !!m.nt;
+      if (this.map.isNight !== night && this.mode !== 'story' && this.mode !== 'range') {
+        this.map.setNightMode(night, first);
+        if (!first) {
+          this._addKillfeed(night ? '[기상] 해가 집니다 — 야간전 돌입!' : '[기상] 동이 틉니다 — 주간전으로 전환', 'supply');
+        }
+      }
+      this.supplyManager.timer = m.sp;
+      if (typeof m.w === 'number') this.wave = m.w;
+      this.wavePauseTimer = m.wp || 0;
+      if (typeof m.el === 'number') this.elapsedTime = m.el;
+    }
+
     // 낮/밤: 웨이브와 무관하게 5분(300초)마다 전환 (노을/여명 ~7초 페이드)
     _updateDayNightCycle(dt) {
+      // 온라인 참가자는 방장 시간으로 낮/밤이 바뀜 (타이머는 표시용으로만 흐름)
+      if (this.net.inGame && !this.net.isHost) { this.dayNightTimer = Math.max(0, this.dayNightTimer - dt); return; }
       this.dayNightTimer -= dt;
       if (this.dayNightTimer > 0) return;
       this.dayNightTimer = DAY_NIGHT_PERIOD;
@@ -3790,7 +3812,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         if (this.wavePauseTimer <= 7.4 && sec !== this._breakSec && sec > 0) {
           this._breakSec = sec;
           this._showBanner(`휴식 시간 — 다음 WAVE ${this.wave + 1}까지 ${sec}초`, 1.2);
-          if (sec === 3) this.audio.playPickupChime();
+          if (sec <= 3) this.audio.playCountdownBeep();
           if (this.net.inGame) this.net.sendWave(this.wave, `휴식 시간 — 다음 WAVE ${this.wave + 1}까지 ${sec}초`);
         }
         if (this.wavePauseTimer <= 0) {

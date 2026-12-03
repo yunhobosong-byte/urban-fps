@@ -151,11 +151,18 @@ window.UrbanFPS = window.UrbanFPS || {};
         add(new THREE.CylinderGeometry(0.016, 0.02, 0.62, 10), wood, 0, 0.1, 0);
         add(new THREE.CylinderGeometry(0.022, 0.022, 0.1, 10), dark, 0, -0.15, 0);
         // 도끼머리: 붉은 몸통 + 은색 날 + 뒤쪽 꼬챙이 (소방 도끼)
-        add(soft(0.07, 0.06, 0.04), red, 0, 0.38, 0);
+        const headParts = [
+          add(soft(0.07, 0.06, 0.04), red, 0, 0.38, 0)
+        ];
         const blade = new THREE.Shape();
         blade.moveTo(0, -0.03); blade.lineTo(0.09, -0.06); blade.quadraticCurveTo(0.115, 0, 0.09, 0.06); blade.lineTo(0, 0.03); blade.closePath();
-        add(new THREE.ExtrudeGeometry(blade, { depth: 0.012, bevelEnabled: true, bevelThickness: 0.004, bevelSize: 0.003, bevelSegments: 1 }), steel, 0.025, 0.38, -0.006);
-        add(new THREE.ConeGeometry(0.014, 0.1, 6), red, -0.075, 0.38, 0, 0, 0, Math.PI / 2);
+        headParts.push(add(new THREE.ExtrudeGeometry(blade, { depth: 0.012, bevelEnabled: true, bevelThickness: 0.004, bevelSize: 0.003, bevelSegments: 1 }), steel, 0.025, 0.38, -0.006));
+        headParts.push(add(new THREE.ConeGeometry(0.014, 0.1, 6), red, -0.075, 0.38, 0, 0, 0, Math.PI / 2));
+        // 도끼머리를 손잡이 축으로 90° 돌려 날이 앞(-Z, 내려찍는 방향)을 향하게 → 옆면이 아니라 날로 찍음
+        const head = new THREE.Group();
+        head.rotation.y = Math.PI / 2;
+        for (const hp of headParts) { g.remove(hp); head.add(hp); }
+        g.add(head);
       } else {
         // 야구 방망이 (나무, 테이프 손잡이)
         const prof = [[0, 0], [0.019, 0], [0.019, 0.02], [0.016, 0.03], [0.014, 0.2], [0.022, 0.34], [0.032, 0.5], [0.034, 0.6], [0.03, 0.625], [0, 0.63]];

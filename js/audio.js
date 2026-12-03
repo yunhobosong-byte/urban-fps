@@ -740,18 +740,24 @@ window.UrbanFPS.AudioEngine = class AudioEngine {
     }
   }
 
+  // 적 명중음: 총알이 몸에 박히는 둔탁한 "퍽" + 젖은 파열음 (헤드샷은 날카로운 딱 + 헬멧 금속음)
   playHitmarker(isHeadshot) {
-    if (!this.ctx) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-    osc.type = isHeadshot ? 'sine' : 'triangle';
-    osc.frequency.setValueAtTime(isHeadshot ? 1650 : 920, now);
-    osc.frequency.exponentialRampToValueAtTime(isHeadshot ? 2350 : 540, now + 0.06);
-    gain.gain.setValueAtTime(isHeadshot ? 0.32 : 0.22, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
-    osc.connect(gain); gain.connect(this.masterGain);
-    osc.start(now); osc.stop(now + 0.08);
+    if (!this.ctx || !this.longNoiseBuffer) return;
+    const t = this.ctx.currentTime;
+    const j = 0.92 + Math.random() * 0.16;
+    if (isHeadshot) {
+      // 짧고 날카로운 파열
+      this._burst(t, 'highpass', 2600 * j, 0.9, 0.035, 0.42);
+      this._burst(t, 'bandpass', 1500 * j, 1.6, 0.05, 0.3, 700);
+      // 헬멧에 튕기는 금속 울림
+      [[2850, 0.07], [4170, 0.045], [6020, 0.025]].forEach(([f, v]) => this._tone(t + 0.004, f * j, 0.18 + Math.random() * 0.1, v, 'sine'));
+      this._tone(t, 160 * j, 0.09, 0.28, 'sine', 70);
+    } else {
+      // 몸통: 낮은 퍽 + 살·옷감을 뚫는 젖은 소리
+      this._tone(t, 135 * j, 0.11, 0.42, 'sine', 55);
+      this._burst(t, 'bandpass', 900 * j, 1.1, 0.07, 0.38, 350);
+      this._burst(t + 0.008, 'bandpass', 2400 * j, 2.2, 0.04, 0.12);
+    }
   }
 
   // 현실적인 다층 장전음
@@ -943,42 +949,37 @@ window.UrbanFPS.AudioEngine = class AudioEngine {
   }
 
   // 피격음: 둔탁한 몸통 타격 + 살 맞는 짧은 파열음 (+ 방탄판이면 금속성 울림)
+  // 내가 맞는 소리: 몸을 울리는 묵직한 충격 + 옷감 찢김 + (방탄판) 세라믹 깨짐·금속음
+  //  큰 피해는 잠깐 귀가 먹먹하게 울리는 이명
   playPlayerHit(sev = 0.5, armor = false) {
     if (!this.ctx) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(120, now);
-    osc.frequency.exponentialRampToValueAtTime(38, now + 0.16);
-    gain.gain.setValueAtTime(0.5 + sev * 0.3, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
-    osc.connect(gain); gain.connect(this.masterGain);
-    osc.start(now); osc.stop(now + 0.21);
-    if (this.noiseBuffer) {
-      const n = this._noise();
-      const bp = this.ctx.createBiquadFilter();
-      bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(1400, now);
-      bp.frequency.exponentialRampToValueAtTime(380, now + 0.08);
-      bp.Q.value = 1.2;
-      const g = this.ctx.createGain();
-      g.gain.setValueAtTime(0.55 + sev * 0.25, now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
-      n.connect(bp); bp.connect(g); g.connect(this.masterGain);
-      n.start(now); n.stop(now + 0.1);
+    const t = this.ctx.currentTime;
+    const j = 0.94 + Math.random() * 0.12;
+    // 가슴으로 느껴지는 저음 충격
+    this._tone(t, 95 * j, 0.22, 0.6 + sev * 0.3, 'sine', 38);
+    this._tone(t, 190 * j, 0.08, 0.25, 'triangle', 90);
+    if (this.longNoiseBuffer) {
+      // 몸·장비에 박히는 둔탁한 퍽
+      this._burst(t, 'lowpass', 1100, 0.7, 0.12, 0.55 + sev * 0.2, 300);
+      // 옷감·살 찢기는 짧은 파열
+      this._burst(t + 0.006, 'bandpass', 2100 * j, 1.3, 0.06, 0.3);
+      if (armor) {
+        // 방탄판: 세라믹 파편 + 강판 울림
+        for (let k = 0; k < 5; k++) this._burst(t + 0.01 + Math.random() * 0.06, 'bandpass', 3500 + Math.random() * 3000, 4, 0.025, 0.07);
+        [[1180, 0.1], [2630, 0.06]].forEach(([f, v]) => this._tone(t, f * j, 0.32, v, 'sine'));
+      }
     }
-    if (armor) {
-      [2350, 3420].forEach((f, i) => {
-        const o = this.ctx.createOscillator();
-        const g = this.ctx.createGain();
-        o.type = 'triangle';
-        o.frequency.setValueAtTime(f, now);
-        g.gain.setValueAtTime(0.07 / (i + 1), now);
-        g.gain.exponentialRampToValueAtTime(0.0005, now + 0.25);
-        o.connect(g); g.connect(this.masterGain);
-        o.start(now); o.stop(now + 0.26);
-      });
+    // 큰 피해: 이명 (높은 음이 서서히 사라짐)
+    if (sev > 0.55) {
+      const o = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(3600 + Math.random() * 600, t);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.035 * sev, t + 0.08);
+      g.gain.exponentialRampToValueAtTime(0.0005, t + 1.4 + sev);
+      o.connect(g); g.connect(this.masterGain);
+      o.start(t); o.stop(t + 1.5 + sev);
     }
   }
 
@@ -1025,20 +1026,47 @@ window.UrbanFPS.AudioEngine = class AudioEngine {
     });
   }
 
+  // 물건 줍기: 사용자 제공 "옷 바스락거리는 소리" 녹음에서 구간을 골라 재생 (녹음이 없으면 합성음)
+  static get RUSTLE_CUTS() {
+    return [
+      { buf: 'rustle', off: 0.1, len: 0.6, gain: 3.0 },
+      { buf: 'rustle', off: 1.18, len: 0.34, gain: 3.2 },
+      { buf: 'rustle', off: 1.85, len: 0.38, gain: 3.6 },
+      { buf: 'rustle2', off: 0.22, len: 0.55, gain: 4.2 },
+      { buf: 'rustle2', off: 1.34, len: 0.38, gain: 4.4 }
+    ];
+  }
+
   playPickupChime() {
     if (!this.ctx) return;
-    const now = this.ctx.currentTime;
-    [523, 659, 784].forEach((freq, i) => {
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, now + i * 0.06);
-      gain.gain.setValueAtTime(0.16, now + i * 0.06);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.06 + 0.18);
-      osc.connect(gain); gain.connect(this.masterGain);
-      osc.start(now + i * 0.06);
-      osc.stop(now + i * 0.06 + 0.2);
-    });
+    const t = this.ctx.currentTime;
+    const cuts = AudioEngine.RUSTLE_CUTS.filter((c) => this.samples && this.samples[c.buf]);
+    if (cuts.length) {
+      const c = cuts[(Math.random() * cuts.length) | 0];
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.samples[c.buf];
+      src.playbackRate.value = 0.95 + Math.random() * 0.1;
+      const g = this.ctx.createGain();
+      const v = Math.min(1.2, c.gain * 0.32);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(v, t + 0.015);
+      g.gain.setValueAtTime(v, t + c.len * 0.75);
+      g.gain.exponentialRampToValueAtTime(0.0005, t + c.len);
+      src.connect(g); g.connect(this.masterGain);
+      src.start(t, c.off, c.len + 0.02);
+      src.stop(t + c.len + 0.03);
+      return;
+    }
+    if (!this.longNoiseBuffer) return;
+    this._burst(t, 'bandpass', 2600, 0.8, 0.16, 0.12, 1500);
+    this._burst(t + 0.09, 'bandpass', 1800, 0.7, 0.14, 0.09, 3200);
+  }
+
+  // 웨이브 카운트다운 알림 (짧은 무전 삐-)
+  playCountdownBeep() {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this._tone(t, 1250, 0.12, 0.08, 'square');
   }
 
   // 주변 원거리 전투음 (박진감 증대)

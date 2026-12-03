@@ -244,6 +244,9 @@ window.UrbanFPS = window.UrbanFPS || {};
           this._remoteShot(p, m);
           break;
         }
+        case 'clk': // 방장의 시간 (낮/밤 · 보급 · 웨이브)
+          if (!this.isHost && this.inGame) g.applyRoomClock(m);
+          break;
         case 'es': // 적 스냅샷 (방장 → 참가자)
           if (!this.isHost && this.inGame) {
             g.enemyManager.applySnapshot(m.l);
@@ -324,6 +327,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       if (this.inGame) {
         // 게임 중 입장: 같은 모드로 바로 합류
         conn.send({ t: 'start', mode: this.game.mode, difficulty: this.game.difficulty });
+        conn.send(this._clockMsg()); // 들어오자마자 방의 현재 시간으로 맞춤
         this._ensureAvatar(this.players.get(id));
       }
     }
@@ -449,6 +453,19 @@ window.UrbanFPS = window.UrbanFPS || {};
     }
 
     // 매 프레임 (게임 루프에서 호출)
+    _clockMsg() {
+      const g = this.game;
+      return {
+        t: 'clk',
+        dn: Math.round(g.dayNightTimer * 100) / 100,
+        nt: g.map.isNight ? 1 : 0,
+        sp: Math.round(g.supplyManager.timer * 100) / 100,
+        w: g.wave,
+        wp: Math.round((g.wavePauseTimer || 0) * 100) / 100,
+        el: Math.round(g.elapsedTime * 10) / 10
+      };
+    }
+
     update(dt) {
       if (!this.online || !this.inGame) return;
       const g = this.game;
@@ -470,6 +487,12 @@ window.UrbanFPS = window.UrbanFPS || {};
         if (this.snapT <= 0) {
           this.snapT = 0.1;
           this.broadcast({ t: 'es', w: g.wave, l: g.enemyManager.snapshot() });
+        }
+        // 방 시간 동기화 (1초마다): 낮/밤 타이머 · 보급 타이머 · 웨이브 휴식 · 경과 시간
+        this.clkT = (this.clkT || 0) - dt;
+        if (this.clkT <= 0) {
+          this.clkT = 1;
+          this.broadcast(this._clockMsg());
         }
         const allDown = g.playerDowned && [...this.players.values()].every((p) => p.id === this.myId || !p.state || p.state.dn);
         this.allDownT = allDown ? (this.allDownT || 0) + dt : 0;

@@ -2223,3 +2223,13 @@ html, body {
 #hud .minimap-wrapper #minimap { background: rgba(10, 14, 20, 0.35); }
 #hud #obj-panel { padding-top: 0; }
 #hud #obj-chapter:empty { display: none; }
+
+/* ===== 메인 메뉴 배경 (js/menubg.js 캔버스) ===== */
+#start-screen { background: #07070a; backdrop-filter: none; overflow: hidden; }
+#menu-bg { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; display: block; }
+#start-screen > .modal-card {
+  position: relative; z-index: 1;
+  background: rgba(14, 19, 27, 0.82);
+  backdrop-filter: blur(5px);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.75), 0 0 0 1px rgba(255, 255, 255, 0.04);
+}

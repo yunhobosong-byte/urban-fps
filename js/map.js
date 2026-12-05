@@ -2162,10 +2162,11 @@ window.UrbanFPS = window.UrbanFPS || {};
       this._vehicleFootprint(x, z, rotY, 4.4, 2.1, 1.8, 'vehicle', '#64748b', 3.1);
     }
 
-    _buildSandbagBunker(x, z, rotY = 0) {
+    _buildSandbagBunker(x, z, rotY = 0, rows = 4) {
       const isRot = Math.abs(Math.sin(rotY)) > 0.7;
       const M = this.mats.sandbag;
-      for (let row = 0; row < 4; row++) {
+      const topH = rows * 0.25 + 0.05;
+      for (let row = 0; row < rows; row++) {
         const count = 4 - (row % 2);
         for (let i = 0; i < count; i++) {
           const off = (i - (count - 1) / 2) * 0.78;
@@ -2176,8 +2177,8 @@ window.UrbanFPS = window.UrbanFPS || {};
       }
       const bw = isRot ? 0.6 : 3.2;
       const bd = isRot ? 3.2 : 0.6;
-      this._addRayAABB(x - bw / 2, x + bw / 2, 0, 1.05, z - bd / 2, z + bd / 2);
-      this._addCollider(x - bw / 2, x + bw / 2, 0, 1.05, z - bd / 2, z + bd / 2, 'sandbag');
+      this._addRayAABB(x - bw / 2, x + bw / 2, 0, topH, z - bd / 2, z + bd / 2);
+      this._addCollider(x - bw / 2, x + bw / 2, 0, topH, z - bd / 2, z + bd / 2, 'sandbag');
       this.buildingBlocks2D.push({ x: x - bw / 2, z: z - bd / 2, w: bw, d: bd, color: '#a1936b' });
       this.coverPoints.push({ x, y: 0, z, radius: 2.3 });
     }
@@ -4376,12 +4377,13 @@ window.UrbanFPS = window.UrbanFPS || {};
     // ---------------- 해변 장애물: 체코 고슴도치 · 지뢰 말뚝 · 통나무 경사로 ----------------
     _nmHedgehog(x, z, rot) {
       const A = this.nm;
+      // 1.3배 크기 (높이 약 1.85m — 뒤에 숨으면 몸이 가려짐)
       for (let k = 0; k < 3; k++) {
-        this._placeGeoEuler(this.geo.unitBox, x, 0.72, z, 0.16, 0.16, 2.3, 0.62, rot + k * 2.094, 0, A.steel);
+        this._placeGeoEuler(this.geo.unitBox, x, 0.94, z, 0.2, 0.2, 3.0, 0.62, rot + k * 2.094, 0, A.steel);
       }
-      this._addCollider(x - 0.7, x + 0.7, 0, 1.4, z - 0.7, z + 0.7, 'wall');
-      this._addRayAABB(x - 0.55, x + 0.55, 0, 1.3, z - 0.55, z + 0.55);
-      this.coverPoints.push({ x, y: 0, z, radius: 1.6 });
+      this._addCollider(x - 0.9, x + 0.9, 0, 1.82, z - 0.9, z + 0.9, 'wall');
+      this._addRayAABB(x - 0.72, x + 0.72, 0, 1.7, z - 0.72, z + 0.72);
+      this.coverPoints.push({ x, y: 0, z, radius: 1.9 });
     }
 
     _nmStake(x, z) {
@@ -4404,9 +4406,8 @@ window.UrbanFPS = window.UrbanFPS || {};
 
     // ---------------- 추가 엄폐물: 해변 · 방어선 뒤 · 마을 거리 · 다리 양쪽 · 샤토 앞 ----------------
     // 모래 둔덕 (앉으면 몸이 가려지는 낮은 엄폐)
-    _nmBerm(x, z, w, rot = 0, mat = null) {
+    _nmBerm(x, z, w, rot = 0, mat = null, h = 1.15) {
       const A = this.nm;
-      const h = 1.15;
       this._placeGeo(this.geo.rubble, x, 0, z, w / 2, h, 1.0, rot, mat || A.dune, false);
       const c = Math.abs(Math.cos(rot));
       const hx = (w / 2) * c + 0.8 * (1 - c);
@@ -4455,7 +4456,7 @@ window.UrbanFPS = window.UrbanFPS || {};
     }
 
     // 나무 상자 더미 (크기가 다른 상자 2~5개, 위에 하나 더 얹기도)
-    _nmCratePile(x, z, rng) {
+    _nmCratePile(x, z, rng, tall = false) {
       const M = this.mats.crate;
       const n = 2 + Math.floor(rng() * 4);
       let cx = x - 1.2;
@@ -4464,7 +4465,8 @@ window.UrbanFPS = window.UrbanFPS || {};
         const px = cx + sz / 2;
         const pz = z + (rng() - 0.5) * 1.0;
         this._addBox(px, sz / 2, pz, sz, sz, sz, M, { cover: true, minimap: i === 0, minimapColor: '#926c44' });
-        if (rng() < 0.35) this._addBox(px, sz + 0.35, pz, 0.7, 0.7, 0.7, M, { cover: false });
+        if (tall) this._addBox(px, sz + 0.42, pz, Math.min(sz, 0.85), 0.85, Math.min(sz, 0.85), M, { cover: true }); // 해변: 두 단으로 쌓아 높게
+        else if (rng() < 0.35) this._addBox(px, sz + 0.35, pz, 0.7, 0.7, 0.7, M, { cover: false });
         cx += sz + 0.05;
         if (cx > x + 1.4) break;
       }
@@ -4494,14 +4496,14 @@ window.UrbanFPS = window.UrbanFPS || {};
       tryN(34, () => {
         const x = (rng() * 2 - 1) * S, z = 70 + rng() * 80;
         if (lane(x, z) || !place(x - 2.2, x + 2.2, z - 1.6, z + 1.6)) return false;
-        this._nmCratePile(x, z, rng);
+        this._nmCratePile(x, z, rng, true);
         return true;
       });
       // --- 해변 (z 68 ~ 158): 모래 둔덕 · 벨기에 게이트 · 모래주머니 · 상륙정 잔해 ---
       tryN(70, () => {
         const x = (rng() * 2 - 1) * S, z = 68 + rng() * 88, w = 3.5 + rng() * 2.5;
         if (lane(x, z) || !place(x - w / 2, x + w / 2, z - 1, z + 1)) return false;
-        this._nmBerm(x, z, w, (rng() - 0.5) * 0.5);
+        this._nmBerm(x, z, w, (rng() - 0.5) * 0.5, null, 1.75); // 해변 둔덕: 앉으면 완전히 가려지는 높이
         return true;
       });
       tryN(26, () => {
@@ -4513,7 +4515,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       tryN(26, () => {
         const x = (rng() * 2 - 1) * S, z = 68 + rng() * 80;
         if (lane(x, z) || !place(x - 1.8, x + 1.8, z - 0.6, z + 0.6)) return false;
-        this._buildSandbagBunker(x, z, 0);
+        this._buildSandbagBunker(x, z, 0, 6); // 해변 모래주머니: 6단 (1.55m)
         return true;
       });
       tryN(10, () => {

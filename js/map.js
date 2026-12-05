@@ -13,38 +13,47 @@ window.UrbanFPS = window.UrbanFPS || {};
   }
 
   // ---------- Uniform spatial hash for colliders / walkables / ray boxes ----------
-  const GRID_ORIGIN = -264;
+  // 노르망디는 남북으로 긴 맵(x ±328, z -1520 ~ 216)이라 격자 범위를 따로 잡음
+  let BIG_NM = false;
+  try { BIG_NM = localStorage.getItem('urbanops-map') === 'normandy'; } catch (e) { /* 저장소 사용 불가 */ }
+  const GRID_OX = BIG_NM ? -344 : -264;
+  const GRID_OZ = BIG_NM ? -1536 : -264;
   const GRID_CELL = 8;
-  const GRID_N = 66;
+  const GRID_NX = BIG_NM ? 86 : 66;
+  const GRID_NZ = BIG_NM ? 222 : 66;
   const EMPTY = [];
 
-  function gIdx(v) {
-    const i = Math.floor((v - GRID_ORIGIN) / GRID_CELL);
-    return i < 0 ? 0 : i >= GRID_N ? GRID_N - 1 : i;
+  function gIdxX(v) {
+    const i = Math.floor((v - GRID_OX) / GRID_CELL);
+    return i < 0 ? 0 : i >= GRID_NX ? GRID_NX - 1 : i;
+  }
+  function gIdxZ(v) {
+    const i = Math.floor((v - GRID_OZ) / GRID_CELL);
+    return i < 0 ? 0 : i >= GRID_NZ ? GRID_NZ - 1 : i;
   }
 
   class SpatialGrid {
     constructor() {
-      this.cells = new Array(GRID_N * GRID_N);
+      this.cells = new Array(GRID_NX * GRID_NZ);
       this.stamp = 1;
     }
     insert(item) {
-      const x0 = gIdx(item.minX), x1 = gIdx(item.maxX);
-      const z0 = gIdx(item.minZ), z1 = gIdx(item.maxZ);
+      const x0 = gIdxX(item.minX), x1 = gIdxX(item.maxX);
+      const z0 = gIdxZ(item.minZ), z1 = gIdxZ(item.maxZ);
       for (let ix = x0; ix <= x1; ix++) {
         for (let iz = z0; iz <= z1; iz++) {
-          const k = ix * GRID_N + iz;
+          const k = ix * GRID_NZ + iz;
           (this.cells[k] || (this.cells[k] = [])).push(item);
         }
       }
     }
     // 동적 구조물 제거용
     remove(item) {
-      const x0 = gIdx(item.minX), x1 = gIdx(item.maxX);
-      const z0 = gIdx(item.minZ), z1 = gIdx(item.maxZ);
+      const x0 = gIdxX(item.minX), x1 = gIdxX(item.maxX);
+      const z0 = gIdxZ(item.minZ), z1 = gIdxZ(item.maxZ);
       for (let ix = x0; ix <= x1; ix++) {
         for (let iz = z0; iz <= z1; iz++) {
-          const arr = this.cells[ix * GRID_N + iz];
+          const arr = this.cells[ix * GRID_NZ + iz];
           if (!arr) continue;
           const i = arr.indexOf(item);
           if (i >= 0) arr.splice(i, 1);
@@ -52,16 +61,16 @@ window.UrbanFPS = window.UrbanFPS || {};
       }
     }
     cellAt(x, z) {
-      return this.cells[gIdx(x) * GRID_N + gIdx(z)] || EMPTY;
+      return this.cells[gIdxX(x) * GRID_NZ + gIdxZ(z)] || EMPTY;
     }
     query(minX, maxX, minZ, maxZ, out) {
       out.length = 0;
       const s = ++this.stamp;
-      const x0 = gIdx(minX), x1 = gIdx(maxX);
-      const z0 = gIdx(minZ), z1 = gIdx(maxZ);
+      const x0 = gIdxX(minX), x1 = gIdxX(maxX);
+      const z0 = gIdxZ(minZ), z1 = gIdxZ(maxZ);
       for (let ix = x0; ix <= x1; ix++) {
         for (let iz = z0; iz <= z1; iz++) {
-          const list = this.cells[ix * GRID_N + iz];
+          const list = this.cells[ix * GRID_NZ + iz];
           if (!list) continue;
           for (let i = 0; i < list.length; i++) {
             const it = list[i];
@@ -102,10 +111,16 @@ window.UrbanFPS = window.UrbanFPS || {};
   } catch (e) { /* 저장소 사용 불가 */ }
   window.UrbanFPS.MAP_THEME = MAP_THEME;
   // 노르망디: 해변 물가(상륙정 앞)에서 시작
-  if (MAP_THEME === 'normandy') window.UrbanFPS.PLAYER_SPAWN = { x: 0, z: 113 };
+  // 노르망디 해변은 다른 맵보다 길어서(방파제 z60 ~ 물가 z164) 맵 경계를 남쪽으로 넓힘
+  const NM_HALF = 328;             // 노르망디 좌우 경계 (폭 656m)
+  const NM_SEA = 216;              // 노르망디 남쪽(바다) 경계
+  const NM_NORTH = -1520;          // 노르망디 북쪽(내륙 끝) 경계 (길이 1736m)
+  // 노르망디: 가운데 상륙정 안(램프가 닫힌 채)에서 시작 → 램프가 내려가면 해변으로
+  if (MAP_THEME === 'normandy') window.UrbanFPS.PLAYER_SPAWN = { x: 0, z: 172.4, y: 0.5 };
   // 노르망디: 흐린 아침 하늘 · 바다 안개
   const PALETTE_NORMANDY = {
-    day: { sky: 0x9aa3aa, fog: 0.0040, hemi: 0.82, hemiCol: 0xd6dce0, sun: 0.78, sunCol: 0xf2efe6, sunPos: [-60, 140, 90] },
+    // 폭풍이 지나가는 흐린 아침: 낮게 깔린 먹구름 · 탁한 바다 안개 · 약한 햇빛
+    day: { sky: 0x646c72, fog: 0.0052, hemi: 0.7, hemiCol: 0xbcc4ca, sun: 0.55, sunCol: 0xe6e2da, sunPos: [-60, 140, 90] },
     dusk: { sky: 0x7d6a62, fog: 0.0050, hemi: 0.5, hemiCol: 0xc8a890, sun: 0.6, sunCol: 0xf0a070, sunPos: [170, 40, 60] },
     night: { sky: 0x0b111c, fog: 0.0062, hemi: 0.24, hemiCol: 0x3d4a66, sun: 0.16, sunCol: 0x93a8d8, sunPos: [-70, 150, -90] }
   };
@@ -140,7 +155,13 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.isNight = false;
       this.isNvg = false;
       this.nightBlend = 0; // 0 = day, 1 = night (smoothly animated)
-      this.mapHalfSize = MAP_HALF;
+      // 맵 경계 (노르망디는 남북으로 긴 직사각형) · mapHalfSize = 가장 먼 경계까지의 거리
+      this.bounds = MAP_THEME === 'normandy'
+        ? { minX: -NM_HALF, maxX: NM_HALF, minZ: NM_NORTH, maxZ: NM_SEA }
+        : { minX: -MAP_HALF, maxX: MAP_HALF, minZ: -MAP_HALF, maxZ: MAP_HALF };
+      this.mapHalfSize = MAP_THEME === 'normandy' ? -NM_NORTH : MAP_HALF;
+      this.nmS = NM_HALF;
+      this.nmN = NM_NORTH;
 
       this.colliderBands = [];
       this.walkGrid = new SpatialGrid();
@@ -179,6 +200,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.palette = this.theme === 'iraq' ? PALETTE_IRAQ : this.theme === 'normandy' ? PALETTE_NORMANDY : PALETTE;
 
       this._buildSkyAndLighting();
+      this._terrainFn = null; // 노르망디만 지형 높이 사용
       if (this.theme === 'iraq') {
         this._buildIraqMap();
       } else if (this.theme === 'normandy') {
@@ -379,7 +401,432 @@ window.UrbanFPS = window.UrbanFPS || {};
         b = { material, castShadow, items: [] };
         this._batches.set(key, b);
       }
-      b.items.push({ g: geometry, m: matrix.clone() });
+      const mm = matrix.clone();
+      if (this._liftOn && !this._noLift) this._liftMatrix(mm, geometry === this.geo.unitBox);
+      b.items.push({ g: geometry, m: mm });
+    }
+
+    // ---------- 지형 높이 (노르망디: 해변은 낮고 방파제 뒤 · 숲 · 마을은 높음) ----------
+    terrainY(x, z) {
+      return this._terrainFn ? this._terrainFn(x, z) : 0;
+    }
+
+    // 땅을 파서 만든 참호 · 1인 참호의 깊이 (지형 기준, 양수 = 아래로)
+    //  참호 구간: 꺾인 선(지그재그)의 한 토막. 이음매는 이등분선으로 잘라 빈틈 없이 이어짐
+    //  단면 (fs ≠ 0, 적 쪽이 +S): 뒷벽 | 바닥(깊이 D) | 사격 발판(깊이 D-0.95) | 앞벽 → 지상 흉벽
+    _recDepth(t, x, z) {
+      if (x < t.x0 || x > t.x1 || z < t.z0 || z > t.z1) return 0;
+      const D = t.D;
+      if (t.axis === 'p') {
+        const w = (d) => (d <= 0.8 ? 1 : Math.max(0, (1.05 - d) / 0.25));
+        return D * Math.min(w(Math.abs(x - t.cx)), w(Math.abs(z - t.cz)));
+      }
+      const rx = x - t.px;
+      const rz = z - t.pz;
+      const u = rx * t.dx + rz * t.dz;
+      if (t.c0) { if (rx * t.c0x + rz * t.c0z < 0 || u < -2.5) return 0; } else if (u < 0) return 0;
+      if (t.c1) { if ((x - t.qx) * t.c1x + (z - t.qz) * t.c1z > 0 || u > t.L + 2.5) return 0; } else if (u > t.L) return 0;
+      const s = -rx * t.dz + rz * t.dx;
+      let d;
+      if (!t.fs) {
+        const S = Math.abs(s);
+        d = S <= 0.8 ? D : S >= 1.05 ? 0 : D * (1.05 - S) / 0.25;
+      } else {
+        const S = s * t.fs;
+        const Ds = D - 0.95;
+        if (S <= -1.1 || S >= 1.45) return 0;
+        if (S < -0.85) d = D * (S + 1.1) / 0.25;
+        else if (S <= 0.45) d = D;
+        else if (S < 0.6) d = D + (Ds - D) * (S - 0.45) / 0.15;
+        else if (S <= 1.2) d = Ds;
+        else d = Ds * (1.45 - S) / 0.25;
+      }
+      if (!t.c0) d *= Math.min(1, u / 3);
+      if (!t.c1) d *= Math.min(1, (t.L - u) / 3);
+      return d;
+    }
+
+    _trenchDepth(x, z, skip = null) {
+      const G = this._tGrid;
+      if (!G) return 0;
+      const list = G.get(Math.floor(x / 16) * 4096 + Math.floor(z / 16));
+      if (!list) return 0;
+      let best = 0;
+      for (let i = 0; i < list.length; i++) {
+        const t = list[i];
+        if (t === skip) continue;
+        const d = this._recDepth(t, x, z);
+        if (d > best) best = d;
+      }
+      return best;
+    }
+
+    _nmAddTrenchRec(rec) {
+      this._trenches.push(rec);
+      this._nmHoles.push(rec);
+      const G = this._tGrid || (this._tGrid = new Map());
+      for (let i = Math.floor(rec.x0 / 16); i <= Math.floor(rec.x1 / 16); i++) {
+        for (let j = Math.floor(rec.z0 / 16); j <= Math.floor(rec.z1 / 16); j++) {
+          const k = i * 4096 + j;
+          if (!G.has(k)) G.set(k, []);
+          G.get(k).push(rec);
+        }
+      }
+      this._nmRects.push({ x0: rec.x0 - 0.8, x1: rec.x1 + 0.8, z0: rec.z0 - 0.8, z1: rec.z1 + 0.8, trench: true });
+    }
+
+    // 꺾인 선 참호 등록 (모양만: 판자벽 · 발판 등 꾸밈은 모든 참호가 등록된 뒤 _nmTrenchVisuals 에서)
+    //  opts.front: 적(해변) 쪽 방향 [x, z] — 있으면 그쪽 벽에 사격 발판 · 흉벽. 없으면 교통호(양쪽 대칭)
+    _nmTrenchPath(pts, opts = {}) {
+      const D = opts.D || (opts.front ? 2.1 : 1.9);
+      const recs = [];
+      const dirs = [];
+      for (let i = 0; i + 1 < pts.length; i++) {
+        const dx = pts[i + 1][0] - pts[i][0];
+        const dz = pts[i + 1][1] - pts[i][1];
+        const L = Math.hypot(dx, dz);
+        dirs.push({ dx: dx / L, dz: dz / L, L });
+      }
+      const mat = opts.mat || null;
+      for (let i = 0; i < dirs.length; i++) {
+        const d = dirs[i];
+        const [px, pz] = pts[i];
+        const [qx, qz] = pts[i + 1];
+        const nx = -d.dz;
+        const nz = d.dx;
+        let fs = 0;
+        if (opts.front) fs = nx * opts.front[0] + nz * opts.front[1] >= 0 ? 1 : -1;
+        const rec = { axis: 'l', px, pz, qx, qz, dx: d.dx, dz: d.dz, L: d.L, D, fs, c0: false, c1: false, t0: 0, t1: 0, mat };
+        if (i > 0) {
+          const p = dirs[i - 1];
+          const mx = p.dx + d.dx;
+          const mz = p.dz + d.dz;
+          const ml = Math.hypot(mx, mz);
+          rec.c0 = true; rec.c0x = mx / ml; rec.c0z = mz / ml;
+          rec.t0 = Math.tan(Math.atan2(p.dx * d.dz - p.dz * d.dx, p.dx * d.dx + p.dz * d.dz) / 2);
+        }
+        if (i + 1 < dirs.length) {
+          const q = dirs[i + 1];
+          const mx = q.dx + d.dx;
+          const mz = q.dz + d.dz;
+          const ml = Math.hypot(mx, mz);
+          rec.c1 = true; rec.c1x = mx / ml; rec.c1z = mz / ml;
+          rec.t1 = Math.tan(Math.atan2(d.dx * q.dz - d.dz * q.dx, d.dx * q.dx + d.dz * q.dz) / 2);
+        }
+        const m = 1.7;
+        rec.x0 = Math.min(px, qx) - m; rec.x1 = Math.max(px, qx) + m;
+        rec.z0 = Math.min(pz, qz) - m; rec.z1 = Math.max(pz, qz) + m;
+        this._nmAddTrenchRec(rec);
+        recs.push(rec);
+      }
+      (this._tPaths || (this._tPaths = [])).push(recs);
+      return recs;
+    }
+
+    // 동서 방향 지그재그 참호선 (막힌 곳 · 도로는 건너뜀). front 기본 = 남쪽(+z, 해변 쪽)
+    _nmZigLine(x0, x1, z, rng, opts = {}) {
+      const amp = opts.amp || 2.2;
+      let start = null;
+      for (let x = x0; x <= x1 + 1; x += 1) {
+        const bl = x > x1 || this._nmBlocked(x - 0.5, x + 0.5, z - amp - 2.4, z + amp + 2.4);
+        if (!bl && start === null) start = x;
+        if (bl && start !== null) {
+          const e = x - 1.5;
+          if (e - start >= 12) {
+            const pts = [[start, z]];
+            let k = 0;
+            let px = start;
+            while (e - px > 14) {
+              px += 7 + rng() * 5;
+              pts.push([px, z + (k % 2 ? -amp : amp) * (0.7 + rng() * 0.3)]);
+              k++;
+            }
+            pts.push([e, z]);
+            this._nmTrenchPath(pts, { front: opts.front || [0, 1], D: opts.D });
+          }
+          start = null;
+        }
+      }
+    }
+
+    // 남북 방향 교통호 (양쪽 대칭 · 살짝 굽이침)
+    _nmZigNS(x, z0, z1, rng, opts = {}) {
+      const amp = opts.amp || 1.4;
+      let start = null;
+      for (let z = z0; z <= z1 + 1; z += 1) {
+        const bl = z > z1 || this._nmBlocked(x - amp - 2, x + amp + 2, z - 0.5, z + 0.5, 0, true);
+        if (!bl && start === null) start = z;
+        if (bl && start !== null) {
+          let e = z - 1;
+          let st = start;
+          // 끝이 다른 참호와 만나면 그 바닥까지 이어 붙임
+          const join = (z0, dir) => { for (let k = 0; k <= 5; k += 0.5) if (this._trenchDepth(x, z0 + dir * k) > 1.5) return z0 + dir * (k + 0.3); return z0; };
+          st = join(st, -1);
+          e = join(e, 1);
+          if (e - st >= 10) {
+            const pts = [[x, st]];
+            let k = 0;
+            let pz = st;
+            while (e - pz > 12) {
+              pz += 6 + rng() * 4;
+              pts.push([x + (k % 2 ? -amp : amp), pz]);
+              k++;
+            }
+            pts.push([x, e]);
+            this._nmTrenchPath(pts, { front: opts.front || null, D: opts.D });
+          }
+          start = null;
+        }
+      }
+    }
+
+    // 모든 참호 꾸밈: 판자 · 욋가지 · 함석 벽, 버팀 기둥, 사격 발판, 진흙 바닥 · 오리널(나무 깔판),
+    //  모래주머니 흉벽(총알 막음), 흙 둔덕, 엄폐호 입구, 사다리, 탄약 상자, 기관총 자리, 철조망
+    _nmTrenchVisuals() {
+      const A = this.nm;
+      const U = this.geo.unitBox;
+      const rng = this.rng;
+      const SB = this.mats.sandbag;
+      this.nmTrenchSpots = this.nmTrenchSpots || [];
+      this.nmForestTrenchSpots = this.nmTrenchSpots;
+      let pi = 0;
+      for (const path of this._tPaths || []) {
+        pi++;
+        const wallMat = path[0].mat || [A.revet, A.revet, A.wattle, A.revet, A.corr][Math.floor(rng() * 5)];
+        path.forEach((t, idx) => {
+          const f = t.fs || 1;
+          const nx = -t.dz;
+          const nz = t.dx;
+          const yaw = Math.atan2(-t.dz, t.dx);
+          const W = (u, S) => [t.px + t.dx * u + nx * S * f, t.pz + t.dz * u + nz * S * f];
+          const box = (u, y, S, len, h, w, mat, cast = false) => {
+            const [x, z] = W(u, S);
+            this._placeGeo(U, x, y, z, len, h, w, yaw, mat, cast);
+          };
+          const other = (u, S) => { const [x, z] = W(u, S); return this._trenchDepth(x, z, t); };
+          const D = t.D;
+          const Ds = D - 0.95;
+          const ramp0 = t.c0 ? 0 : 3;
+          const ramp1 = t.c1 ? 0 : 3;
+          // 이음매에서 벽 길이 보정 (안쪽은 짧게, 바깥쪽은 길게)
+          const span = (S) => {
+            const s = S * f;
+            return [t.c0 ? s * t.t0 : 0, t.L - (t.c1 ? s * t.t1 : 0)];
+          };
+          // 긴 요소를 2.4m 이하 토막으로 (다른 참호가 만나는 곳은 비움)
+          const run = (S, a, b, fn, chk) => {
+            const len = b - a;
+            if (len <= 0.05) return;
+            const n = Math.max(1, Math.ceil(len / 2.4));
+            const l = len / n;
+            for (let k = 0; k < n; k++) {
+              const u0 = a + k * l;
+              const um = u0 + l / 2;
+              if (chk && chk(um)) continue;
+              fn(u0, um, l);
+            }
+          };
+          const wallSkip = (Sout, lim) => (um) => other(um, Sout) > lim;
+          const yJ = (idx % 2) * 0.012 + (pi % 3) * 0.004; // 겹치는 바닥판 z-fighting 방지
+          if (t.fs) {
+            // 바닥 · 발판 · 벽
+            const [b0, b1] = span(-0.98);
+            run(-0.98, b0, b1, (u0, um, l) => {
+              box(um, -D / 2 + 0.02, -0.98, l + 0.02, D + 0.04, 0.26, wallMat);
+            }, wallSkip(-1.5, 0.6));
+            const [r0, r1] = span(0.52);
+            run(0.52, Math.max(r0, ramp0), Math.min(r1, t.L - ramp1), (u0, um, l) => {
+              box(um, -(D + Ds) / 2, 0.52, l + 0.02, D - Ds, 0.14, wallMat);
+            }, wallSkip(0.9, Ds + 0.2));
+            const [s0, s1] = span(0.9);
+            run(0.9, Math.max(s0, ramp0), Math.min(s1, t.L - ramp1), (u0, um, l) => {
+              box(um, -Ds - 0.04 - yJ, 0.9, l + 0.02, 0.08, 0.64, A.plank);
+            }, wallSkip(0.9, Ds + 0.2));
+            const [f0, f1] = span(1.33);
+            run(1.33, f0, f1, (u0, um, l) => {
+              box(um, (-Ds + 0.04) / 2, 1.33, l + 0.02, Ds + 0.04, 0.26, wallMat);
+            }, wallSkip(1.85, 0.6));
+            // 바닥 (진흙)
+            box((Math.max(-0.6, ramp0) + Math.min(t.L + 0.6, t.L - ramp1)) / 2, -D - 0.05 - yJ, -0.2, Math.min(t.L + 0.6, t.L - ramp1) - Math.max(-0.6, ramp0), 0.1, 1.42, A.mud);
+          } else {
+            for (const S of [-0.93, 0.93]) {
+              const [a, b] = span(S);
+              run(S, a, b, (u0, um, l) => box(um, -D / 2 + 0.02, S, l + 0.02, D + 0.04, 0.26, wallMat), wallSkip(S * 1.55, 0.6));
+            }
+            box((Math.max(-0.6, ramp0) + Math.min(t.L + 0.6, t.L - ramp1)) / 2, -D - 0.05 - yJ, 0, Math.min(t.L + 0.6, t.L - ramp1) - Math.max(-0.6, ramp0), 0.1, 1.7, A.mud);
+          }
+          const fc = t.fs ? -0.2 : 0;
+          // 경사로 (막힌 끝)
+          const rampAr = Math.atan2(D, 3);
+          const rl = Math.hypot(3, D);
+          const rw = t.fs ? 2.1 : 1.7;
+          const rc = t.fs ? 0.18 : 0;
+          if (!t.c0) { const [x, z] = W(1.5, rc); this._placeGeoEuler(U, x, -D / 2 - 0.05, z, rl, 0.1, rw, 0, yaw, -rampAr, A.mud, false); }
+          if (!t.c1) { const [x, z] = W(t.L - 1.5, rc); this._placeGeoEuler(U, x, -D / 2 - 0.05, z, rl, 0.1, rw, 0, yaw, rampAr, A.mud, false); }
+          // 오리널 (바닥 나무 깔판): 레일 2줄 + 가로 널
+          const da = Math.max(0.4, ramp0 + 0.3);
+          const db = Math.min(t.L - 0.4, t.L - ramp1 - 0.3);
+          if (db - da > 1) {
+            for (const o of [-0.32, 0.32]) box((da + db) / 2, -D + 0.03, fc + o, db - da, 0.06, 0.08, A.wood);
+            for (let u = da + 0.2; u < db; u += 0.72) box(u, -D + 0.08, fc, 0.18, 0.04, 0.86, A.woodGray);
+          }
+          // 버팀 기둥
+          for (let u = 1.2; u < t.L - 0.6; u += 2.2) {
+            if (t.fs) {
+              if (other(u, -1.5) < 0.6) box(u, -D / 2 + 0.05, -0.82, 0.13, D + 0.1, 0.12, A.woodGray);
+              if (other(u, 1.85) < 0.6) box(u, -Ds / 2 + 0.05, 1.18, 0.13, Ds + 0.1, 0.12, A.woodGray);
+            } else {
+              for (const S of [-0.78, 0.78]) if (other(u, S * 2) < 0.6) box(u, -D / 2 + 0.05, S, 0.13, D + 0.1, 0.12, A.woodGray);
+            }
+          }
+          // 지상: 흉벽(모래주머니 2~3단) · 뒤쪽 흙 둔덕
+          if (t.fs) {
+            const [p0, p1] = span(1.8);
+            run(1.8, Math.max(p0, ramp0 * 0.5), Math.min(p1, t.L - ramp1 * 0.5), (u0, um, l) => {
+              if (other(um, 1.8) > 0.4) return;
+              box(um, 0.12, 1.78, l, 0.24, 0.58, SB);
+              box(um + 0.25, 0.34, 1.74, l - 0.5, 0.2, 0.46, SB);
+              if (rng() < 0.4) box(um - 0.3, 0.52, 1.72, l * 0.5, 0.16, 0.4, SB);
+              const [x, z] = W(um, 1.78);
+              this._tmpE.set(0, yaw, 0);
+              this._tmpQ.setFromEuler(this._tmpE);
+              this._tmpV.set(x, 0.17, z);
+              this._tmpS.set(l, 0.34, 0.6);
+              this._tmpM.compose(this._tmpV, this._tmpQ, this._tmpS);
+              this._addRayOBBFromMatrix(this._tmpM.clone());
+              const [ex, ez] = W(um, 2.5);
+              this._placeGeo(this.geo.rubble, ex, 0, ez, l * 0.6, 0.32, 1.0, yaw, A.earth, false);
+            });
+            for (let u = 1.5; u < t.L - 1; u += 3.1) {
+              if (other(u, -2.2) > 0.3) continue;
+              const [x, z] = W(u, -2.15);
+              this._placeGeo(this.geo.rubble, x, 0, z, 1.9, 0.5, 0.95, yaw, A.earth, false);
+            }
+          } else {
+            for (let u = 1.5; u < t.L - 1; u += 3.4) {
+              for (const S of [-1.9, 1.9]) {
+                if (other(u, S) > 0.3) continue;
+                const [x, z] = W(u, S);
+                this._placeGeo(this.geo.rubble, x, 0, z, 1.7, 0.4, 0.8, yaw, A.earth, false);
+              }
+            }
+          }
+          // 세부: 엄폐호 입구 · 사다리 · 탄약 상자 · 기관총 · 물웅덩이 · 앞쪽 철조망
+          if (t.fs && t.L > 9) {
+            const r = rng();
+            const um = t.L * (0.35 + rng() * 0.3);
+            if (r < 0.22 && other(um, -1.5) < 0.3) {
+              // 엄폐호 (뒷벽에 난 어두운 입구 + 나무 틀 + 위쪽 모래주머니)
+              box(um, -D + 0.85, -0.85, 1.15, 1.7, 0.05, A.voidDark);
+              for (const o of [-0.68, 0.68]) box(um + o, -D + 0.9, -0.8, 0.16, 1.8, 0.16, A.wood);
+              box(um, -D + 1.86, -0.8, 1.6, 0.16, 0.18, A.wood);
+              box(um, 0.15, -1.6, 2.6, 0.3, 1.0, SB);
+              box(um, 0.42, -1.65, 1.8, 0.24, 0.8, SB);
+              box(um + 0.9, 0.35, -1.45, 0.14, 0.7, 0.14, A.steel); // 난로 연통
+            } else if (r < 0.45) {
+              // 사다리 (뒷벽)
+              const u = um;
+              for (const o of [-0.25, 0.25]) box(u + o, -D / 2 + 0.25, -0.74, 0.06, D + 0.5, 0.06, A.woodGray);
+              for (let y = -D + 0.35; y < 0.2; y += 0.36) box(u, y, -0.74, 0.5, 0.05, 0.05, A.woodGray);
+            }
+            if (rng() < 0.5) {
+              const u = 2 + rng() * (t.L - 4);
+              box(u, -Ds + 0.15, 0.85, 0.62, 0.3, 0.36, A.wood);
+              if (rng() < 0.5) box(u + 0.5, -Ds + 0.12, 0.92, 0.38, 0.24, 0.3, A.ammoGreen);
+            }
+            if (rng() < 0.14) {
+              // 발판 위 기관총 (양각대) — 장식
+              const u = 2.5 + rng() * (t.L - 5);
+              box(u, -Ds + 0.33, 1.0, 0.14, 0.14, 0.55, A.steel);
+              box(u, -Ds + 0.36, 1.6, 0.05, 0.05, 0.8, A.steel);
+              box(u, -Ds + 0.2, 1.75, 0.3, 0.02, 0.03, A.steel);
+              box(u, -Ds + 0.3, 0.75, 0.08, 0.12, 0.25, A.wood);
+            }
+            if (rng() < 0.3) {
+              const u = 2 + rng() * (t.L - 4);
+              box(u, -D + 0.012, -0.2, 1.6, 0.02, 1.0, A.puddle);
+            }
+            if (rng() < 0.4) {
+              const ua = rng() * Math.max(1, t.L - 6);
+              for (let u = ua; u < Math.min(t.L, ua + 7); u += 0.55) {
+                const [x, z] = W(u, 6.5);
+                if (this._nmBlocked(x - 0.3, x + 0.3, z - 0.3, z + 0.3)) continue;
+                this._placeGeo(this.geo.coil, x, 0.42, z, 1.0, 1.0, 1.0, yaw + Math.PI / 2, A.wire, false);
+              }
+              for (let u = ua; u < Math.min(t.L, ua + 7); u += 2.4) { const [x, z] = W(u, 6.5); this._placeGeoEuler(U, x, 0.5, z, 0.06, 1.1, 0.06, 0, 0, 0.35, A.woodGray, false); }
+            }
+            // 사격 발판 위 적 배치 후보
+            for (let u = 3.5; u < t.L - 3; u += 9) { const [x, z] = W(u, 0.9); this.nmTrenchSpots.push({ x, z }); }
+          }
+        });
+      }
+    }
+
+    // 참호 안이면 가장 가까운 사격 발판 위치로 (적 배치용)
+    trenchSnap(x, z) {
+      if (this._trenchDepth(x, z) < 0.4) return [x, z];
+      const G = this._tGrid;
+      const list = (G && G.get(Math.floor(x / 16) * 4096 + Math.floor(z / 16))) || [];
+      for (const t of list) {
+        if (t.axis !== 'l' || !t.fs || this._recDepth(t, x, z) < 0.4) continue;
+        const u = Math.max(1, Math.min(t.L - 1, (x - t.px) * t.dx + (z - t.pz) * t.dz));
+        return [t.px + t.dx * u - t.dz * 0.9 * t.fs, t.pz + t.dz * u + t.dx * 0.9 * t.fs];
+      }
+      return [x, z];
+    }
+
+    // 1인 참호 (땅을 판 구덩이 + 둘레 모래주머니)
+    _nmFoxhole(x, z) {
+      const A = this.nm;
+      const D = 1.45;
+      this._nmAddTrenchRec({ axis: 'p', cx: x, cz: z, D, x0: x - 1.05, x1: x + 1.05, z0: z - 1.05, z1: z + 1.05 });
+      this._batchBox(x, -D - 0.05, z, 1.7, 0.1, 1.7, A.mud, false);
+      for (const sd of [-1, 1]) {
+        this._batchBox(x + sd * 0.95, -D / 2 + 0.01, z, 0.24, D + 0.02, 2.14, A.revet, false);
+        this._batchBox(x, -D / 2 + 0.01, z + sd * 0.95, 2.14, D + 0.02, 0.24, A.revet, false);
+      }
+      const M = this.mats.sandbag;
+      for (let k = 0; k < 10; k++) {
+        const a = (k / 10) * Math.PI * 2;
+        this._placeGeo(this.geo.unitBox, x + Math.cos(a) * 1.5, 0.15, z + Math.sin(a) * 1.5, 0.95, 0.3, 0.48, -a + Math.PI / 2, M);
+        if (k % 2 === 0) this._placeGeo(this.geo.unitBox, x + Math.cos(a) * 1.55, 0.4, z + Math.sin(a) * 1.55, 0.85, 0.22, 0.42, -a + Math.PI / 2 + 0.3, M);
+      }
+      this.coverPoints.push({ x, y: -D, z, radius: 1.0 });
+    }
+
+    // 숲 속 참호선 (땅을 파서 만든 지그재그 참호 · 연결 교통호)
+    _nmForestTrenches(rng) {
+      for (const z of [-74, -128, -184]) this._nmZigLine(-312, 312, z + (rng() - 0.5) * 3, rng);
+      for (const x of [-236, -160, -62, 58, 154, 232]) {
+        this._nmZigNS(x + (rng() - 0.5) * 8, -124, -78, rng);
+        this._nmZigNS(x + (rng() - 0.5) * 8, -180, -132, rng);
+      }
+    }
+
+    // z 범위 [z0, z1] 에서의 최저 · 최고 지형 높이 (높이는 z 에만 의존, z 가 클수록 낮음)
+    _liftRange(z0, z1) {
+      return { lo: this._terrainFn(0, z1), hi: this._terrainFn(0, z0) };
+    }
+
+    // 배치 행렬을 지형만큼 올림. 축 정렬 상자가 경사를 가로지르면 아래로 늘려 공중에 뜨지 않게 함
+    _liftMatrix(m, isBox) {
+      const e = m.elements;
+      const x = e[12];
+      const z = e[14];
+      if (isBox && Math.abs(e[1]) < 1e-6 && Math.abs(e[2]) < 1e-6 && Math.abs(e[4]) < 1e-6 && Math.abs(e[6]) < 1e-6 && Math.abs(e[8]) < 1e-6 && Math.abs(e[9]) < 1e-6) {
+        const hz = Math.abs(e[10]) / 2;
+        const r = this._liftRange(z - hz, z + hz);
+        if (r.hi - r.lo > 0.05) {
+          // 윗면은 높은 쪽(hi)에 맞추고 아랫면은 낮은 쪽(lo)까지 내림
+          const sy = Math.abs(e[5]);
+          const top = e[13] + sy / 2 + r.hi;
+          const bot = e[13] - sy / 2 + r.lo;
+          e[5] = (top - bot) * Math.sign(e[5] || 1);
+          e[13] = (top + bot) / 2;
+          return;
+        }
+      }
+      e[13] += this._terrainFn(x, z);
     }
 
     _batchBox(x, y, z, w, h, d, material, castShadow = true) {
@@ -452,6 +899,12 @@ window.UrbanFPS = window.UrbanFPS || {};
 
     // Bake a temporary THREE.Group (vehicle etc.) into static batches + ray boxes
     _bakeGroup(group, raycast = true) {
+      const lifting = this._liftOn && !this._noLift;
+      if (lifting) { group.position.y += this._terrainFn(group.position.x, group.position.z); this._noLift = true; }
+      try { this._bakeGroupInner(group, raycast); } finally { if (lifting) this._noLift = false; }
+    }
+
+    _bakeGroupInner(group, raycast) {
       group.updateMatrixWorld(true);
       group.traverse((o) => {
         if (!o.isMesh) return;
@@ -464,6 +917,7 @@ window.UrbanFPS = window.UrbanFPS || {};
     // Ray boxes (custom fast raycasting through spatial grid)
     // =====================================================================
     _addRayAABB(minX, maxX, minY, maxY, minZ, maxZ) {
+      if (this._liftOn && !this._noLift) { const r = this._liftRange(minZ, maxZ); minY += r.lo; maxY += r.hi; }
       const e = { minX, maxX, minY, maxY, minZ, maxZ, inv: null, _rs: 0 };
       this.rayGrid.insert(e);
       return e;
@@ -493,6 +947,7 @@ window.UrbanFPS = window.UrbanFPS || {};
 
     _addRayOBBFromMatrix(worldMatrix) {
       // worldMatrix maps the unit box (-0.5..0.5) to world
+      if (this._liftOn && !this._noLift) { worldMatrix = worldMatrix.clone(); worldMatrix.elements[13] += this._terrainFn(worldMatrix.elements[12], worldMatrix.elements[14]); }
       const inv = worldMatrix.clone().invert();
       const wb = new THREE.Box3(new THREE.Vector3(-0.5, -0.5, -0.5), new THREE.Vector3(0.5, 0.5, 0.5)).applyMatrix4(worldMatrix);
       const e = {
@@ -579,7 +1034,13 @@ window.UrbanFPS = window.UrbanFPS || {};
       let bestSign = 1;
 
       if (dir.y < -1e-6) {
-        const t = -origin.y / dir.y;
+        // 지면: 평평하면 y=0, 노르망디는 지형 높이 (z 에만 의존하므로 몇 번 반복해 교점 근사)
+        let t = -origin.y / dir.y;
+        if (this._terrainFn) {
+          const gf = (x, z) => this._terrainFn(x, z) - this._trenchDepth(x, z);
+          t = (gf(origin.x, origin.z) - origin.y) / dir.y;
+          for (let k = 0; k < 3 && t > 0 && t < bestT; k++) t = (gf(origin.x + dir.x * t, origin.z + dir.z * t) - origin.y) / dir.y;
+        }
         if (t > 0 && t < bestT) {
           bestT = t;
           best = GROUND_ENTRY;
@@ -587,22 +1048,22 @@ window.UrbanFPS = window.UrbanFPS || {};
         }
       }
 
-      let ix = Math.floor((origin.x - GRID_ORIGIN) / GRID_CELL);
-      let iz = Math.floor((origin.z - GRID_ORIGIN) / GRID_CELL);
-      if (ix >= 0 && ix < GRID_N && iz >= 0 && iz < GRID_N) {
+      let ix = Math.floor((origin.x - GRID_OX) / GRID_CELL);
+      let iz = Math.floor((origin.z - GRID_OZ) / GRID_CELL);
+      if (ix >= 0 && ix < GRID_NX && iz >= 0 && iz < GRID_NZ) {
         const stepX = dir.x >= 0 ? 1 : -1;
         const stepZ = dir.z >= 0 ? 1 : -1;
         const adx = Math.abs(dir.x);
         const adz = Math.abs(dir.z);
         const tDeltaX = adx > 1e-9 ? GRID_CELL / adx : Infinity;
         const tDeltaZ = adz > 1e-9 ? GRID_CELL / adz : Infinity;
-        let tMaxX = adx > 1e-9 ? ((GRID_ORIGIN + (ix + (stepX > 0 ? 1 : 0)) * GRID_CELL) - origin.x) / dir.x : Infinity;
-        let tMaxZ = adz > 1e-9 ? ((GRID_ORIGIN + (iz + (stepZ > 0 ? 1 : 0)) * GRID_CELL) - origin.z) / dir.z : Infinity;
+        let tMaxX = adx > 1e-9 ? ((GRID_OX + (ix + (stepX > 0 ? 1 : 0)) * GRID_CELL) - origin.x) / dir.x : Infinity;
+        let tMaxZ = adz > 1e-9 ? ((GRID_OZ + (iz + (stepZ > 0 ? 1 : 0)) * GRID_CELL) - origin.z) / dir.z : Infinity;
         const s = ++this._rayStamp;
         let tEnter = 0;
         const cells = this.rayGrid.cells;
         while (tEnter <= bestT) {
-          const list = cells[ix * GRID_N + iz];
+          const list = cells[ix * GRID_NZ + iz];
           if (list) {
             for (let i = 0; i < list.length; i++) {
               const e = list[i];
@@ -627,7 +1088,7 @@ window.UrbanFPS = window.UrbanFPS || {};
             tMaxZ += tDeltaZ;
             iz += stepZ;
           }
-          if (ix < 0 || ix >= GRID_N || iz < 0 || iz >= GRID_N) break;
+          if (ix < 0 || ix >= GRID_NX || iz < 0 || iz >= GRID_NZ) break;
         }
       }
 
@@ -893,6 +1354,7 @@ window.UrbanFPS = window.UrbanFPS || {};
     // Primitive placement helpers
     // =====================================================================
     _addCollider(minX, maxX, minY, maxY, minZ, maxZ, tag = 'wall') {
+      if (this._liftOn && !this._noLift) { const r = this._liftRange(minZ, maxZ); minY += r.lo; maxY += r.hi; }
       const c = { minX, maxX, minY, maxY, minZ, maxZ, tag };
       this.colliders.push(c);
       // Height-banded grids (6m bands) so tall towers don't slow down street-level checks
@@ -1769,7 +2231,8 @@ window.UrbanFPS = window.UrbanFPS || {};
       if (!this.explosiveDrums) return null;
       for (const d of this.explosiveDrums) {
         if (!d.alive) continue;
-        if (Math.hypot(p.x - d.x, p.z - d.z) < 0.38 + tol && p.y > -0.1 && p.y < 1.15 + tol) return d;
+        const by = this.terrainY(d.x, d.z);
+        if (Math.hypot(p.x - d.x, p.z - d.z) < 0.38 + tol && p.y > by - 0.1 && p.y < by + 1.15 + tol) return d;
       }
       return null;
     }
@@ -3325,13 +3788,134 @@ window.UrbanFPS = window.UrbanFPS || {};
     //   플레이어는 물가(상륙정 앞)에서 시작해 내륙으로 진격
     // =====================================================================
     _buildNormandyMap() {
+      // 지형: 물가(z 112~) 높이 0 → 해변 경사 → z 74 부터 방파제 · 벙커 · 숲 · 마을이 있는 고지대 (높이 NM_H)
+      const NM_H = 4, Z0 = 74, Z1 = 112;
+      this._terrainFn = (x, z) => {
+        if (z <= Z0) return NM_H;
+        if (z >= Z1) return 0;
+        const t = (Z1 - z) / (Z1 - Z0);
+        return NM_H * t * t * (3 - 2 * t);
+      };
+      const snap = {
+        children: this.scene.children.length,
+        walk: this.walkableSurfaces.length,
+        cover: this.coverPoints.length,
+        spawn: this.spawnPoints.length,
+        items: this.itemSpawnSpots.length,
+        m2: this.m2Emplacements.length
+      };
+      this._liftOn = true;
+      try { this._buildNormandyMapInner(); } finally { this._liftOn = false; }
+      this._nmApplyLift(snap);
+      this._nmCutHoles();
+    }
+
+    // 배치(batch) · 충돌 · 사격 판정 외에 직접 만든 것들을 지형 높이로 올림
+    _nmApplyLift(snap) {
+      const L = (x, z) => this._terrainFn(x, z);
+      for (let i = snap.children; i < this.scene.children.length; i++) {
+        const o = this.scene.children[i];
+        if (o === this._nmSandMesh) continue;
+        o.position.y += L(o.position.x, o.position.z);
+      }
+      for (let i = snap.walk; i < this.walkableSurfaces.length; i++) {
+        const s = this.walkableSurfaces[i];
+        const l = L((s.minX + s.maxX) / 2, (s.minZ + s.maxZ) / 2);
+        if (!l) continue;
+        const g = s.getY;
+        s.getY = (x, z) => g(x, z) + l;
+        s.maxTopY += l;
+      }
+      for (const [arr, from] of [[this.coverPoints, snap.cover], [this.spawnPoints, snap.spawn], [this.itemSpawnSpots, snap.items]]) {
+        for (let i = from; i < arr.length; i++) arr[i].y = (arr[i].y || 0) + L(arr[i].x, arr[i].z);
+      }
+      for (let i = snap.m2; i < this.m2Emplacements.length; i++) {
+        const m = this.m2Emplacements[i];
+        m.y += L(m.x, m.z); // 메시 그룹은 위 scene 자식 처리에서 이미 올라감
+      }
+      const spots = [...(this.nmMG42s || []), ...(this.nmForestMGs || []), ...(this.nmVillageMGs || []), ...(this.nmChateauMGs || []), ...(this.nmBaseMGs || [])];
+      if (this.nmBridgeMG) spots.push(this.nmBridgeMG);
+      if (this.nmChurchTower) spots.push(this.nmChurchTower);
+      for (const p of new Set(spots)) p.y = (p.y || 0) + L(p.x, p.z);
+      // 해변 모래판: 경사에 맞춰 정점 높이 조정
+      const m = this._nmSandMesh;
+      if (m) {
+        const pa = m.geometry.attributes.position;
+        for (let i = 0; i < pa.count; i++) pa.setZ(i, L(pa.getX(i) + m.position.x, m.position.z - pa.getY(i)));
+        pa.needsUpdate = true;
+        m.geometry.computeVertexNormals();
+      }
+    }
+
+    // 땅판(풀밭 · 모래)에서 참호 자리를 잘라냄 (프래그먼트 셰이더에서 discard)
+    _nmCutHoles() {
+      const holes = this._nmHoles || [];
+      if (!holes.length) return;
+      // 참호 자리 마스크 텍스처 (1 = 잘라냄). 실제 깊이 함수로 칸마다 판정 → 꺾인 참호도 정확히
+      const ext = Math.max(...holes.map((h) => h.x1)) - Math.min(...holes.map((h) => h.x0));
+      const exz = Math.max(...holes.map((h) => h.z1)) - Math.min(...holes.map((h) => h.z0));
+      const R = Math.max(0.2, Math.ceil(Math.max(ext, exz) / 4000 * 100) / 100);
+      const bx0 = Math.floor(Math.min(...holes.map((h) => h.x0))) - 1;
+      const bx1 = Math.ceil(Math.max(...holes.map((h) => h.x1))) + 1;
+      const bz0 = Math.floor(Math.min(...holes.map((h) => h.z0))) - 1;
+      const bz1 = Math.ceil(Math.max(...holes.map((h) => h.z1))) + 1;
+      const W = Math.ceil((bx1 - bx0) / R / 4) * 4;
+      const Hh = Math.ceil((bz1 - bz0) / R);
+      const data = new Uint8Array(W * Hh);
+      for (const h of holes) {
+        const i0 = Math.max(0, Math.ceil((h.x0 - bx0) / R - 0.5));
+        const i1 = Math.min(W - 1, Math.floor((h.x1 - bx0) / R - 0.5));
+        const j0 = Math.max(0, Math.ceil((h.z0 - bz0) / R - 0.5));
+        const j1 = Math.min(Hh - 1, Math.floor((h.z1 - bz0) / R - 0.5));
+        for (let j = j0; j <= j1; j++) {
+          const z = bz0 + (j + 0.5) * R;
+          for (let i = i0; i <= i1; i++) if (this._recDepth(h, bx0 + (i + 0.5) * R, z) > 0.02) data[j * W + i] = 255;
+        }
+      }
+      const tex = new THREE.DataTexture(data, W, Hh, THREE.LuminanceFormat, THREE.UnsignedByteType);
+      tex.magFilter = tex.minFilter = THREE.NearestFilter;
+      tex.generateMipmaps = false;
+      tex.needsUpdate = true;
+      const box = new THREE.Vector4(bx0, bx0 + W * R, bz0, bz0 + Hh * R);
+      this._nmHoleMask = tex;
+      for (const mesh of [this._nmGrassMesh, this._nmSandMesh]) {
+        if (!mesh) continue;
+        const mat = mesh.material.clone();
+        mat.onBeforeCompile = (sh) => {
+          sh.uniforms.uHoleMask = { value: tex };
+          sh.uniforms.uHoleBox = { value: box };
+          sh.vertexShader = sh.vertexShader
+            .replace('#include <common>', '#include <common>\nvarying vec2 vHoleXZ;')
+            .replace('#include <project_vertex>', '#include <project_vertex>\nvHoleXZ = (modelMatrix * vec4(transformed, 1.0)).xz;');
+          sh.fragmentShader = sh.fragmentShader
+            .replace('#include <common>', '#include <common>\nvarying vec2 vHoleXZ;\nuniform sampler2D uHoleMask;\nuniform vec4 uHoleBox;')
+            .replace('void main() {', `void main() {
+  if (vHoleXZ.x > uHoleBox.x && vHoleXZ.x < uHoleBox.y && vHoleXZ.y > uHoleBox.z && vHoleXZ.y < uHoleBox.w) {
+    vec2 huv = vec2((vHoleXZ.x - uHoleBox.x) / (uHoleBox.y - uHoleBox.x), (vHoleXZ.y - uHoleBox.z) / (uHoleBox.w - uHoleBox.z));
+    if (texture2D(uHoleMask, huv).r > 0.5) discard;
+  }`);
+        };
+        mat.customProgramCacheKey = () => 'nmholes';
+        mesh.material = mat;
+      }
+    }
+
+    _buildNormandyMapInner() {
       this._createNormandyAssets();
-      this._nmRects = []; // 생울타리 · 장애물이 들어가면 안 되는 구역
+      this._nmRects = []; // 생울타리 · 장애물 · 나무가 들어가면 안 되는 구역
       this.supplyDropZones = [
-        { x: -70, z: 90 }, { x: 70, z: 90 },
-        { x: -100, z: 6 }, { x: 100, z: 6 }, { x: 0, z: -28 },
-        { x: -90, z: -60 }, { x: 90, z: -60 }, { x: 0, z: -142 }
+        { x: -70, z: 90 }, { x: 70, z: 90 }, { x: -46, z: 140 }, { x: 46, z: 140 },
+        { x: -100, z: 6 }, { x: 100, z: 6 }, { x: 0, z: -28 }
       ];
+      this.nmForestSpots = [];
+      this.nmMG42s = [];
+      this.nmBoats = [];
+      this._trenches = [];
+      this._nmHoles = [];
+      this._tGrid = null;
+      this._tPaths = [];
+      this.nmTrenchSpots = [];
+      this.nmForestTrenchSpots = this.nmTrenchSpots;
       this._nmGroundSeaBeach();
       this._nmPerimeter();
       this._nmLandingCraft();
@@ -3339,9 +3923,28 @@ window.UrbanFPS = window.UrbanFPS || {};
       this._nmDefenseLine();
       this._nmRoads();
       this._nmVillage();
-      this._nmBocage();
+      this._nmRiver();
+      this._nmChateau();
+      this._nmForest();
+      this._nmBases();
+      this._nmBocage(-486, -650);
+      this._nmBocage(-700, -1180);
+      this._nmMoreCover();
       this._nmBeachObstacles();
+      this._nmFieldDetail();
+      this._nmTrenchVisuals();
       this._nmSpawnPoints();
+      // 전체 지도 지명
+      this.nmRegionLabels = [
+        { x: 0, z: 150, text: '오마하 해변', big: true, color: '#fde68a' },
+        { x: 0, z: 196, text: '영국 해협', color: '#bae6fd' },
+        { x: -200, z: 30, text: '해안 방어선 (WN)', color: '#fecaca' },
+        { x: 200, z: -140, text: '해안 숲', color: '#bbf7d0' },
+        { x: 0, z: -472, text: '생트 마리', big: true },
+        { x: 230, z: -672, text: '강', color: '#bae6fd' },
+        { x: 240, z: -1110, text: '보카주 (생울타리 지대)', color: '#d9f99d' },
+        { x: 0, z: -1345, text: '샤토 (독일군 사령부)', big: true, color: '#fca5a5' }
+      ];
     }
 
     _createNormandyAssets() {
@@ -3442,6 +4045,72 @@ window.UrbanFPS = window.UrbanFPS || {};
         }
       }, 6, 1);
       const M = (o) => new THREE.MeshStandardMaterial(o);
+      // 참호 벽: 가로 판자 · 욋가지(엮은 나뭇가지) · 함석
+      const revetTex = tex(128, 128, (ctx, w, h) => {
+        for (let y = 0; y < h; y += 16) {
+          const v = R() * 26 - 13;
+          ctx.fillStyle = `rgb(${92 + v},${72 + v},${50 + v})`;
+          ctx.fillRect(0, y, w, 16);
+          ctx.fillStyle = 'rgba(20,14,8,0.75)';
+          ctx.fillRect(0, y + 14, w, 2);
+          for (let k = 0; k < 6; k++) { ctx.fillStyle = `rgba(40,28,16,${0.15 + R() * 0.2})`; ctx.fillRect(R() * w, y + 2 + R() * 10, 10 + R() * 30, 1); }
+          ctx.fillStyle = 'rgba(70,60,40,0.35)';
+          ctx.fillRect(0, y, w, 2 + R() * 3);
+        }
+        const gr = ctx.createLinearGradient(0, h, 0, 0);
+        gr.addColorStop(0, 'rgba(48,40,26,0.75)');
+        gr.addColorStop(0.35, 'rgba(48,40,26,0)');
+        ctx.fillStyle = gr;
+        ctx.fillRect(0, 0, w, h);
+      });
+      const wattleTex = tex(128, 128, (ctx, w, h) => {
+        ctx.fillStyle = '#3d3222';
+        ctx.fillRect(0, 0, w, h);
+        for (let y = 0; y < h; y += 7) {
+          for (let x = -16; x < w; x += 16) {
+            const v = R() * 30 - 15;
+            ctx.strokeStyle = `rgb(${110 + v},${92 + v},${64 + v})`;
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+            const up = ((y / 7) + (x / 16)) % 2 ? 2 : -2;
+            ctx.moveTo(x, y + 3 + up);
+            ctx.quadraticCurveTo(x + 8, y + 3 - up, x + 16, y + 3 + up);
+            ctx.stroke();
+          }
+        }
+        for (let x = 0; x < w; x += 16) { ctx.fillStyle = '#4a3a26'; ctx.fillRect(x - 2, 0, 4, h); }
+      });
+      const corrTex = tex(128, 128, (ctx, w, h) => {
+        for (let x = 0; x < w; x += 8) {
+          const gr = ctx.createLinearGradient(x, 0, x + 8, 0);
+          gr.addColorStop(0, '#4b4a44'); gr.addColorStop(0.5, '#7a776c'); gr.addColorStop(1, '#4b4a44');
+          ctx.fillStyle = gr;
+          ctx.fillRect(x, 0, 8, h);
+        }
+        for (let i = 0; i < 40; i++) { ctx.fillStyle = `rgba(${110 + R() * 40},${60 + R() * 20},30,${0.2 + R() * 0.3})`; ctx.beginPath(); ctx.arc(R() * w, R() * h, 2 + R() * 9, 0, 7); ctx.fill(); }
+      });
+      const gravelTex = tex(128, 128, (ctx, w, h) => {
+        ctx.fillStyle = '#5c5748';
+        ctx.fillRect(0, 0, w, h);
+        for (let i = 0; i < 900; i++) { const v = R() * 60 - 30; ctx.fillStyle = `rgb(${96 + v},${90 + v},${76 + v})`; ctx.fillRect(R() * w, R() * h, 1 + R() * 2.5, 1 + R() * 2.5); }
+        for (let i = 0; i < 14; i++) { ctx.fillStyle = 'rgba(40,36,26,0.25)'; ctx.beginPath(); ctx.ellipse(R() * w, R() * h, 6 + R() * 16, 3 + R() * 8, R() * 3, 0, 7); ctx.fill(); }
+      }, 24, 24);
+      const barrierTex = tex(64, 8, (ctx, w, h) => {
+        for (let x = 0; x < w; x += 16) { ctx.fillStyle = (x / 16) % 2 ? '#e8e4da' : '#a8281e'; ctx.fillRect(x, 0, 16, h); }
+      });
+      const camoTex = tex(256, 256, (ctx, w, h) => {
+        ctx.clearRect(0, 0, w, h);
+        for (let i = 0; i < 900; i++) {
+          const c = [[74, 86, 48], [96, 92, 60], [58, 66, 40], [110, 104, 70]][Math.floor(R() * 4)];
+          ctx.fillStyle = `rgba(${c[0]},${c[1]},${c[2]},0.95)`;
+          ctx.beginPath();
+          ctx.ellipse(R() * w, R() * h, 3 + R() * 7, 2 + R() * 4, R() * 3, 0, 7);
+          ctx.fill();
+        }
+        ctx.strokeStyle = 'rgba(50,46,30,0.9)';
+        ctx.lineWidth = 1.5;
+        for (let x = 0; x < w; x += 12) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); ctx.beginPath(); ctx.moveTo(0, x); ctx.lineTo(w, x); ctx.stroke(); }
+      }, 2, 2);
       // 동서 도로용: 같은 그림을 90° 돌린 캔버스 (바퀴 자국이 길 방향으로)
       const rc = document.createElement('canvas');
       rc.width = dirt.image.height;
@@ -3485,6 +4154,24 @@ window.UrbanFPS = window.UrbanFPS || {};
         dune: M({ map: sand, color: 0xd6cdb0, roughness: 1, flatShading: true }),
         duneGrass: M({ color: 0x77804c, roughness: 1, flatShading: true }),
         earth: M({ color: 0x5a5a3a, roughness: 1, flatShading: true }),
+        mud: M({ color: 0x3f3a2a, roughness: 1 }),
+        plank: M({ color: 0x5b4632, roughness: 0.95 }),
+        revet: M({ map: revetTex, roughness: 0.95 }),
+        wattle: M({ map: wattleTex, roughness: 1 }),
+        corr: M({ map: corrTex, roughness: 0.6, metalness: 0.45 }),
+        voidDark: new THREE.MeshBasicMaterial({ color: 0x080706 }),
+        ammoGreen: M({ color: 0x4a5236, roughness: 0.8 }),
+        puddle: M({ color: 0x2c2a22, roughness: 0.08, metalness: 0.35 }),
+        gravel: M({ map: gravelTex, roughness: 1 }),
+        barrier: M({ map: barrierTex, roughness: 0.7 }),
+        barrackWall: M({ map: revetTex, color: 0xb8b0a0, roughness: 0.95 }),
+        roofTar: M({ color: 0x2f302c, roughness: 0.9 }),
+        tankPaint: M({ color: 0x5d6150, roughness: 0.6, metalness: 0.35 }),
+        dishPaint: M({ color: 0x8b8c84, roughness: 0.55, metalness: 0.4, side: THREE.DoubleSide }),
+        redLamp: new THREE.MeshBasicMaterial({ color: 0xff3020 }),
+        gunPaint: M({ color: 0x55583f, roughness: 0.65, metalness: 0.35 }),
+        tire: M({ color: 0x1c1c1a, roughness: 0.9 }),
+        camoNet: M({ map: camoTex, transparent: true, alphaTest: 0.35, side: THREE.DoubleSide, roughness: 1 }),
         ship: M({ color: 0x5d646a, roughness: 0.8, metalness: 0.2 }),
         shipDark: M({ color: 0x41474c, roughness: 0.8, metalness: 0.2 }),
         hay: M({ color: 0xc4a75e, roughness: 1 }),
@@ -3499,40 +4186,47 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.geo.nmCyl = new THREE.CylinderGeometry(1, 1, 1, 12).translate(0, 0.5, 0);
       this.geo.coil = new THREE.TorusGeometry(0.42, 0.02, 4, 10);
       this.geo.sphere = new THREE.SphereGeometry(1, 12, 8);
+      // 레이더 접시 (구의 일부, 오목면이 +z)
+      this.geo.dish = new THREE.SphereGeometry(1, 20, 8, 0, Math.PI * 2, 0, 0.75).rotateX(-Math.PI / 2).translate(0, 0, -0.73);
     }
 
-    _nmBlocked(x0, x1, z0, z1, m = 0) {
-      return this._nmRects.some((r) => x1 + m > r.x0 && x0 - m < r.x1 && z1 + m > r.z0 && z0 - m < r.z1);
+    _nmBlocked(x0, x1, z0, z1, m = 0, noTrench = false) {
+      return this._nmRects.some((r) => (!noTrench || !r.trench) && x1 + m > r.x0 && x0 - m < r.x1 && z1 + m > r.z0 && z0 - m < r.z1);
     }
 
     // ---------------- 땅 · 바다 · 해변 ----------------
     _nmGroundSeaBeach() {
       const A = this.nm;
       const rng = this.rng;
-      const plane = (w, d, x, y, z, mat) => {
-        const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat);
+      const plane = (w, d, x, y, z, mat, segZ = 1) => {
+        const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d, 1, segZ), mat);
         m.rotation.x = -Math.PI / 2;
         m.position.set(x, y, z);
         m.receiveShadow = true;
         this.scene.add(m);
         return m;
       };
-      plane(1600, 1600, 0, 0, 0, A.grass);
-      plane(1600, 170, 0, 0.012, 125, A.sand); // 해변 (z 40 ~ 210)
-      plane(1600, 18, 0, 0.018, 103, A.wetSand); // 물가 젖은 모래
-      plane(1600, 1000, 0, 0.34, 612, A.water); // 바다 (z 112 부터, 발목 깊이)
-      for (const [z, w] of [[112.4, 1.4], [116.5, 0.8], [121, 0.6]]) plane(1600, w, 0, 0.36, z, A.foam); // 밀려오는 파도 거품
+      // 풀밭(z 40 북쪽)과 모래(z 40 남쪽 · 바다 밑까지)를 겹치지 않게 나눔 — 겹치면 먼 곳에서 깊이 정밀도 때문에 풀이 모래 위로 비침
+      this._nmGrassMesh = plane(2400, 2200, 0, 0, -1060, A.grass); // z 40 ~ -2160
+      const sandBig = A.sand.clone(); // 길어진 해변: 모래 무늬가 늘어나지 않게 세로 반복 수를 맞춤
+      sandBig.map = A.sand.map.clone();
+      sandBig.map.repeat.set(90, 18 * 960 / 170);
+      sandBig.map.needsUpdate = true;
+      this._nmSandMesh = plane(2400, 960, 0, 0.012, 520, sandBig, 480); // 해변 (z 40 ~ 1000, 물가 z164 부터는 바다 밑)
+      plane(2400, 18, 0, 0.018, 155, A.wetSand); // 물가 젖은 모래
+      plane(2400, 1000, 0, 0.34, 664, A.water); // 바다 (z 164 부터, 발목 깊이)
+      for (const [z, w] of [[164.4, 1.4], [168.5, 0.8], [173, 0.6]]) plane(2400, w, 0, 0.36, z, A.foam); // 밀려오는 파도 거품
       // 방파제 뒤 모래 언덕 (풀 덮인 낮은 둔덕)
-      for (let x = -this.mapHalfSize - 10; x <= this.mapHalfSize + 10; x += 6 + rng() * 4) {
+      for (let x = -this.nmS - 10; x <= this.nmS + 10; x += 6 + rng() * 4) {
         const z = 49 + rng() * 6;
         this._placeGeo(this.geo.rubble, x, -0.9, z, 5 + rng() * 3, 2.4 + rng() * 1.2, 3.5 + rng() * 2, rng() * 6, rng() < 0.6 ? A.dune : A.duneGrass, false);
         for (let k = 0; k < 3; k++) this._placeGeo(this.geo.rubble, x + (rng() - 0.5) * 6, 0.3, z + (rng() - 0.5) * 3, 0.5, 0.45, 0.5, rng() * 6, A.duneGrass, false);
       }
       // 포탄 구덩이
-      for (let i = 0; i < 46; i++) {
-        const beach = i < 22;
-        const x = (rng() - 0.5) * 300;
-        const z = beach ? 64 + rng() * 44 : -150 + rng() * 160;
+      for (let i = 0; i < 100; i++) {
+        const beach = i < 60;
+        const x = (rng() - 0.5) * 630;
+        const z = beach ? 66 + rng() * 92 : -40 + rng() * 50;
         const r = 1.6 + rng() * 2.4;
         this._placeGeo(this.geo.nmCyl, x, 0.005, z, r, 0.02, r, 0, A.crater, false);
         for (let k = 0; k < 7; k++) {
@@ -3545,19 +4239,24 @@ window.UrbanFPS = window.UrbanFPS || {};
     // ---------------- 맵 외곽: 보이지 않는 벽 · 숲 · 해안 절벽 · 먼 바다 함대 ----------------
     _nmPerimeter() {
       const A = this.nm;
-      const s = this.mapHalfSize;
+      const s = this.nmS;
+      const B = this.bounds;
       const rng = this.rng;
-      for (const [x, z, w, d] of [[0, -s, s * 2, 2.5], [0, s, s * 2, 2.5], [-s, 0, 2.5, s * 2], [s, 0, 2.5, s * 2]]) {
+      const mz = (B.maxZ + B.minZ) / 2;
+      const len = B.maxZ - B.minZ;
+      for (const [x, z, w, d] of [[0, B.minZ, s * 2, 2.5], [0, B.maxZ, s * 2, 2.5], [-s, mz, 2.5, len], [s, mz, 2.5, len]]) {
         this._addCollider(x - w / 2, x + w / 2, 0, 12, z - d / 2, z + d / 2, 'wall');
         this._addRayAABB(x - w / 2, x + w / 2, 0, 12, z - d / 2, z + d / 2);
         this.buildingBlocks2D.push({ x: x - w / 2, z: z - d / 2, w, d, color: '#2f3a28' });
       }
       // 북 · 동 · 서 바깥 숲 (해안 쪽은 바위 절벽)
       for (const side of [0, 2, 3]) {
-        for (let t = -s - 30; t <= s + 30; t += 5 + rng() * 5) {
-          const o = s + 6 + rng() * 40;
-          const x = side === 0 ? t : (side === 2 ? -o : o);
-          const z = side === 0 ? -o : t;
+        const t0 = side === 0 ? -s - 30 : B.minZ - 30;
+        const t1 = side === 0 ? s + 30 : B.maxZ + 30;
+        for (let t = t0; t <= t1; t += 6 + rng() * 6) {
+          const o = 6 + rng() * 40;
+          const x = side === 0 ? t : (side === 2 ? -s - o : s + o);
+          const z = side === 0 ? B.minZ - o : t;
           if (side !== 0 && z > 40) {
             this._placeGeo(this.geo.rubble, x, -2, z, 8 + rng() * 6, 12 + rng() * 10, 8 + rng() * 6, rng() * 6, A.rock, false);
             continue;
@@ -3566,23 +4265,23 @@ window.UrbanFPS = window.UrbanFPS || {};
         }
       }
       // 먼 바다: 함대 실루엣 · 방공 기구
-      for (let i = 0; i < 14; i++) {
-        const x = -420 + i * 62 + (rng() - 0.5) * 30;
-        const z = 260 + rng() * 260;
+      for (let i = 0; i < 18; i++) {
+        const x = -560 + i * 64 + (rng() - 0.5) * 30;
+        const z = 312 + rng() * 260;
         const L = 40 + rng() * 70;
         this._placeGeo(this.geo.unitBox, x, 2.5, z, L, 5, L * 0.13, 0, A.ship, false);
         this._placeGeo(this.geo.unitBox, x - L * 0.05, 7, z, L * 0.3, 5, L * 0.1, 0, A.shipDark, false);
         this._placeGeo(this.geo.unitBox, x - L * 0.05, 11, z, L * 0.1, 4, L * 0.06, 0, A.shipDark, false);
-        if (rng() < 0.6) this._placeGeo(this.geo.unitBox, x + L * 0.3, 5.5, z, L * 0.08, 1.5, L * 0.05, 0, A.shipDark, false); // 포탑
+        if (rng() < 0.6) this._placeGeo(this.geo.unitBox, x + L * 0.3, 5.5, z, L * 0.08, 1.5, L * 0.05, 0, A.shipDark, false);
         if (rng() < 0.5) {
           this._placeGeo(this.geo.sphere, x, 48 + rng() * 15, z, 5, 2.2, 2.2, 0, A.ship, false);
           this._placeGeo(this.geo.unitBox, x, 27, z, 0.15, 44, 0.15, 0, A.wire, false);
         }
       }
       // 상륙정 행렬 (먼 바다에서 오는 중)
-      for (let i = 0; i < 18; i++) {
-        const x = (rng() - 0.5) * 600;
-        const z = 150 + rng() * 120;
+      for (let i = 0; i < 26; i++) {
+        const x = (rng() - 0.5) * 800;
+        const z = 205 + rng() * 120;
         this._placeGeo(this.geo.unitBox, x, 0.8, z, 3.4, 1.8, 10, 0, A.boat, false);
       }
     }
@@ -3602,7 +4301,7 @@ window.UrbanFPS = window.UrbanFPS || {};
     }
 
     // ---------------- 상륙정 (LCVP): 해변에 닿아 앞 램프를 내린 상태 ----------------
-    _nmLCVP(x, z) {
+    _nmLCVP(x, z, closed = false) {
       const A = this.nm;
       const L = 11;
       const W = 3.6;
@@ -3615,17 +4314,47 @@ window.UrbanFPS = window.UrbanFPS || {};
       this._addBox(x, 1.15, z + L / 2, W, 2.3, 0.3, A.boat);
       this._batchBox(x, 2.0, z + L / 2 - 0.9, W - 0.4, 0.5, 1.4, A.boatDark, true); // 조타석
       this._batchBox(x - 0.9, 2.5, z + L / 2 - 0.3, 0.5, 0.5, 0.06, A.steel, true);
-      // 내려진 앞 램프 (걸어 내려갈 수 있음)
-      this._addRamp(x, z - L / 2 - 1.35, W - 0.3, 2.7, 0, 0.5, 'z', 1, A.boat);
+      if (closed) {
+        // 플레이어가 탄 상륙정: 램프가 닫힌 채 시작 → 연출에서 경첩을 축으로 앞으로 쓰러짐
+        const bowZ = z - L / 2;
+        const pivot = new THREE.Group();
+        pivot.position.set(x, 0.5, bowZ);
+        const door = new THREE.Mesh(this.geo.unitBox, A.boat);
+        door.scale.set(W - 0.3, 2.7, 0.2);
+        door.position.set(0, 1.35, 0);
+        door.castShadow = true;
+        door.receiveShadow = true;
+        pivot.add(door);
+        for (const k of [-1, 0, 1]) { // 램프 안쪽 보강대
+          const rib = new THREE.Mesh(this.geo.unitBox, A.boatDark);
+          rib.scale.set(0.12, 2.5, 0.1);
+          rib.position.set(k * 1.0, 1.35, 0.14);
+          pivot.add(rib);
+        }
+        this.scene.add(pivot);
+        const col = this._addCollider(x - W / 2, x + W / 2, 0, 3.2, bowZ - 0.25, bowZ + 0.15, 'wall');
+        const ray = this._addRayAABB(x - W / 2, x + W / 2, 0.5, 3.2, bowZ - 0.25, bowZ + 0.15);
+        // 내려간 뒤 걸어 내려갈 경사면 (보이는 판은 문짝이 대신함)
+        const d = 2.7;
+        const minZ = bowZ - d;
+        const s = { minX: x - (W - 0.3) / 2, maxX: x + (W - 0.3) / 2, minZ, maxZ: bowZ, maxTopY: 0.5, getY: (px, pz) => Math.max(0, Math.min(1, (pz - minZ) / d)) * 0.5 };
+        this.walkableSurfaces.push(s);
+        this.walkGrid.insert(s);
+        this.nmRamp = { pivot, col, ray, bowZ, x, open: 0 };
+      } else {
+        // 내려진 앞 램프 (걸어 내려갈 수 있음)
+        this._addRamp(x, z - L / 2 - 1.35, W - 0.3, 2.7, 0, 0.5, 'z', 1, A.boat);
+      }
       this._nmRects.push({ x0: x - W / 2 - 1, x1: x + W / 2 + 1, z0: z - L / 2 - 3, z1: z + L / 2 + 1 });
+      if (!closed) (this.nmBoats = this.nmBoats || []).push({ x, z });
     }
 
     _nmLandingCraft() {
       const rng = this.rng;
-      const xs = [0, -24, 24, -50, 50, -84, 84, -120, 120, -150, 150];
-      for (const x of xs) this._nmLCVP(x + (x === 0 ? 0 : (rng() - 0.5) * 4), x === 0 ? 124 : 122 + rng() * 8);
+      const xs = [0, -24, 24, -50, 50, -84, 84, -120, 120, -150, 150, -192, 192, -234, 234, -278, 278];
+      for (const x of xs) this._nmLCVP(x + (x === 0 ? 0 : (rng() - 0.5) * 4), x === 0 ? 176 : 174 + rng() * 8, x === 0);
       // 부서져 비스듬히 좌초된 상륙정 (엄폐물)
-      for (const [x, z, r] of [[-36, 104, 0.6], [66, 100, -0.5], [-104, 98, 0.9], [134, 104, -0.3]]) {
+      for (const [x, z, r] of [[-36, 156, 0.6], [66, 152, -0.5], [-104, 150, 0.9], [134, 156, -0.3], [-64, 118, 0.7], [104, 122, -0.4], [18, 136, 0.35], [-212, 148, 0.5], [228, 138, -0.6], [-282, 158, 0.2], [176, 112, 0.8], [-170, 104, -0.4], [296, 96, 0.3]]) {
         this._placeGeoEuler(this.geo.unitBox, x, 0.9, z, 3.6, 1.8, 10, 0, r, 0.35, this.nm.boatDark);
         this._addCollider(x - 3.2, x + 3.2, 0, 1.8, z - 3.2, z + 3.2, 'wall');
         this._addRayAABB(x - 2.8, x + 2.8, 0, 1.8, z - 2.8, z + 2.8);
@@ -3636,7 +4365,12 @@ window.UrbanFPS = window.UrbanFPS || {};
       this._buildDestroyedTank(-58, 82, 0.4);
       this._buildDestroyedTank(96, 78, -0.6);
       this._buildMilitaryTruck(28, 92, 0.25);
-      for (const [x, z] of [[-58, 82], [96, 78], [28, 92]]) this._nmRects.push({ x0: x - 5, x1: x + 5, z0: z - 5, z1: z + 5 });
+      this._buildDestroyedTank(-24, 128, -0.3);
+      this._buildMilitaryTruck(62, 110, -0.5);
+      this._buildDestroyedTank(-204, 90, 0.6);
+      this._buildDestroyedTank(252, 104, -0.2);
+      this._buildMilitaryTruck(-262, 120, 0.4);
+      for (const [x, z] of [[-58, 82], [96, 78], [28, 92], [-24, 128], [62, 110], [-204, 90], [252, 104], [-262, 120]]) this._nmRects.push({ x0: x - 5, x1: x + 5, z0: z - 5, z1: z + 5 });
     }
 
     // ---------------- 해변 장애물: 체코 고슴도치 · 지뢰 말뚝 · 통나무 경사로 ----------------
@@ -3668,11 +4402,201 @@ window.UrbanFPS = window.UrbanFPS || {};
       this._addRayAABB(x - 0.25, x + 0.25, 0, 1.8, z - 1.4, z + 1.1);
     }
 
+    // ---------------- 추가 엄폐물: 해변 · 방어선 뒤 · 마을 거리 · 다리 양쪽 · 샤토 앞 ----------------
+    // 모래 둔덕 (앉으면 몸이 가려지는 낮은 엄폐)
+    _nmBerm(x, z, w, rot = 0, mat = null) {
+      const A = this.nm;
+      const h = 1.15;
+      this._placeGeo(this.geo.rubble, x, 0, z, w / 2, h, 1.0, rot, mat || A.dune, false);
+      const c = Math.abs(Math.cos(rot));
+      const hx = (w / 2) * c + 0.8 * (1 - c);
+      const hz = 0.8 * c + (w / 2) * (1 - c);
+      this._addCollider(x - hx * 0.85, x + hx * 0.85, 0, h - 0.1, z - hz * 0.85, z + hz * 0.85, 'sandbag');
+      this._addRayAABB(x - hx * 0.8, x + hx * 0.8, 0, h - 0.15, z - hz * 0.8, z + hz * 0.8);
+      this.coverPoints.push({ x, y: 0, z, radius: Math.max(hx, hz) + 0.6 });
+    }
+
+    // 벨기에 게이트 (C형 강철 장애물): 서서도 몸을 숨길 수 있는 큰 철골 벽
+    _nmBelgianGate(x, z) {
+      const A = this.nm;
+      const W = 3.2;
+      const H = 2.4;
+      for (const sx of [-1, 1]) this._batchBox(x + sx * W / 2, H / 2, z, 0.16, H, 0.16, A.steel, true);
+      for (const y of [0.15, H / 2, H - 0.1]) this._batchBox(x, y, z, W, 0.14, 0.14, A.steel, true);
+      for (const sx of [-1, 1]) this._placeGeoEuler(this.geo.unitBox, x + sx * W / 4, H / 2, z, 0.1, H * 1.15, 0.1, 0, 0, sx * 0.58, A.steel);
+      // 뒤쪽 버팀대 + 아래에 쌓인 모래
+      for (const sx of [-1, 1]) this._placeGeoEuler(this.geo.unitBox, x + sx * W / 2, H / 2, z - 1.0, 0.12, 0.12, 2.4, 0.75, 0, 0, A.steel);
+      this._placeGeo(this.geo.rubble, x, 0, z + 0.4, W / 2 + 0.3, 0.55, 0.9, 0, A.dune, false);
+      // 철판이 촘촘해 총알을 막는 것으로 처리
+      this._addCollider(x - W / 2 - 0.1, x + W / 2 + 0.1, 0, H, z - 0.25, z + 0.25, 'wall');
+      this._addRayAABB(x - W / 2, x + W / 2, 0, H, z - 0.2, z + 0.2);
+      this.coverPoints.push({ x, y: 0, z, radius: 2.4 });
+    }
+
+    // 무너진 벽 · 돌무더기
+    _nmRubblePile(x, z, w, rot = 0) {
+      const A = this.nm;
+      const rng = this.rng;
+      for (let k = 0; k < 3; k++) this._placeGeo(this.geo.rubble, x + (k - 1) * w * 0.3, 0, z + (rng() - 0.5) * 0.6, w * 0.28, 1.0 + rng() * 0.35, 0.8, rot + k, A.stone || this.mats.rubble, false);
+      const c = Math.abs(Math.cos(rot));
+      const hx = (w / 2) * c + 0.7 * (1 - c);
+      const hz = 0.7 * c + (w / 2) * (1 - c);
+      this._addCollider(x - hx, x + hx, 0, 1.1, z - hz, z + hz, 'sandbag');
+      this._addRayAABB(x - hx * 0.9, x + hx * 0.9, 0, 1.05, z - hz * 0.9, z + hz * 0.9);
+      this.coverPoints.push({ x, y: 0, z, radius: Math.max(hx, hz) + 0.6 });
+    }
+
+    // 좌초된 상륙정 잔해
+    _nmWreckBoat(x, z, r) {
+      this._placeGeoEuler(this.geo.unitBox, x, 0.9, z, 3.6, 1.8, 10, 0, r, 0.35, this.nm.boatDark);
+      this._addCollider(x - 3.2, x + 3.2, 0, 1.8, z - 3.2, z + 3.2, 'wall');
+      this._addRayAABB(x - 2.8, x + 2.8, 0, 1.8, z - 2.8, z + 2.8);
+      this.coverPoints.push({ x, y: 0, z, radius: 4 });
+    }
+
+    // 나무 상자 더미 (크기가 다른 상자 2~5개, 위에 하나 더 얹기도)
+    _nmCratePile(x, z, rng) {
+      const M = this.mats.crate;
+      const n = 2 + Math.floor(rng() * 4);
+      let cx = x - 1.2;
+      for (let i = 0; i < n; i++) {
+        const sz = 0.8 + rng() * 0.5;
+        const px = cx + sz / 2;
+        const pz = z + (rng() - 0.5) * 1.0;
+        this._addBox(px, sz / 2, pz, sz, sz, sz, M, { cover: true, minimap: i === 0, minimapColor: '#926c44' });
+        if (rng() < 0.35) this._addBox(px, sz + 0.35, pz, 0.7, 0.7, 0.7, M, { cover: false });
+        cx += sz + 0.05;
+        if (cx > x + 1.4) break;
+      }
+    }
+
+    _nmMoreCover() {
+      const rng = this.rng;
+      const sp = window.UrbanFPS.PLAYER_SPAWN;
+      const S = this.nmS - 8;
+      const place = (x0, x1, z0, z1, m = 1.2, ignoreRoads = false) => {
+        const hit = this._nmRects.some((r) => (!ignoreRoads || !r.road) && x1 + m > r.x0 && x0 - m < r.x1 && z1 + m > r.z0 && z0 - m < r.z1);
+        if (hit) return false;
+        this._nmRects.push({ x0, x1, z0, z1 });
+        return true;
+      };
+      const tryN = (n, gen) => { let made = 0; for (let t = 0; t < n * 8 && made < n; t++) if (gen()) made++; return made; };
+      const lane = (x, z) => Math.abs(x - sp.x) < 6 && z > sp.z - 30; // 상륙정 바로 앞 진격로
+      // --- 해변 끝 철조망: 해변 전체 폭에 두 줄 (4m 통로가 띄엄띄엄 — 엇갈려 있음) ---
+      this._nmWire(-this.nmS + 1, this.nmS - 1, 77);
+      this._nmWire(-this.nmS + 10, this.nmS - 1, 100);
+      // 해변 양쪽 끝: 남북으로 철조망을 쳐서 옆으로 돌아 나갈 수 없게 (두 겹)
+      for (const sx of [-1, 1]) {
+        this._nmWireNS(sx * (this.nmS - 1.5), 52, 170);
+        this._nmWireNS(sx * (this.nmS - 7), 60, 112);
+      }
+      // --- 해변 나무 상자 더미 · 보급품 더미 ---
+      tryN(34, () => {
+        const x = (rng() * 2 - 1) * S, z = 70 + rng() * 80;
+        if (lane(x, z) || !place(x - 2.2, x + 2.2, z - 1.6, z + 1.6)) return false;
+        this._nmCratePile(x, z, rng);
+        return true;
+      });
+      // --- 해변 (z 68 ~ 158): 모래 둔덕 · 벨기에 게이트 · 모래주머니 · 상륙정 잔해 ---
+      tryN(70, () => {
+        const x = (rng() * 2 - 1) * S, z = 68 + rng() * 88, w = 3.5 + rng() * 2.5;
+        if (lane(x, z) || !place(x - w / 2, x + w / 2, z - 1, z + 1)) return false;
+        this._nmBerm(x, z, w, (rng() - 0.5) * 0.5);
+        return true;
+      });
+      tryN(26, () => {
+        const x = (rng() * 2 - 1) * S, z = 80 + rng() * 70;
+        if (lane(x, z) || !place(x - 1.8, x + 1.8, z - 1.4, z + 0.8)) return false;
+        this._nmBelgianGate(x, z);
+        return true;
+      });
+      tryN(26, () => {
+        const x = (rng() * 2 - 1) * S, z = 68 + rng() * 80;
+        if (lane(x, z) || !place(x - 1.8, x + 1.8, z - 0.6, z + 0.6)) return false;
+        this._buildSandbagBunker(x, z, 0);
+        return true;
+      });
+      tryN(10, () => {
+        const x = (rng() * 2 - 1) * S, z = 92 + rng() * 64;
+        if (lane(x, z) || !place(x - 4, x + 4, z - 5.5, z + 5.5)) return false;
+        this._nmWreckBoat(x, z, (rng() - 0.5) * 1.6);
+        return true;
+      });
+      // --- 방파제 뒤 ~ 숲 가장자리 (z -40 ~ 56): 모래주머니 · 흙더미 ---
+      tryN(30, () => {
+        const x = (rng() * 2 - 1) * S, z = -40 + rng() * 94;
+        if (!place(x - 1.8, x + 1.8, z - 0.6, z + 0.6)) return false;
+        this._buildSandbagBunker(x, z, 0);
+        return true;
+      });
+      tryN(30, () => {
+        const x = (rng() * 2 - 1) * S, z = -40 + rng() * 94, w = 3 + rng() * 2;
+        if (!place(x - w / 2, x + w / 2, z - 1, z + 1)) return false;
+        this._nmBerm(x, z, w, (rng() - 0.5) * 0.8, this.nm.earth);
+        return true;
+      });
+      // --- 마을 거리: 길 가장자리에 번갈아 모래주머니 · 무너진 벽 (가운데 통로는 비움) ---
+      const streetCover = (x, z, alongZ) => {
+        const w = 3.2;
+        const x0 = alongZ ? x - 0.4 : x - w / 2, x1 = alongZ ? x + 0.4 : x + w / 2;
+        const z0 = alongZ ? z - w / 2 : z - 0.4, z1 = alongZ ? z + w / 2 : z + 0.4;
+        if (this._nmRects.some((r) => !r.road && x1 + 0.3 > r.x0 && x0 - 0.3 < r.x1 && z1 + 0.3 > r.z0 && z0 - 0.3 < r.z1)) return;
+        this._nmRects.push({ x0, x1, z0, z1 });
+        if (rng() < 0.55) this._buildSandbagBunker(x, z, alongZ ? Math.PI / 2 : 0);
+        else this._nmRubblePile(x, z, w, alongZ ? Math.PI / 2 : 0);
+      };
+      let side = 1;
+      for (let z = -470; z > -700; z -= 13) { // 중앙 도로 (마을 구간)
+        if ([-515, -585, -655].some((q) => Math.abs(z - q) < 6)) continue;
+        streetCover(side * 2.3, z + (rng() - 0.5) * 3, true);
+        side = -side;
+      }
+      for (const [zs, half] of [[-515, 160], [-585, 205], [-655, 160]]) {
+        side = 1;
+        for (let x = -half + 8; x < half - 8; x += 15) {
+          if ([-75, 0, 75, -150, 150].some((q) => Math.abs(x - q) < 6)) continue;
+          streetCover(x + (rng() - 0.5) * 4, zs + side * 2.0, false);
+          side = -side;
+        }
+      }
+      for (const gx of [-75, 75, -150, 150]) {
+        side = 1;
+        for (let z = -520; z > -655; z -= 14) {
+          if ([-585].some((q) => Math.abs(z - q) < 6)) continue;
+          streetCover(gx + side * 1.8, z, true);
+          side = -side;
+        }
+      }
+      // --- 다리 양쪽 강둑 ---
+      for (const [x, z] of [[-12, -866], [12, -862], [-22, -872], [22, -870], [-8, -852], [9, -846], [-14, -930], [14, -936], [-6, -944], [24, -926]]) {
+        if (place(x - 1.8, x + 1.8, z - 0.6, z + 0.6, 0.5)) this._buildSandbagBunker(x, z, 0);
+      }
+      tryN(8, () => {
+        const x = (rng() * 2 - 1) * 60, z = -862 + rng() * 22, w = 3.5 + rng() * 2;
+        if (!place(x - w / 2, x + w / 2, z - 1, z + 1)) return false;
+        this._nmBerm(x, z, w, (rng() - 0.5) * 0.6, this.nm.earth);
+        return true;
+      });
+      // --- 샤토 앞 (z -1000 ~ -1032): 포탄 구덩이 둔덕 · 모래주머니 ---
+      tryN(14, () => {
+        const x = (rng() * 2 - 1) * 90, z = -1032 + rng() * 34, w = 3.5 + rng() * 2;
+        if (!place(x - w / 2, x + w / 2, z - 1, z + 1)) return false;
+        this._nmBerm(x, z, w, (rng() - 0.5) * 0.6, this.nm.earth);
+        return true;
+      });
+      tryN(8, () => {
+        const x = (rng() * 2 - 1) * 80, z = -1030 + rng() * 30;
+        if (!place(x - 1.8, x + 1.8, z - 0.6, z + 0.6)) return false;
+        this._buildSandbagBunker(x, z, 0);
+        return true;
+      });
+    }
+
     _nmBeachObstacles() {
       const rng = this.rng;
       const sp = window.UrbanFPS.PLAYER_SPAWN;
-      const s = this.mapHalfSize - 6;
-      for (const row of [72, 81, 90, 99, 108]) {
+      const s = this.nmS - 6;
+      for (const row of [70, 79, 88, 97, 106, 115, 124, 133, 142, 151, 160]) {
         for (let x = -s; x <= s; x += 6 + rng() * 6) {
           const px = x + (rng() - 0.5) * 2;
           const pz = row + (rng() - 0.5) * 3;
@@ -3680,22 +4604,10 @@ window.UrbanFPS = window.UrbanFPS || {};
           if (this.supplyDropZones.some((q) => Math.hypot(q.x - px, q.z - pz) < 9)) continue;
           if (this._nmBlocked(px - 1.5, px + 1.5, pz - 1.5, pz + 1.5)) continue;
           const t = rng();
-          if (row >= 99 && t < 0.45) this._nmStake(px, pz);
+          if (row >= 133 && t < 0.45) this._nmStake(px, pz);
           else if (t < 0.85) this._nmHedgehog(px, pz, rng() * 3);
           else this._nmLogRamp(px, pz);
           this._nmRects.push({ x0: px - 1.5, x1: px + 1.5, z0: pz - 1.5, z1: pz + 1.5 });
-        }
-      }
-      // 나무 방파제(그로인): 바다 쪽으로 뻗은 말뚝 줄 — 낮은 엄폐선
-      for (const gx of [-132, -76, -18, 34, 108]) {
-        for (let z = 64; z <= 110; z += 1.1) {
-          if ((Math.round(z) % 11) === 0) continue; // 띄엄띄엄 틈
-          this._placeGeo(this.geo.trunk, gx, 0, z, 0.9, 1.1 + Math.sin(z) * 0.2, 0.9, 0, this.nm.woodGray);
-        }
-        for (let z = 64; z < 110; z += 11) {
-          this._addCollider(gx - 0.3, gx + 0.3, 0, 1.0, z + 0.6, z + 10, 'sandbag');
-          this._addRayAABB(gx - 0.25, gx + 0.25, 0, 1.0, z + 0.6, z + 10);
-          this.coverPoints.push({ x: gx, y: 0, z: z + 5, radius: 1.5 });
         }
       }
     }
@@ -3704,8 +4616,8 @@ window.UrbanFPS = window.UrbanFPS || {};
     _nmSeawall() {
       const A = this.nm;
       const rng = this.rng;
-      const s = this.mapHalfSize;
-      this.nmExits = [-100, -45, 0, 45, 100];
+      const s = this.nmS;
+      this.nmExits = [-250, -180, -100, -45, 0, 45, 100, 180, 250];
       const half = 4.5;
       const edges = [-s];
       for (const g of this.nmExits) edges.push(g - half, g + half);
@@ -3724,8 +4636,15 @@ window.UrbanFPS = window.UrbanFPS || {};
         this._addCollider(a, b, 1.8, 2.8, 59.6, 60.4, 'wall');
         this._nmRects.push({ x0: a, x1: b, z0: 58, z1: 62 });
       }
+      this._nmBarricade(0, 61.4);
+      // 옆 출구들: 철조망 바리케이드로 봉쇄 (스토리에선 끝까지 닫힘 → 가운데 출구 폭파 전엔 해변을 못 벗어남)
+      for (const gx of this.nmExits) if (gx !== 0) this._nmBarricade(gx, 61.4, true);
+      // 해변 끝 MG42 벙커 (방파제 바로 앞, 상륙 해변 전체를 사격)
+      this._nmMGBunker(-14, 65.2);
+      // 방파제를 따라 늘어선 MG42 벙커 (해변 전체를 교차 사격)
+      [[-215, 'WN-60'], [-140, 'WN-66'], [-72, 'WN-69'], [70, 'WN-71'], [140, 'WN-72'], [215, 'WN-74']].forEach(([x, nm]) => this._nmMGBunker(x, 65.2, `MG42 벙커 (${nm})`, false));
       // 자갈 둑 (방파제 앞)
-      for (let x = -s; x <= s; x += 1.4 + rng()) this._placeGeo(this.geo.rubble, x, 0, 62.4 + rng() * 2.4, 0.9 + rng() * 0.6, 0.35, 0.8, rng() * 6, A.shingle, false);
+      for (let x = -s; x <= s; x += 1.4 + rng()) if (!this._nmBlocked(x - 0.6, x + 0.6, 62.4, 65)) this._placeGeo(this.geo.rubble, x, 0, 62.4 + rng() * 2.4, 0.9 + rng() * 0.6, 0.35, 0.8, rng() * 6, A.shingle, false);
       // 출구 양옆 용치 (대전차 콘크리트 피라미드)
       for (const g of this.nmExits) {
         for (const sx of [-1, 1]) {
@@ -3766,7 +4685,9 @@ window.UrbanFPS = window.UrbanFPS || {};
       this._addBox(cx, H + 0.4, cz, w + 0.8, 0.8, d + 0.8, A.concrete, { walkable: true, minimap: true, minimapColor: '#6f6f64' });
       for (let k = 0; k < 7; k++) {
         const a = Math.PI * (0.15 + 0.7 * (k / 6)) + Math.PI; // 뒤쪽 · 옆쪽만
-        this._placeGeo(this.geo.rubble, cx + Math.cos(a) * (w / 2 + 1.2), 0.2, cz + Math.sin(a) * (d / 2 + 1.0) * 0.8, 2.2, 2.4, 2.0, k, A.earth, false);
+        const ox = Math.cos(a) * (w / 2 + 1.2);
+        if (Math.abs(ox) < dw / 2 + 3.6) continue; // 뒤쪽 출입구 앞은 비움 (통과되는 흙더미가 입구를 가리지 않게)
+        this._placeGeo(this.geo.rubble, cx + ox, 0.2, cz + Math.sin(a) * (d / 2 + 1.0) * 0.8, 2.2, 2.4, 2.0, k, A.earth, false);
       }
       this._placeGeo(this.geo.rubble, cx, H + 0.75, cz - 0.5, w * 0.42, 0.7, d * 0.4, 0.5, A.duneGrass, false);
       // 안쪽 기관총 (바다를 향함 — 점령하면 플레이어가 사용 가능)
@@ -3777,6 +4698,139 @@ window.UrbanFPS = window.UrbanFPS || {};
       b.mapColor = '#6f6f64';
       this.buildings.push(b);
       this._nmRects.push({ x0: cx - w / 2 - 3, x1: cx + w / 2 + 3, z0: cz - d / 2 - 3, z1: cz + d / 2 + 2 });
+    }
+
+    // MG42 벙커(카즈메이트): 바다를 향한 넓은 총안구 · 뒤쪽 동편 출입구 · 걸을 수 있는 지붕
+    //  사수는 enemy.js 에서 이 자리(this.nmMG42)에 고정 배치됨
+    _nmMGBunker(cx, cz, name = 'MG42 벙커 (WN-70)', main = true) {
+      const A = this.nm;
+      const w = 9;
+      const d = 6.4;
+      const H = 2.7;
+      const T = 0.9;
+      const wo = { cover: true };
+      const back = cz - d / 2;
+      const front = cz + d / 2;
+      this._addBox(cx, 0.08, cz, w, 0.16, d, A.concreteDark, { collide: false, walkable: true, castShadow: false });
+      this._addBox(cx, H / 2, back + T / 2, w, H, T, A.concrete, wo); // 뒤 벽 (방파제 쪽)
+      this._addBox(cx - w / 2 + T / 2, H / 2, cz, T, H, d - T * 2, A.concrete, wo); // 서쪽 벽
+      // 동쪽 벽: 뒤쪽에 출입구 (폭 1.4m)
+      const dz0 = back + T;
+      const dz1 = dz0 + 1.4;
+      const ex = cx + w / 2 - T / 2;
+      this._addBox(ex, H / 2, (dz1 + front - T) / 2, T, H, front - T - dz1, A.concrete, wo);
+      this._addBox(ex, H - 0.35, (dz0 + dz1) / 2, T, 0.7, dz1 - dz0, A.concrete, wo);
+      // 앞 벽: 넓은 총안구 (폭 70%, 높이 1.05 ~ 1.8m)
+      const fz = front - T / 2;
+      const sill = 1.05;
+      const top = 1.8;
+      this._addBox(cx, sill / 2, fz, w, sill, T, A.concrete, wo);
+      this._addBox(cx, (top + H) / 2, fz, w, H - top, T, A.concrete, wo);
+      const ew = w * 0.7;
+      for (const sx of [-1, 1]) this._addBox(cx + sx * (ew / 2 + (w - ew) / 4), (sill + top) / 2, fz, (w - ew) / 2, top - sill, T, A.concrete, wo);
+      // 총안구 위 차양 + 두꺼운 지붕 (걸을 수 있음)
+      this._batchBox(cx, top + 0.12, front + 0.35, ew + 0.6, 0.24, 0.7, A.concreteDark, true);
+      this._addBox(cx, H + 0.35, cz, w + 0.8, 0.7, d + 0.8, A.concrete, { walkable: true, minimap: true, minimapColor: '#6f6f64' });
+      // 위장 흙더미 · 양옆 모래주머니
+      this._placeGeo(this.geo.rubble, cx - 0.6, H + 0.6, cz - 0.6, w * 0.4, 0.6, d * 0.35, 0.4, A.duneGrass, false);
+      this._placeGeo(this.geo.rubble, cx - w / 2 - 1.2, 0.1, cz, 2.4, 2.0, d * 0.5, 0.3, A.dune, false);
+      for (let k = 0; k < 3; k++) this._batchBox(cx - w / 2 - 0.6, 0.22 + k * 0.38, front + 0.6, 1.4, 0.36, 0.7, this.mats.sandbag, true);
+      // 안쪽: 탄약통 더미 · 예비 총열 상자
+      for (let k = 0; k < 4; k++) this._batchBox(cx - 2.6 + k * 0.32, 0.3, back + T + 0.35, 0.26, 0.28, 0.14, A.steel, true);
+      this._batchBox(cx + 2.4, 0.3, back + T + 0.4, 0.9, 0.3, 0.35, A.wood, true);
+      const spot = { x: cx, y: 0.16, z: front - T - 0.55, yaw: Math.PI, bunker: { cx, cz, w, d } };
+      if (main) this.nmMG42 = spot;
+      (this.nmMG42s = this.nmMG42s || []).push(spot);
+      this.itemSpawnSpots.push({ x: cx + 2.6, y: 0.2, z: back + T + 1.2 });
+      const b = { cx, cz, w, d, floors: 1, floorH: H, roofY: H + 0.7, name, kind: 'bunker' };
+      b.mapColor = '#7a5f5f';
+      b.noDamageDecor = true;
+      this.buildings.push(b);
+      this._nmRects.push({ x0: cx - w / 2 - 3, x1: cx + w / 2 + 3, z0: back - 1, z1: front + 4 });
+    }
+
+    // 가운데 출구를 막은 철조망 바리케이드 (나무 X자 틀 + 감은 철조망) — 스토리에서 방갈로르 폭약으로 폭파
+    _nmBarricade(x, z, side = false) {
+      const A = this.nm;
+      const g = new THREE.Group();
+      const add = (geo, mat, px, py, pz, sx, sy, sz, rx = 0, ry = 0, rz = 0) => {
+        const m = new THREE.Mesh(geo, mat);
+        m.position.set(px, py, pz);
+        m.scale.set(sx, sy, sz);
+        m.rotation.set(rx, ry, rz);
+        m.castShadow = true;
+        g.add(m);
+        return m;
+      };
+      const W = 10;
+      for (const ox of [-3.4, 0, 3.4]) { // 나무 X자 틀 (나이프 레스트)
+        for (const sgn of [-1, 1]) {
+          add(this.geo.unitBox, A.woodGray, x + ox - 1.3, 0.75, z + sgn * 0.45, 0.12, 0.12, 1.9, sgn * 0.9, 0, 0);
+          add(this.geo.unitBox, A.woodGray, x + ox + 1.3, 0.75, z + sgn * 0.45, 0.12, 0.12, 1.9, sgn * 0.9, 0, 0);
+        }
+        add(this.geo.unitBox, A.woodGray, x + ox, 1.3, z, 3.0, 0.12, 0.12);
+      }
+      for (let px = x - W / 2 + 0.3; px < x + W / 2; px += 0.42) { // 철조망 두 줄
+        add(this.geo.coil, A.wire, px, 0.5, z - 0.3, 1.2, 1.2, 1.2, 0, Math.PI / 2, 0);
+        add(this.geo.coil, A.wire, px + 0.2, 1.15, z + 0.2, 1.1, 1.1, 1.1, 0, Math.PI / 2, 0);
+      }
+      const sign = add(this.geo.unitBox, new THREE.MeshStandardMaterial({ color: 0xb59a3a, roughness: 0.8 }), x + 1.8, 1.7, z + 0.75, 0.7, 0.45, 0.04, 0, 0, 0.15); // 지뢰 경고판
+      sign.castShadow = false;
+      this.scene.add(g);
+      const col = this._addCollider(x - W / 2, x + W / 2, 0, 2.2, z - 0.9, z + 0.9, 'wall');
+      const bar = { x, z, group: g, col, open: false };
+      if (side) (this.nmSideBarricades = this.nmSideBarricades || []).push(bar);
+      else this.nmBarricade = bar;
+      this._nmRects.push({ x0: x - W / 2 - 1, x1: x + W / 2 + 1, z0: z - 2, z1: z + 3 });
+    }
+
+    // 바리케이드 제거 (폭파 · 온라인/스토리 외 모드에서는 처음부터 열림)
+    //  centerOnly: 스토리 방갈로르 폭파 — 가운데 출구만 열고 옆 출구는 계속 막아 둠
+    openBarricade(centerOnly = false) {
+      const set = (b, open) => {
+        if (!b || b.open === open) return false;
+        if (b.colY == null) b.colY = [b.col.minY, b.col.maxY];
+        b.open = open;
+        b.group.visible = !open;
+        b.col.minY = open ? -50 : b.colY[0];
+        b.col.maxY = open ? -50 : b.colY[1];
+        return true;
+      };
+      let ch = set(this.nmBarricade, true);
+      if (!centerOnly) for (const b of this.nmSideBarricades || []) ch = set(b, true) || ch;
+      if (ch) this._refreshNavBlocked();
+    }
+
+    resetBarricade() {
+      const set = (b) => {
+        if (!b) return;
+        if (b.colY == null) b.colY = [b.col.minY, b.col.maxY];
+        b.open = false;
+        b.group.visible = true;
+        b.col.minY = b.colY[0];
+        b.col.maxY = b.colY[1];
+      };
+      set(this.nmBarricade);
+      for (const b of this.nmSideBarricades || []) set(b);
+      this._refreshNavBlocked();
+    }
+
+    // 상륙정 램프 내리기 연출 (0 = 닫힘, 1 = 완전히 내려감) — 반환값: 완전히 내려갔는지
+    setLandingRamp(t) {
+      const r = this.nmRamp;
+      if (!r) return true;
+      r.open = Math.max(0, Math.min(1, t));
+      // 처음엔 천천히, 끝에서 쾅 떨어지듯
+      const e = r.open * r.open;
+      r.pivot.rotation.x = -e * (Math.PI / 2 + 0.19); // 끝이 모래(y=0)에 닿는 각도
+      if (r.open >= 0.55) {
+        r.col.minY = r.col.maxY = -50; // 충돌 해제
+        r.ray.minY = r.ray.maxY = -50;
+      } else {
+        r.col.minY = 0; r.col.maxY = 3.2;
+        r.ray.minY = 0.5; r.ray.maxY = 3.2;
+      }
+      return r.open >= 1;
     }
 
     _nmTobruk(x, z) {
@@ -3796,44 +4850,53 @@ window.UrbanFPS = window.UrbanFPS || {};
       this._nmRects.push({ x0: x - 3, x1: x + 3, z0: z - 3, z1: z + 3 });
     }
 
-    // 지그재그 참호 (바다쪽 흙/모래주머니 흉벽 + 뒤쪽 나무 널벽)
+    // 지그재그 참호선 (땅을 판 독일군 참호 · 해변/남쪽을 향함)
     _nmTrench(x0, x1, z, rng) {
-      const A = this.nm;
-      let x = x0;
-      let k = 0;
-      while (x < x1 - 2) {
-        const len = Math.min(5 + rng() * 3, x1 - x);
-        const zz = z + (k % 2 ? 1.4 : -1.4);
-        const cx = x + len / 2;
-        if (k % 4 !== 3 && !this._nmBlocked(x, x + len, zz - 1.5, zz + 2.5)) {
-          this._addBox(cx, 0.5, zz + 1.1, len, 1.0, 0.7, this.mats.sandbag, { cover: true, minimap: true, minimapColor: '#6b5f45' });
-          this._placeGeo(this.geo.rubble, cx, 0.15, zz + 1.9, len * 0.55, 0.6, 0.9, 0, A.earth, false);
-          this._batchBox(cx, 0.35, zz - 1.0, len, 0.7, 0.1, A.wood, false);
-          if (rng() < 0.3) this.itemSpawnSpots.push({ x: cx, y: 0.1, z: zz });
-        }
-        x += len;
-        k++;
-      }
+      this._nmZigLine(x0, x1, z, rng);
     }
 
     // 철조망 지대 (낮은 충돌 · 일정 간격으로 통로)
-    _nmWire(x0, x1, z) {
+    _nmWire(x0, x1, z, gap = 4) {
       const A = this.nm;
       let x = x0;
       while (x < x1) {
         const seg = Math.min(14, x1 - x);
-        if (!this._nmBlocked(x, x + seg, z - 1, z + 1)) {
-          for (let px = x; px < x + seg; px += 0.5) this._placeGeo(this.geo.coil, px, 0.45, z, 1.1, 1.1, 1.1, Math.PI / 2, A.wire, false);
-          for (let px = x; px < x + seg; px += 3) this._placeGeoEuler(this.geo.unitBox, px, 0.5, z, 0.06, 1.1, 0.06, 0, 0, 0.4, A.woodGray, false);
-          this._addCollider(x, x + seg, 0, 0.95, z - 0.45, z + 0.45, 'wall');
+        // 2m 토막마다 막힌 곳만 건너뜀 (예전처럼 14m 통째로 빠지는 빈틈이 생기지 않게)
+        let run = null;
+        const flush = (e) => {
+          if (run === null) return;
+          if (e - run > 0.4) this._addCollider(run, e, 0, 0.95, z - 0.45, z + 0.45, 'wall');
+          run = null;
+        };
+        for (let px = x; px < x + seg - 0.01; px += 2) {
+          const pe = Math.min(px + 2, x + seg);
+          if (this._nmBlocked(px, pe, z - 0.8, z + 0.8)) { flush(px); continue; }
+          if (run === null) run = px;
+          for (let q = px; q < pe; q += 0.5) this._placeGeo(this.geo.coil, q, 0.45, z, 1.1, 1.1, 1.1, Math.PI / 2, A.wire, false);
+          this._placeGeoEuler(this.geo.unitBox, px + 0.5, 0.5, z, 0.06, 1.1, 0.06, 0, 0, 0.4, A.woodGray, false);
         }
-        x += seg + 4; // 4m 통로
+        flush(x + seg);
+        x += seg + gap; // 통로
+      }
+    }
+
+    // 남북 방향 철조망 (빈틈 없음)
+    _nmWireNS(x, z0, z1) {
+      const A = this.nm;
+      let run = null;
+      for (let z = z0; z <= z1; z += 2) {
+        const bl = z >= z1 || this._nmBlocked(x - 0.8, x + 0.8, z, z + 2);
+        if (bl) { if (run !== null && z - run > 0.4) this._addCollider(x - 0.45, x + 0.45, 0, 0.95, run, z, 'wall'); run = null; continue; }
+        if (run === null) run = z;
+        for (let q = z; q < z + 2; q += 0.5) this._placeGeo(this.geo.coil, x, 0.45, q, 1.1, 1.1, 1.1, 0, A.wire, false);
+        this._placeGeoEuler(this.geo.unitBox, x, 0.5, z + 0.5, 0.06, 1.1, 0.06, 0.4, 0, 0, A.woodGray, false);
       }
     }
 
     _nmArtillery(cx, cz) {
       const A = this.nm;
       this._nmBunker(cx, cz, 14, 10, '해안포대');
+      (this.nmBatteries = this.nmBatteries || []).push({ x: cx, z: cz, plant: { x: cx, z: cz + 1.4 } });
       // 총안구 밖으로 튀어나온 긴 포신
       this._placeGeoEuler(this.geo.nmCyl, cx, 1.62, cz + 3.4, 0.22, 7.5, 0.22, Math.PI / 2, 0, 0, A.steel);
       this._placeGeoEuler(this.geo.nmCyl, cx, 1.62, cz + 10.6, 0.28, 0.5, 0.28, Math.PI / 2, 0, 0, A.steel);
@@ -3854,25 +4917,30 @@ window.UrbanFPS = window.UrbanFPS || {};
 
     _nmDefenseLine() {
       const rng = this.rng;
-      const s = this.mapHalfSize;
-      const names = ['WN-61 벙커', 'WN-62 벙커', 'WN-64 벙커', 'WN-65 벙커', 'WN-68 벙커'];
-      [[-120, 26], [-62, 30], [22, 30], [70, 32], [126, 26]].forEach(([x, z], i) => this._nmBunker(x, z, 10, 8, names[i]));
+      const s = this.nmS;
+      const names = ['WN-61 벙커', 'WN-62 벙커', 'WN-64 벙커', 'WN-65 벙커', 'WN-68 벙커', 'WN-58 벙커', 'WN-59 벙커', 'WN-71 벙커', 'WN-73 벙커'];
+      [[-120, 26], [-62, 30], [22, 30], [70, 32], [126, 26], [-282, 28], [-212, 30], [206, 30], [280, 27]].forEach(([x, z], i) => this._nmBunker(x, z, 10, 8, names[i]));
       this._nmArtillery(-146, 6);
       this._nmArtillery(146, 4);
-      for (const [x, z] of [[-88, 42], [-24, 44], [48, 45], [100, 42], [-140, 40], [140, 38]]) this._nmTobruk(x, z);
+      for (const [x, z] of [[-88, 42], [-24, 44], [48, 45], [100, 42], [-140, 40], [140, 38], [-250, 42], [-300, 40], [236, 43], [300, 41], [-176, 44], [176, 42]]) this._nmTobruk(x, z);
       this._nmFlak(-30, 6);
       this._nmFlak(58, 2);
-      // 참호선: 출구 도로는 비워 둠
+      this._nmFlak(-232, 4);
+      this._nmFlak(240, 8);
+      // 참호선 3줄 (z 37 · 14 · -10): 출구 도로는 비워 둠 + 남북 연결 교통호
       const roads = this.nmExits.map((g) => [g - 6, g + 6]);
-      let x = -s + 4;
-      for (const [a, b] of roads) { this._nmTrench(x, a, 37, rng); x = b; }
-      this._nmTrench(x, s - 4, 37, rng);
-      // 철조망 지대 (언덕 앞)
-      x = -s + 4;
-      for (const [a, b] of roads) { this._nmWire(x, a, 47); x = b; }
-      this._nmWire(x, s - 4, 47);
+      const line = (z, fn) => {
+        let x = -s + 4;
+        for (const [a, b] of roads) { fn(x, a, z); x = b; }
+        fn(x, s - 4, z);
+      };
+      for (const z of [37, 14, -10]) line(z, (a, b, zz) => this._nmTrench(a, b, zz, rng));
+      for (const x of [-300, -215, -140, -72, 72, 140, 215, 300]) this._nmTrenchNS(x, -10, 37, rng);
+      // 철조망 지대 (언덕 앞 · 참호 사이)
+      line(47, (a, b, zz) => this._nmWire(a, b, zz));
+      line(25, (a, b, zz) => this._nmWire(a, b, zz));
       // 박격포 진지 · 탄약 상자 · 드럼통
-      for (const [px, pz] of [[-104, 14], [-8, 18], [88, 16], [-50, 12], [118, 10]]) {
+      for (const [px, pz] of [[-104, 14], [-8, 18], [88, 16], [-50, 12], [118, 10], [-260, 14], [-190, 2], [196, 12], [268, 4]]) {
         if (this._nmBlocked(px - 2, px + 2, pz - 2, pz + 2)) continue;
         this._buildSandbagBunker(px, pz, rng() < 0.5 ? 0 : Math.PI / 2);
         this._buildCrateStack(px + 3, pz - 1.5, rng);
@@ -3882,23 +4950,38 @@ window.UrbanFPS = window.UrbanFPS || {};
       this._buildOilDrumCluster(36, 16, 2);
       this._buildMilitaryTruck(-14, -6, Math.PI / 2);
       this._nmRects.push({ x0: -20, x1: -8, z0: -10, z1: -2 });
+      this._buildMilitaryTruck(160, -24, 0.3);
+      this._nmRects.push({ x0: 154, x1: 166, z0: -30, z1: -18 });
     }
 
+    // 남북 방향 교통호 (참호 사이를 잇는 좁은 통로: 양쪽 모래주머니 + 흙더미)
+    _nmTrenchNS(x, z0, z1, rng) {
+      this._nmZigNS(x, z0, z1, rng);
+    }
+
+    // 1인 참호 (낮은 모래주머니 고리)
     // ---------------- 흙길 · 전신주 ----------------
     _nmRoads() {
       const A = this.nm;
-      const s = this.mapHalfSize;
+      const s = this.nmS;
       const road = (x, z, w, d, ns) => {
         this._addBox(x, 0.015, z, w, 0.03, d, ns ? A.dirt : A.dirtEW, { collide: false, raycast: false, castShadow: false, minimap: true, minimapColor: '#6b5a44' });
-        this._nmRects.push({ x0: x - w / 2 - 1, x1: x + w / 2 + 1, z0: z - d / 2, z1: z + d / 2 });
+        this._nmRects.push({ x0: x - w / 2 - 1, x1: x + w / 2 + 1, z0: z - d / 2, z1: z + d / 2, road: true });
       };
-      road(0, (58 - s) / 2, 7, 58 + s, true); // 해변 출구 → 마을 → 북쪽
-      road(0, -60, s * 2, 7, false); // 동서 도로
-      for (const gx of [-100, 100]) road(gx, -1, 5, 118, true); // 양쪽 출구 길
-      for (const gx of [-45, 45]) road(gx, 30, 4, 56, true); // 가운데 출구 오솔길
+      road(0, (58 - 1216) / 2, 7, 58 + 1216, true); // 해변 출구 → 숲 → 마을 → 다리 → 기지들 → 샤토 정문
+      for (const gx of [-100, 100]) road(gx, (58 - 236) / 2, 5, 294, true); // 숲 사이 임도
+      for (const gx of [-45, 45, -180, 180, -250, 250]) road(gx, 29, 4, 58, true); // 해변 출구 오솔길
+      road(0, -575, s * 2, 5, false); // 보카주 농로
+      road(0, -870, s * 2, 5, false); // 기지 연결로
+      // 마을 거리
+      road(0, -370, 420, 7, false);
+      road(0, -300, 330, 6, false);
+      road(0, -440, 330, 6, false);
+      for (const gx of [-75, 75, -150, 150]) road(gx, -370, 6, 150, true);
       // 전신주 (중앙 도로 동쪽)
-      for (let z = 52; z > -s + 6; z -= 18) {
-        if (Math.abs(z + 60) < 8) continue;
+      for (let z = 52; z > -1210; z -= 18) {
+        if ([-300, -370, -440, -575, -870, -748, -1036].some((q) => Math.abs(z - q) < 8) || (z < -650 && z > -695)) continue;
+        if (this._nmBlocked(4.6, 5.8, z - 0.5, z + 0.5)) continue;
         this._addBox(5.2, 3.5, z, 0.22, 7, 0.22, A.woodGray, { collide: true, raycast: true });
         this._batchBox(5.2, 6.6, z, 1.4, 0.12, 0.12, A.woodGray, false);
         this._batchBox(5.2, 6.7, z - 9, 0.03, 0.03, 18, A.wire, false);
@@ -3975,45 +5058,86 @@ window.UrbanFPS = window.UrbanFPS || {};
       this._nmRects.push({ x0: cx - w / 2 - 4, x1: cx + w / 2 + 4, z0: cz - d / 2 - 4, z1: cz + d / 2 + 4 });
     }
 
+    // 들어갈 수 없는 집 (마을을 넓게 채우는 용도: 상자 + 박공지붕 + 창문 · 문)
+    _nmSolidHouse(cx, cz, w, d, floors, mat, roofMat) {
+      const A = this.nm;
+      const h = floors * 3.4;
+      this._addBox(cx, h / 2, cz, w, h, d, mat, { cover: true, minimap: true, minimapColor: '#7e766a' });
+      const alongX = w >= d;
+      const len = (alongX ? w : d) + 0.8;
+      const span = (alongX ? d : w) + 0.8;
+      const H = span * 0.5;
+      this._placeGeo(this.geo.prism, cx, h - 0.05, cz, len, H / 1.5, span / 1.732, alongX ? 0 : Math.PI / 2, roofMat);
+      this._addCollider(cx - w / 2, cx + w / 2, h, h + H * 0.75, cz - d / 2, cz + d / 2, 'wall');
+      for (let f = 0; f < floors; f++) {
+        const y = f * 3.4 + 1.9;
+        for (let t = -w / 2 + 1.8; t < w / 2 - 1; t += 2.8) {
+          this._batchBox(cx + t, y, cz + d / 2 + 0.03, 0.9, 1.2, 0.06, A.window, false);
+          this._batchBox(cx + t, y, cz - d / 2 - 0.03, 0.9, 1.2, 0.06, A.window, false);
+        }
+        for (let t = -d / 2 + 1.8; t < d / 2 - 1; t += 2.8) {
+          this._batchBox(cx + w / 2 + 0.03, y, cz + t, 0.06, 1.2, 0.9, A.window, false);
+          this._batchBox(cx - w / 2 - 0.03, y, cz + t, 0.06, 1.2, 0.9, A.window, false);
+        }
+      }
+      this._batchBox(cx, 1.1, cz + d / 2 + 0.04, 1.2, 2.2, 0.08, A.wood, false);
+      this._batchBox(cx + (alongX ? w / 2 - 1.4 : 0), h + H * 0.75, cz + (alongX ? 0 : d / 2 - 1.4), 0.9, H * 0.9, 0.9, mat, true);
+    }
+
+    // 생트 마리: 중앙 광장(0, -585) 중심의 큰 마을 (가로 거리 3줄 · 세로 거리 5줄 · 성당 · 외곽 농가)
     _nmVillage() {
       const A = this.nm;
       const rng = this.rng;
       const mats = [A.stone, A.stoneLight, A.stoneDark, A.plaster, A.stone];
       const roofs = [A.roof, A.roof, A.roofRed];
       const pick = (a) => a[Math.floor(rng() * a.length)];
-      this._nmChurch(36, -108);
-      // 중앙 도로 양옆 (z -26 ~ -156) — 도로 쪽으로 문
-      for (const side of [-1, 1]) {
-        for (let z = -30; z > -160; z -= 13) {
-          if (Math.abs(z + 60) < 12) continue;
-          const cx = side * 13.5;
-          if (this._nmBlocked(cx - 6, cx + 6, z - 6, z + 6)) continue;
-          if (rng() < 0.12) { this._nmRuin(cx, z, rng); continue; }
-          const floors = rng() < 0.7 ? 2 : 3;
-          this._nmHouse(cx, z, 12, 12, floors, pick(mats), pick(roofs), { sideDoors: true });
-          this._nmRects.push({ x0: cx - 6, x1: cx + 6, z0: z - 6, z1: z + 6 });
+      const VZ = -370;
+      this.nmVillage = { x: 0, z: VZ };
+      // 모래주머니 진지의 MG42 (남쪽 입구 · 광장 · 북쪽 입구, 남쪽을 향함)
+      this.nmVillageMGs = [{ x: 4.5, y: 0, z: -291.4, yaw: Math.PI }, { x: -9.5, y: 0, z: VZ - 15.4, yaw: Math.PI }, { x: 4.5, y: 0, z: -453.4, yaw: Math.PI }];
+      // 광장: 비워 둠
+      this._nmRects.push({ x0: -22, x1: 22, z0: VZ - 22, z1: VZ + 22 });
+      this._nmChurch(40, VZ - 40);
+      this.nmChurchTower = { x: 40, z: VZ - 40 + 15.2, y: 14 };
+      let enter = 0;
+      const lot = (cx, cz, wide) => {
+        if (this._nmBlocked(cx - 6.2, cx + 6.2, cz - 6.2, cz + 6.2)) return;
+        const r = rng();
+        if (r < 0.1) { this._nmRuin(cx, cz, rng); return; }
+        if (r < 0.16) { this._nmRects.push({ x0: cx - 6, x1: cx + 6, z0: cz - 6, z1: cz + 6 }); return; } // 빈 터 (정원)
+        const near = Math.hypot(cx, cz - VZ) < 95;
+        if (near && enter < 46) {
+          enter++;
+          this._nmHouse(cx, cz, 12, 12, rng() < 0.7 ? 2 : 3, pick(mats), pick(roofs), { sideDoors: wide });
+        } else {
+          this._nmSolidHouse(cx, cz, 11, 11, rng() < 0.65 ? 2 : 1 + Math.floor(rng() * 3), pick(mats), pick(roofs));
         }
-      }
-      // 동서 도로 양옆 (|x| 22 ~ 70)
-      for (const side of [-1, 1]) {
-        for (let x = 22; x < 72; x += 13) {
-          for (const hx of [-1, 1]) {
-            const cx = hx * x;
-            const cz = -60 + side * 13.5;
-            if (this._nmBlocked(cx - 6, cx + 6, cz - 6, cz + 6)) continue;
-            if (rng() < 0.12) { this._nmRuin(cx, cz, rng); continue; }
-            this._nmHouse(cx, cz, 12, 12, rng() < 0.75 ? 2 : 3, pick(mats), pick(roofs), {});
-            this._nmRects.push({ x0: cx - 6, x1: cx + 6, z0: cz - 6, z1: cz + 6 });
+        this._nmRects.push({ x0: cx - 6, x1: cx + 6, z0: cz - 6, z1: cz + 6 });
+      };
+      // 중앙 도로 양옆 (z -277 ~ -465)
+      for (const side of [-1, 1]) for (let z = -279; z > -467; z -= 13) lot(side * 13.5, z, true);
+      // 가로 거리 양옆
+      for (const zs of [-300, VZ, -440]) {
+        for (const side of [-1, 1]) {
+          for (let x = 26; x < (zs === VZ ? 205 : 160); x += 13) {
+            for (const hx of [-1, 1]) lot(hx * x, zs + side * 13, false);
           }
         }
       }
-      // 마을 광장 (교차로): 기념비 · 부서진 전차
-      this._addBox(-9, 1.0, -48, 1.6, 2.0, 1.6, A.stoneLight, { cover: true });
-      this._placeGeo(this.geo.nmCyl, -9, 2.0, -48, 0.5, 2.2, 0.5, 0, A.stone);
-      this._buildDestroyedTank(8, -72, 1.2);
-      this._nmRects.push({ x0: 2, x1: 14, z0: -78, z1: -66 });
-      // 외딴 농가 · 헛간
-      for (const [x, z, r] of [[-118, -112, 0], [126, -128, 1], [-132, -24, 1], [120, -22, 0]]) {
+      // 세로 골목 양옆
+      for (const gx of [-150, -75, 75, 150]) {
+        for (const side of [-1, 1]) for (let z = -285; z > -457; z -= 13) lot(gx + side * 12.5, z, false);
+      }
+      // 광장: 기념비 · 분수 · 부서진 전차 · 독일군 바리케이드
+      this._addBox(-9, 1.0, VZ + 10, 1.6, 2.0, 1.6, A.stoneLight, { cover: true });
+      this._placeGeo(this.geo.nmCyl, -9, 2.0, VZ + 10, 0.5, 2.2, 0.5, 0, A.stone);
+      this._addBox(9, 0.35, VZ - 8, 4, 0.7, 4, A.stoneLight, { cover: true });
+      this._buildDestroyedTank(12, VZ + 12, 1.2);
+      for (const [x, z, r] of [[0, -290, 0], [0, -452, 0], [-200, VZ, Math.PI / 2], [200, VZ, Math.PI / 2], [-14, VZ - 14, 0], [14, VZ + 14, 0]]) {
+        this._buildSandbagBunker(x + (r ? 0 : 4.5), z, r);
+      }
+      // 외딴 농가 · 헛간 (마을 바깥)
+      for (const [x, z, r] of [[-250, -325, 0], [262, -405, 1], [-240, -445, 1], [246, -285, 0], [-120, -505, 0], [130, -245, 1]]) {
         if (this._nmBlocked(x - 12, x + 12, z - 12, z + 12)) continue;
         this._nmBarn(x, z, r);
         const hx = x + (r ? -12 : 0);
@@ -4024,22 +5148,578 @@ window.UrbanFPS = window.UrbanFPS || {};
         }
       }
       // 독일군 차량 · 보급품
-      this._buildMilitaryTruck(-60, -46, 0);
-      this._buildMilitaryTruck(70, -74, Math.PI);
-      this._buildCrateStack(-22, -70, rng);
-      this._buildOilDrumCluster(24, -48, 3);
-      for (const [x, z] of [[-60, -46], [70, -74], [-22, -70], [24, -48]]) this._nmRects.push({ x0: x - 5, x1: x + 5, z0: z - 5, z1: z + 5 });
+      for (const [x, z, r] of [[-40, VZ - 2, 0], [60, -435, Math.PI], [-110, -305, 0.4], [118, VZ + 3, 0]]) {
+        if (this._nmBlocked(x - 5, x + 5, z - 5, z + 5)) continue;
+        this._buildMilitaryTruck(x, z, r);
+        this._nmRects.push({ x0: x - 5, x1: x + 5, z0: z - 5, z1: z + 5 });
+      }
+      this._buildCrateStack(-22, VZ - 16, rng);
+      this._buildOilDrumCluster(24, VZ + 18, 3);
+      // 마을 외곽 참호 (남쪽 · 북쪽 진입로)
+      this._nmTrench(-180, -12, -263, rng);
+      this._nmTrench(12, 180, -263, rng);
+      this._nmTrench(-180, -12, -477, rng);
+      this._nmTrench(12, 180, -477, rng);
+      for (let x = -150; x <= 150; x += 50) this.itemSpawnSpots.push({ x: x + 3, y: 0.1, z: VZ + 2 });
+    }
+
+    // 강 (z -880 ~ -904): 건널 수 있는 곳은 가운데 돌다리 · 서쪽 나무다리뿐
+    _nmRiver() {
+      const A = this.nm;
+      const s = this.nmS;
+      const rng = this.rng;
+      const z0 = -684;
+      const z1 = -660;
+      const zc = (z0 + z1) / 2;
+      const river = new THREE.Mesh(new THREE.PlaneGeometry(s * 2 + 120, z1 - z0), new THREE.MeshStandardMaterial({ color: 0x34464c, roughness: 0.25, metalness: 0.3 }));
+      river.rotation.x = -Math.PI / 2;
+      river.position.set(0, 0.03, zc);
+      river.receiveShadow = true;
+      this.scene.add(river);
+      // 둑: 흙 · 바위 · 갈대
+      for (const bz of [z0 - 0.5, z1 + 0.5]) {
+        for (let x = -s; x <= s; x += 2.2 + rng() * 1.5) {
+          this._placeGeo(this.geo.rubble, x, -0.15, bz + (rng() - 0.5), 1.3 + rng(), 0.55, 1.1, rng() * 6, rng() < 0.3 ? A.rock : A.earth, false);
+          if (rng() < 0.4) this._placeGeo(this.geo.crown, x + 0.6, 0.35, bz + (bz < zc ? 1.2 : -1.2), 0.5, 0.6, 0.5, rng() * 6, A.duneGrass, false);
+        }
+      }
+      // 물: 들어갈 수 없음 (다리만 통과) · 총알은 통과
+      const gaps = [[-5.5, 5.5], [-202, -198]];
+      let x = -s;
+      for (const [a, b] of gaps) {
+        this._addCollider(x, a, 0, 1.6, z0, z1, 'wall');
+        x = b;
+      }
+      this._addCollider(x, s, 0, 1.6, z0, z1, 'wall');
+      this.buildingBlocks2D.push({ x: -s, z: z0, w: s * 2, d: z1 - z0, color: '#2c4a5a' });
+      // 돌다리 (폭 10m, 난간 = 엄폐물) — 독일군이 폭약을 설치해 둠
+      this._addBox(0, 0.16, zc, 10, 0.32, 32, A.stoneDark, { collide: false, walkable: true, minimap: true, minimapColor: '#8a8172' });
+      for (const sx of [-1, 1]) this._addBox(sx * 5.2, 0.85, zc, 0.6, 1.1, 32, A.stone, { cover: true });
+      for (let k = -1; k <= 1; k++) this._batchBox(0, -0.6, zc + k * 9, 9, 1.4, 2.2, A.stoneDark, false); // 교각
+      this.nmBridge = { x: 0, z: zc, charges: [{ x: -2.6, z: z1 - 2 }, { x: 2.6, z: zc }, { x: -2.6, z: z0 + 2 }] };
+      // 서쪽 나무 다리 (좁음)
+      this._addBox(-200, 0.18, zc, 3.2, 0.25, 30, A.wood, { collide: false, walkable: true, minimap: true, minimapColor: '#6b4e32' });
+      for (const sx of [-1, 1]) this._addBox(-200 + sx * 1.6, 0.75, zc, 0.15, 0.9, 30, A.woodGray, {});
+      this._nmRects.push({ x0: -s, x1: s, z0: z0 - 6, z1: z1 + 6 });
+      // 북쪽 둑 참호 · 기관총 진지 (다리를 지키는 독일군)
+      this._nmTrench(-120, -10, -692, rng);
+      this._nmTrench(10, 120, -692, rng);
+      this.nmBridgeMG = { x: 9, y: 0, z: -698, yaw: Math.PI };
+      this._buildSandbagBunker(9, -696.6, 0);
+      this._nmRects.push({ x0: 4, x1: 14, z0: -702, z1: -694 });
+    }
+
+    // 내륙 들판의 전투 흔적: 포탄 구덩이(흙 테두리) · 불탄 전차 · 버려진 수레 · 건초더미
+    _nmFieldDetail() {
+      const A = this.nm;
+      const rng = this.rng;
+      const s = this.nmS - 10;
+      const free = (x, z, r) => !this._nmBlocked(x - r, x + r, z - r, z + r);
+      let n = 0;
+      for (let t = 0; t < 900 && n < 140; t++) {
+        const x = (rng() * 2 - 1) * s;
+        const z = -240 - rng() * 960;
+        const r = 1.6 + rng() * 2.4;
+        if (!free(x, z, r + 1)) continue;
+        n++;
+        this._placeGeo(this.geo.nmCyl, x, 0.006, z, r, 0.02, r, 0, A.crater, false);
+        const k = 7 + Math.floor(r * 2);
+        for (let i = 0; i < k; i++) {
+          const a = (i / k) * Math.PI * 2 + rng() * 0.3;
+          this._placeGeo(this.geo.rubble, x + Math.cos(a) * r, 0, z + Math.sin(a) * r, 0.9 + rng() * 0.6, 0.22 + rng() * 0.2, 0.55, -a, rng() < 0.5 ? A.earth : A.mud, false);
+        }
+        this._nmRects.push({ x0: x - r, x1: x + r, z0: z - r, z1: z + r });
+      }
+      // 불탄 전차 · 트럭 (길가)
+      for (const [x, z, rot] of [[14, -560, 0.3], [-12, -800, 2.8], [16, -1010, 0.1], [-200, -580, 1.2], [210, -1060, 2.2]]) {
+        if (!free(x, z, 5)) continue;
+        this._buildDestroyedTank(x, z, 1.1);
+        this._nmRects.push({ x0: x - 5, x1: x + 5, z0: z - 5, z1: z + 5 });
+      }
+      // 건초더미 · 버려진 수레
+      let h = 0;
+      for (let t = 0; t < 600 && h < 50; t++) {
+        const x = (rng() * 2 - 1) * s;
+        const z = -480 - rng() * 700;
+        if (!free(x, z, 2)) continue;
+        h++;
+        if (rng() < 0.8) {
+          this._placeGeoEuler(this.geo.nmCyl, x, 0.75, z, 0.75, 1.3, 0.75, 0, rng() * 3, Math.PI / 2, A.hay);
+          this._addCollider(x - 0.75, x + 0.75, 0, 1.5, z - 0.75, z + 0.75, 'sandbag');
+          this._addRayAABB(x - 0.65, x + 0.65, 0, 1.4, z - 0.65, z + 0.65);
+          this.coverPoints.push({ x, y: 0, z, radius: 1.4 });
+        } else {
+          this._batchBox(x, 0.7, z, 1.6, 0.5, 2.6, A.wood, true);
+          for (const sx of [-1, 1]) this._placeGeoEuler(this.geo.nmCyl, x + sx * 0.9, 0.55, z, 0.55, 0.1, 0.55, 0, 0, Math.PI / 2, A.woodGray);
+          this._batchBox(x, 0.6, z - 2.2, 0.08, 0.08, 1.8, A.wood, false);
+        }
+        this._nmRects.push({ x0: x - 2, x1: x + 2, z0: z - 2, z1: z + 2 });
+      }
+    }
+
+    // ---------------- 독일군 기지 (다리와 샤토 사이) ----------------
+    //  연료 보급창 · 레이더 기지 · 포병 진지: 철조망 울타리 · 감시탑 · 정문 차단기 · 막사 · 차량
+    _nmBases() {
+      const rng = this.rng;
+      this.nmBaseMGs = [];
+      this.nmBases = {};
+      this.nmMapLabels = [];
+      this._nmFuelDepot(-150, -790, rng);
+      this._nmRadarBase(165, -950, rng);
+      this._nmArtyBase(-140, -1085, rng);
+      // 기지 진입로
+      const A = this.nm;
+      const road = (x, z, w, d, ns) => {
+        this._addBox(x, 0.016, z, w, 0.03, d, ns ? A.dirt : A.dirtEW, { collide: false, raycast: false, castShadow: false, minimap: true, minimapColor: '#6b5a44' });
+        this._nmRects.push({ x0: x - w / 2 - 1, x1: x + w / 2 + 1, z0: z - d / 2, z1: z + d / 2, road: true });
+      };
+      road(-75, -748, 150, 5, false);
+      road(-150, -752, 5, 8, true);
+      road(165, -893, 5, 46, true);
+      road(-70, -1036, 140, 5, false);
+      road(-140, -1042, 5, 10, true);
+    }
+
+    // 철조망 울타리 사각 기지 (남쪽 정문 + 옆쪽 개구멍), 감시탑 2개, 정문 기관총 진지
+    _nmCompound(cx, cz, hw, hd, name, rng) {
+      const A = this.nm;
+      const U = this.geo.unitBox;
+      const x0 = cx - hw, x1 = cx + hw, z0 = cz - hd, z1 = cz + hd;
+      // 바닥: 다진 흙 · 자갈
+      this._addBox(cx, 0.012, cz, hw * 2 - 2, 0.024, hd * 2 - 2, A.gravel, { collide: false, raycast: false, castShadow: false, minimap: true, minimapColor: '#5f5a4c' });
+      const fenceSeg = (ax, az, bx, bz) => {
+        const L = Math.hypot(bx - ax, bz - az);
+        if (L < 0.5) return;
+        const ex = bx - ax, ez = bz - az;
+        const yaw = Math.atan2(-ez, ex);
+        for (let t = 0; t <= L + 0.01; t += 3) {
+          const x = ax + ex * t / L, z = az + ez * t / L;
+          this._placeGeo(U, x, 1.15, z, 0.14, 2.3, 0.14, 0, A.woodGray, false);
+          this._placeGeoEuler(U, x, 2.45, z, 0.06, 0.6, 0.06, ez ? 0.5 : 0, 0, ez ? 0 : -0.5, A.woodGray, false); // 바깥으로 꺾인 윗기둥
+        }
+        for (const y of [0.35, 0.8, 1.25, 1.7, 2.15]) this._placeGeo(U, (ax + bx) / 2, y, (az + bz) / 2, L, 0.025, 0.025, yaw, A.wire, false);
+        for (let t = 0; t < L; t += 0.5) {
+          const x = ax + ex * t / L, z = az + ez * t / L;
+          this._placeGeo(this.geo.coil, x, 2.5, z, 0.6, 0.6, 0.6, yaw + Math.PI / 2, A.wire, false);
+        }
+        this._addCollider(Math.min(ax, bx) - 0.12, Math.max(ax, bx) + 0.12, 0, 2.4, Math.min(az, bz) - 0.12, Math.max(az, bz) + 0.12, 'wall');
+        this.buildingBlocks2D.push({ x: Math.min(ax, bx) - 0.3, z: Math.min(az, bz) - 0.3, w: Math.abs(bx - ax) + 0.6, d: Math.abs(bz - az) + 0.6, color: '#3a3a32' });
+      };
+      const gw = 5; // 정문 반폭
+      fenceSeg(x0, z1, cx - gw, z1);
+      fenceSeg(cx + gw, z1, x1, z1);
+      fenceSeg(x0, z0, x1, z0);
+      // 옆쪽 울타리: 포격으로 뚫린 개구멍 (측면 침투로)
+      const bw = 3.2;
+      const bz = cz + (rng() - 0.5) * hd;
+      fenceSeg(x0, z0, x0, bz - bw);
+      fenceSeg(x0, bz + bw, x0, z1);
+      fenceSeg(x1, z0, x1, z1);
+      this._placeGeo(this.geo.rubble, x0 - 1.5, 0, bz, 2.6, 0.7, 3.6, 0.4, A.earth, false);
+      this._placeGeoEuler(U, x0 - 0.8, 0.5, bz + 1.2, 0.14, 2.3, 0.14, 1.1, 0, 0.3, A.woodGray, false); // 쓰러진 기둥
+      // 정문: 기둥 · 차단기 · 초소
+      for (const sx of [-1, 1]) this._addBox(cx + sx * (gw + 0.3), 1.4, z1, 0.6, 2.8, 0.6, A.stoneDark, { cover: true });
+      this._placeGeo(U, cx - 1.2, 1.05, z1 + 0.6, 7.6, 0.14, 0.14, 0, A.barrier, true);
+      this._batchBox(cx - gw + 0.1, 0.55, z1 + 0.6, 0.4, 1.1, 0.4, A.woodGray, true);
+      this._addBox(cx + gw + 3.2, 1.3, z1 - 2.5, 2.4, 2.6, 2.4, A.wood, { cover: true, minimap: true, minimapColor: '#6b4e32' }); // 초소
+      this._placeGeo(this.geo.prism, cx + gw + 3.2, 2.6, z1 - 2.5, 2.9, 0.5, 1.7, 0, A.roof);
+      this._batchBox(cx + gw + 3.2, 1.6, z1 - 1.28, 1.0, 0.6, 0.06, A.window, false);
+      // 정문 옆 기관총 진지 (남쪽을 향함)
+      const mx = cx - gw - 6;
+      const mz = z1 + 3.2;
+      this._buildSandbagBunker(mx, mz + 1.4, 0);
+      this._buildSandbagBunker(mx - 2.3, mz, Math.PI / 2);
+      const mgSpot = { x: mx, y: 0, z: mz, yaw: Math.PI };
+      this.nmBaseMGs.push(mgSpot);
+      // 감시탑 (북서 · 북동 모서리)
+      for (const [tx, tz] of [[x0 + 3.5, z0 + 3.5], [x1 - 3.5, z1 - 3.5]]) this._nmWatchTower(tx, tz);
+      this._nmRects.push({ x0: x0 - 3, x1: x1 + 3, z0: z0 - 3, z1: z1 + 7 });
+      (this.nmMapLabels = this.nmMapLabels || []).push({ x: cx, z: cz, text: name });
+      return { x: cx, z: cz, hw, hd, gate: { x: cx, z: z1 }, breach: { x: x0, z: bz }, mg: mgSpot, towers: [[x0 + 3.5, z0 + 3.5], [x1 - 3.5, z1 - 3.5]], x0, x1, z0, z1 };
+    }
+
+    _nmWatchTower(x, z) {
+      const A = this.nm;
+      const U = this.geo.unitBox;
+      const H = 6.2;
+      for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+        this._placeGeoEuler(U, x + sx * 1.35, H / 2, z + sz * 1.35, 0.22, H + 0.2, 0.22, sz * 0.05, 0, -sx * 0.05, A.wood, true);
+        this._addCollider(x + sx * 1.45 - 0.15, x + sx * 1.45 + 0.15, 0, H, z + sz * 1.45 - 0.15, z + sz * 1.45 + 0.15, 'wall');
+      }
+      for (const y of [1.6, 3.8]) {
+        this._placeGeoEuler(U, x, y, z - 1.4, 3.1, 0.1, 0.1, 0, 0, 0.6, A.woodGray, false);
+        this._placeGeoEuler(U, x, y, z + 1.4, 3.1, 0.1, 0.1, 0, 0, -0.6, A.woodGray, false);
+        this._placeGeoEuler(U, x - 1.4, y, z, 0.1, 0.1, 3.1, 0.6, 0, 0, A.woodGray, false);
+        this._placeGeoEuler(U, x + 1.4, y, z, 0.1, 0.1, 3.1, -0.6, 0, 0, A.woodGray, false);
+      }
+      this._batchBox(x, H, z, 3.6, 0.16, 3.6, A.plank, true);
+      for (const [sx, sz, w, d] of [[0, -1, 3.6, 0.08], [0, 1, 3.6, 0.08], [-1, 0, 0.08, 3.6], [1, 0, 0.08, 3.6]]) this._batchBox(x + sx * 1.76, H + 0.55, z + sz * 1.76, w, 1.0, d, A.wood, true);
+      for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) this._batchBox(x + sx * 1.7, H + 1.4, z + sz * 1.7, 0.12, 2.6, 0.12, A.wood, false);
+      this._placeGeo(this.geo.spire, x, H + 2.6, z, 3.1, 1.1, 3.1, Math.PI / 4, A.roof);
+      this._placeGeo(this.geo.nmCyl, x + 1.2, H + 1.3, z + 1.2, 0.22, 0.3, 0.22, 0, A.steel); // 탐조등
+      // 사다리
+      for (const o of [-0.25, 0.25]) this._batchBox(x + o, H / 2, z + 1.6, 0.06, H, 0.06, A.woodGray, false);
+      for (let y = 0.3; y < H; y += 0.4) this._batchBox(x, y, z + 1.6, 0.5, 0.05, 0.05, A.woodGray, false);
+    }
+
+    // 나무 막사 (긴 단층 · 들어갈 수 있음)
+    _nmBarracks(cx, cz, w, d) {
+      const A = this.nm;
+      const b = this._nmHouse(cx, cz, w, d, 1, A.barrackWall, A.roofTar, { sideDoors: true, minimapColor: '#5f5446', mapColor: '#6b5f4c' });
+      // 기초 · 굴뚝 연통 · 창문 덧문
+      this._batchBox(cx, 0.15, cz, w + 0.4, 0.3, d + 0.4, A.concreteDark, false);
+      return b;
+    }
+
+    _nmFuelDepot(cx, cz, rng) {
+      const A = this.nm;
+      const C = this._nmCompound(cx, cz, 46, 32, '연료 보급창', rng);
+      // 대형 연료 탱크 3기 (흙 방벽으로 둘러쌈)
+      const tanks = [];
+      for (const [ox, oz] of [[-26, -14], [-8, -16], [10, -14]]) {
+        const x = cx + ox, z = cz + oz;
+        const r = 3.6;
+        this._placeGeo(this.geo.nmCyl, x, 0, z, r, 6.4, r, 0, A.tankPaint);
+        this._placeGeo(this.geo.nmCyl, x, 6.4, z, r * 0.85, 0.5, r * 0.85, 0, A.tankPaint);
+        this._placeGeo(this.geo.nmCyl, x, 0, z, r + 0.15, 0.5, r + 0.15, 0, A.concreteDark);
+        for (const y of [1.6, 3.2, 4.8]) this._placeGeo(this.geo.nmCyl, x, y, z, r + 0.04, 0.08, r + 0.04, 0, A.rust, false);
+        for (let y = 0.4; y < 6.4; y += 0.45) this._batchBox(x + r + 0.12, y, z, 0.05, 0.05, 0.5, A.steel, false); // 사다리
+        this._batchBox(x, 1.0, z + r + 0.6, 0.3, 0.3, 1.2, A.steel, false); // 밸브 배관
+        this._batchBox(x, 0.55, z + r + 1.2, 0.5, 0.5, 0.5, A.steel, false);
+        this._addCollider(x - r, x + r, 0, 6.6, z - r, z + r, 'wall');
+        this._addRayAABB(x - r * 0.85, x + r * 0.85, 0, 6.6, z - r * 0.85, z + r * 0.85);
+        this.buildingBlocks2D.push({ x: x - r, z: z - r, w: r * 2, d: r * 2, color: '#5d6150', round: true });
+        // 흙 방벽 (앞쪽은 낮게 열림)
+        for (let k = 0; k < 10; k++) {
+          const a = (k / 10) * Math.PI * 2;
+          if (Math.abs(a - Math.PI / 2) < 0.45) continue;
+          this._placeGeo(this.geo.rubble, x + Math.cos(a) * (r + 2.4), 0, z + Math.sin(a) * (r + 2.4), 2.6, 0.9, 1.4, -a + Math.PI / 2, A.earth, false);
+        }
+        tanks.push({ x, z, r, plant: { x, z: z + r + 0.9 } });
+      }
+      // 드럼통 야적장 · 펌프장 · 연료 트럭 · 막사 · 대공포
+      for (let i = 0; i < 6; i++) this._buildOilDrumCluster(cx + 22 + (i % 3) * 5, cz - 18 + Math.floor(i / 3) * 5, 3 + (i % 2));
+      this._buildMilitaryTruck(cx + 4, cz + 8, Math.PI / 2);
+      this._buildMilitaryTruck(cx - 18, cz + 10, Math.PI / 2 + 0.1);
+      this._nmBarracks(cx + 30, cz + 14, 18, 8);
+      this._nmBarracks(cx - 32, cz + 16, 14, 8);
+      this._nmFlak(cx + 38, cz - 24);
+      for (const [x, z] of [[cx - 4, cz + 2], [cx + 14, cz + 2], [cx - 22, cz + 1]]) this._buildCrateStack(x, z, rng);
+      // 펌프장 (작은 콘크리트 건물 + 배관)
+      this._addBox(cx + 30, 1.4, cz - 26, 6, 2.8, 4, A.concrete, { cover: true, minimap: true, minimapColor: '#6f6f64' });
+      this._batchBox(cx + 4, 0.5, cz - 22.5, 50, 0.22, 0.22, A.rust, false);
+      for (const x of [-26, -8, 10]) this._batchBox(cx + x, 0.5, cz - 20, 0.22, 0.22, 5, A.rust, false);
+      this.nmBases.fuel = { ...C, tanks };
+    }
+
+    _nmRadarBase(cx, cz, rng) {
+      const A = this.nm;
+      const U = this.geo.unitBox;
+      const C = this._nmCompound(cx, cz, 40, 34, '레이더 기지', rng);
+      // 대형 레이더 접시 (회전 받침대 위)
+      const rx = cx - 14, rz = cz - 8;
+      this._addBox(rx, 0.5, rz, 5, 1.0, 5, A.concrete, { cover: true });
+      this._placeGeo(this.geo.nmCyl, rx, 1.0, rz, 1.0, 3.4, 1.0, 0, A.steel);
+      const dish = new THREE.Mesh(this.geo.dish, A.dishPaint);
+      dish.scale.set(4.2, 4.2, 4.2);
+      dish.position.set(rx, 6.2, rz);
+      dish.rotation.set(-0.35, 0.4, 0);
+      dish.castShadow = true;
+      this.scene.add(dish);
+      this._placeGeoEuler(U, rx, 6.0, rz + 0.9, 0.12, 0.12, 3.4, -0.35, 0.4, 0, A.steel, false);
+      this._addCollider(rx - 2.5, rx + 2.5, 0, 4.5, rz - 2.5, rz + 2.5, 'wall');
+      this.buildingBlocks2D.push({ x: rx - 4, z: rz - 4, w: 8, d: 8, color: '#7a7a70', round: true });
+      // 무전탑 (격자 철탑 28m)
+      const mx = cx + 20, mz = cz - 20;
+      const MH = 28;
+      for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+        this._placeGeoEuler(U, mx + sx * 0.9, MH / 2, mz + sz * 0.9, 0.12, MH, 0.12, sz * 0.045, 0, -sx * 0.045, A.steel, false);
+      }
+      for (let y = 1.5; y < MH; y += 2.4) {
+        const w = 2.2 * (1 - y / MH * 0.75);
+        this._batchBox(mx, y, mz - w / 2, w, 0.06, 0.06, A.steel, false);
+        this._batchBox(mx, y, mz + w / 2, w, 0.06, 0.06, A.steel, false);
+        this._batchBox(mx - w / 2, y, mz, 0.06, 0.06, w, A.steel, false);
+        this._batchBox(mx + w / 2, y, mz, 0.06, 0.06, w, A.steel, false);
+      }
+      this._batchBox(mx, MH + 1.5, mz, 0.08, 3, 0.08, A.steel, false);
+      this._placeGeo(this.geo.nmCyl, mx, MH + 2.9, mz, 0.18, 0.18, 0.18, 0, A.redLamp, false);
+      this._addCollider(mx - 1.2, mx + 1.2, 0, 3, mz - 1.2, mz + 1.2, 'wall');
+      for (const [sx, sz] of [[-1, 0], [1, 0], [0, 1]]) this._placeGeoEuler(U, mx + sx * 7, MH * 0.35, mz + sz * 7, 0.02, MH * 0.8, 0.02, sz * 0.38, 0, -sx * 0.38, A.wire, false); // 지지 와이어
+      // 무전 장비 발전기 (폭파 목표)
+      const gx = mx - 4, gz = mz + 5;
+      this._addBox(gx, 0.9, gz, 3.2, 1.8, 2.0, A.steel, { cover: true });
+      this._batchBox(gx + 1.1, 2.2, gz, 0.25, 1.0, 0.25, A.rust, false);
+      this._batchBox(gx, 1.0, gz + 1.04, 2.4, 1.2, 0.06, A.window, false);
+      // 지휘 벙커 (문서) · 막사 · 차량
+      this._nmBunker(cx + 6, cz + 12, 12, 9, '레이더 지휘 벙커');
+      this._nmBarracks(cx - 22, cz + 18, 16, 8);
+      this._nmBarracks(cx + 26, cz + 12, 8, 14);
+      this._buildMilitaryTruck(cx - 4, cz - 22, 0);
+      this._buildCrateStack(cx - 30, cz - 2, rng);
+      this._buildCrateStack(cx + 2, cz - 6, rng);
+      this._buildOilDrumCluster(cx + 30, cz - 4, 3);
+      this._nmFlak(cx - 30, cz - 24);
+      this.nmBases.radar = { ...C, dish: { x: rx, z: rz }, gen: { x: gx, z: gz, plant: { x: gx, z: gz + 1.6 } }, docs: { x: cx + 6, z: cz + 12.2 } };
+    }
+
+    _nmArtyBase(cx, cz, rng) {
+      const A = this.nm;
+      const U = this.geo.unitBox;
+      const C = this._nmCompound(cx, cz, 48, 30, '포병 진지', rng);
+      const guns = [];
+      for (const [ox, oz] of [[-30, -6], [-10, -10], [10, -6], [30, -10]]) {
+        const x = cx + ox, z = cz + oz;
+        // 원형 모래주머니 포좌 (남쪽 입구)
+        for (let k = 0; k < 14; k++) {
+          const a = (k / 14) * Math.PI * 2;
+          if (Math.abs(a - Math.PI / 2) < 0.32) continue;
+          const px = x + Math.cos(a) * 5.2, pz = z + Math.sin(a) * 5.2;
+          this._placeGeo(U, px, 0.5, pz, 2.4, 1.0, 0.8, -a + Math.PI / 2, this.mats.sandbag);
+          this._placeGeo(U, px, 1.15, pz, 2.1, 0.3, 0.7, -a + Math.PI / 2 + 0.1, this.mats.sandbag, false);
+        }
+        for (let k = 0; k < 12; k++) {
+          const a = (k / 12) * Math.PI * 2;
+          if (Math.abs(a - Math.PI / 2) < 0.4) continue;
+          this._addCollider(x + Math.cos(a) * 5.2 - 0.9, x + Math.cos(a) * 5.2 + 0.9, 0, 1.2, z + Math.sin(a) * 5.2 - 0.9, z + Math.sin(a) * 5.2 + 0.9, 'sandbag');
+          this._addRayAABB(x + Math.cos(a) * 5.2 - 0.7, x + Math.cos(a) * 5.2 + 0.7, 0, 1.2, z + Math.sin(a) * 5.2 - 0.7, z + Math.sin(a) * 5.2 + 0.7);
+        }
+        const grp = this._nmHowitzer(x, z, (rng() - 0.5) * 0.3);
+        this._buildCrateStack(x + 3, z - 3, rng);
+        this.coverPoints.push({ x: x + 3.8, y: 0, z, radius: 1.6 }, { x: x - 3.8, y: 0, z, radius: 1.6 });
+        guns.push({ x, z, plant: { x, z: z - 1.4 }, group: grp });
+        this.buildingBlocks2D.push({ x: x - 5.6, z: z - 5.6, w: 11.2, d: 11.2, color: '#6b5f45', round: true });
+      }
+      // 위장망 (기둥 + 반투명 그물)
+      for (const ox of [-20, 20]) {
+        const x = cx + ox, z = cz - 8;
+        for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) this._batchBox(x + sx * 7, 1.6, z + sz * 5, 0.12, 3.2, 0.12, A.woodGray, false);
+        const net = new THREE.Mesh(new THREE.PlaneGeometry(15, 11, 6, 4), A.camoNet);
+        const pa = net.geometry.attributes.position;
+        for (let i = 0; i < pa.count; i++) pa.setZ(i, -Math.abs(Math.sin(pa.getX(i) * 0.6) * Math.cos(pa.getY(i) * 0.5)) * 0.5);
+        net.rotation.x = -Math.PI / 2;
+        net.position.set(x, 3.3, z);
+        this.scene.add(net);
+      }
+      // 탄약고 (흙을 덮은 반지하 벙커) · 관측소 · 막사 · 트럭 · 견인 트랙터
+      this._addBox(cx, 1.2, cz + 12, 10, 2.4, 6, A.concrete, { cover: true, minimap: true, minimapColor: '#6f6f64' });
+      this._placeGeo(this.geo.rubble, cx, 1.8, cz + 12, 7, 1.4, 4.5, 0, A.duneGrass, false);
+      this._batchBox(cx, 1.0, cz + 15.05, 1.6, 2.0, 0.1, A.voidDark, false);
+      this._nmBarracks(cx - 34, cz + 16, 14, 8);
+      this._nmBarracks(cx + 34, cz + 16, 14, 8);
+      this._buildMilitaryTruck(cx + 16, cz + 14, Math.PI / 2);
+      this._buildMilitaryTruck(cx - 16, cz + 14, Math.PI / 2);
+      for (let i = 0; i < 4; i++) this._buildCrateStack(cx - 6 + i * 4, cz + 4, rng);
+      this.nmBases.arty = { ...C, guns };
+    }
+
+    // 견인식 곡사포 (방패 · 바퀴 · 들린 포신 · 가랑이 포가)
+    _nmHowitzer(x, z, yaw) {
+      const A = this.nm;
+      const U = this.geo.unitBox;
+      const g = new THREE.Group();
+      const add = (geo, mat, px, py, pz, sx, sy, sz, rx = 0, ry = 0, rz = 0) => {
+        const m = new THREE.Mesh(geo, mat);
+        m.position.set(px, py, pz);
+        m.scale.set(sx, sy, sz);
+        m.rotation.set(rx, ry, rz);
+        m.castShadow = true;
+        g.add(m);
+      };
+      const P = A.gunPaint;
+      add(U, P, 0, 1.15, 0.2, 1.1, 0.6, 1.6);
+      add(this.geo.nmCyl, P, 0, 1.35, 0.6, 0.14, 4.2, 0.14, Math.PI / 2 - 0.42, 0, 0);
+      add(this.geo.nmCyl, P, 0, 1.35, 0.6, 0.2, 1.4, 0.2, Math.PI / 2 - 0.42, 0, 0);
+      add(U, P, 0, 1.25, 1.1, 2.4, 1.3, 0.06, -0.12, 0, 0);
+      for (const sx of [-1, 1]) {
+        add(this.geo.nmCyl, A.tire, sx * 1.05, 0.62, 0.4, 0.62, 0.22, 0.62, 0, 0, Math.PI / 2);
+        add(this.geo.nmCyl, P, sx * 1.05, 0.62, 0.4, 0.3, 0.24, 0.3, 0, 0, Math.PI / 2);
+        add(U, P, sx * 0.7, 0.35, -1.8, 0.16, 0.16, 3.6, 0, sx * 0.22, 0);
+      }
+      add(U, P, 0, 0.3, -3.6, 1.8, 0.1, 0.4);
+      g.position.set(x, 0, z);
+      g.rotation.y = yaw;
+      this.scene.add(g);
+      this._addCollider(x - 1.6, x + 1.6, 0, 1.8, z - 1.6, z + 1.6, 'wall');
+      this._addRayAABB(x - 1.3, x + 1.3, 0.3, 1.8, z - 1.3, z + 1.3);
+      return g;
+    }
+
+    // 샤토 (독일군 사령부): 돌담으로 둘러싼 저택 · 정문은 폭약으로 폭파
+    _nmChateau() {
+      const A = this.nm;
+      const rng = this.rng;
+      const cz = -1270;
+      const X = 70;
+      const zs = -1215; // 남쪽 담 (정문)
+      const zn = -1325;
+      const H = 3.4;
+      const T = 0.8;
+      const wall = (x0, x1, z0, z1) => this._addBox((x0 + x1) / 2, H / 2, (z0 + z1) / 2, x1 - x0, H, z1 - z0, A.stoneDark, { cover: true, minimap: true, minimapColor: '#6f6a5e' });
+      wall(-X, -4, zs - T / 2, zs + T / 2);
+      wall(4, X, zs - T / 2, zs + T / 2);
+      wall(-X, X, zn - T / 2, zn + T / 2);
+      wall(-X - T / 2, -X + T / 2, zn, zs);
+      wall(X - T / 2, X + T / 2, zn, zs);
+      for (const sx of [-1, 1]) { // 정문 기둥
+        this._addBox(sx * 4.6, 2.4, zs, 1.4, 4.8, 1.4, A.stoneLight, { cover: true });
+      }
+      // 정문 (나무 문짝 두 장): 폭파 전까지 막힘
+      const g = new THREE.Group();
+      for (const sx of [-1, 1]) {
+        const door = new THREE.Mesh(this.geo.unitBox, A.wood);
+        door.scale.set(3.8, 3.6, 0.25);
+        door.position.set(sx * 1.95, 1.8, zs);
+        door.castShadow = true;
+        g.add(door);
+        for (const y of [0.8, 2.8]) {
+          const band = new THREE.Mesh(this.geo.unitBox, A.steel);
+          band.scale.set(3.6, 0.14, 0.3);
+          band.position.set(sx * 1.95, y, zs);
+          g.add(band);
+        }
+      }
+      this.scene.add(g);
+      const col = this._addCollider(-4, 4, 0, 3.6, zs - 0.3, zs + 0.3, 'wall');
+      const ray = this._addRayAABB(-4, 4, 0, 3.6, zs - 0.3, zs + 0.3);
+      this.nmGate = { x: 0, z: zs, group: g, col, ray, open: false };
+      // 본관 (3층 · 들어갈 수 있음) + 양쪽 둥근 탑
+      const hq = this._nmHouse(0, -1290, 36, 16, 3, A.stoneLight, A.roof, { name: '샤토 (독일군 사령부)', kind: 'chateau', sideDoors: true, mapColor: '#9b8f78' });
+      for (const sx of [-1, 1]) {
+        this._addBox(sx * 19.5, 7, -1290 + 8, 5, 14, 5, A.stoneLight, { cover: true, minimap: true, minimapColor: '#9b8f78' });
+        this._placeGeo(this.geo.spire, sx * 19.5, 14, -1290 + 8, 3.8, 6, 3.8, Math.PI / 4, A.roof);
+      }
+      // 마구간 · 차고 · 분수 · 차량 · 기관총 진지
+      this._nmHouse(-48, -1248, 16, 10, 1, A.stone, A.roofRed, { sideDoors: true });
+      this._nmHouse(48, -1248, 16, 10, 1, A.stone, A.roofRed, { sideDoors: true });
+      this._addBox(0, 0.4, -1250, 6, 0.8, 6, A.stoneLight, { cover: true });
+      this._placeGeo(this.geo.nmCyl, 0, 0.8, -1250, 0.6, 1.6, 0.6, 0, A.stone);
+      this._buildMilitaryTruck(-22, -1262, 0);
+      this._buildMilitaryTruck(26, -1236, Math.PI);
+      this._buildSandbagBunker(-14, -1228, 0);
+      this._buildSandbagBunker(16, -1230, 0);
+      this.nmChateauMGs = [{ x: -14, y: 0, z: -1229.4, yaw: Math.PI }, { x: 16, y: 0, z: -1231.4, yaw: Math.PI }];
+      this._nmFlak(-50, -1300);
+      this._nmFlak(52, -1306);
+      // 안뜰 깃대 (빈 깃대 — 점령하면 성조기를 올림)
+      this._addBox(0, 0.3, -1266, 2.2, 0.6, 2.2, A.stoneLight, { cover: true });
+      this._addBox(0, 6, -1266, 0.16, 12, 0.16, A.steel, { cover: false });
+      this._batchBox(0, 12.1, -1266, 0.3, 0.2, 0.3, A.steel, false);
+      this.nmChateau = { gate: { x: 0, z: zs }, courtyard: { x: 0, z: -1242 }, hq: { x: 0, z: -1290 }, hqBuilding: hq, flag: { x: 0, z: -1266, top: 12 } };
+      this._nmRects.push({ x0: -X - 4, x1: X + 4, z0: zn - 4, z1: zs + 4 });
+      // 바깥: 참호 · 철조망 · 토브룩
+      this._nmTrench(-90, -8, -1196, rng);
+      this._nmTrench(8, 90, -1196, rng);
+      this._nmWire(-110, -8, -1186);
+      this._nmWire(8, 110, -1186);
+      this._nmTobruk(-40, -1204);
+      this._nmTobruk(40, -1204);
+      for (const [x, z] of [[-30, -1270], [30, -1270], [-50, -1310], [50, -1280]]) this.itemSpawnSpots.push({ x, y: 0.1, z });
+    }
+
+    // 문 폭파 (샤토 정문)
+    openGate() {
+      const g = this.nmGate;
+      if (!g || g.open) return;
+      if (g.colY == null) g.colY = [g.col.minY, g.col.maxY, g.ray.minY, g.ray.maxY];
+      g.open = true;
+      g.group.visible = false;
+      g.col.minY = g.col.maxY = -50;
+      g.ray.minY = g.ray.maxY = -50;
+      this._refreshNavBlocked();
+    }
+
+    resetGate() {
+      const g = this.nmGate;
+      if (!g) return;
+      if (g.colY == null) g.colY = [g.col.minY, g.col.maxY, g.ray.minY, g.ray.maxY];
+      g.open = false;
+      g.group.visible = true;
+      g.col.minY = g.colY[0]; g.col.maxY = g.colY[1];
+      g.ray.minY = g.colY[2]; g.ray.maxY = g.colY[3];
+      this._refreshNavBlocked();
+    }
+
+    // 숲: 해안 방어선 뒤 (z -42 ~ -298) 빽빽한 숲 · 샤토 주변 (z -925 ~ -1290) 성긴 숲
+    _nmForest() {
+      const A = this.nm;
+      const rng = this.rng;
+      const s = this.nmS;
+      // 숲 속 기관총 둥지 (중앙 도로를 내려다봄) — enemy.js 에서 MG42 사수 고정 배치
+      this.nmForestMGs = [{ x: -13, y: 0, z: -122, yaw: Math.PI }, { x: -34, y: 0, z: -160, yaw: Math.PI }, { x: 14, y: 0, z: -196, yaw: Math.PI }];
+      for (const m of this.nmForestMGs) {
+        this._buildSandbagBunker(m.x, m.z + 1.4, 0);
+        this._nmRects.push({ x0: m.x - 7, x1: m.x + 7, z0: m.z - 5, z1: m.z + 9 });
+      }
+      // 숲 속 빈터: 독일군 야영지 · 추락한 글라이더 · 탄약 집적소
+      const clearings = [[-180, -100, 20], [150, -165, 22], [-62, -205, 14], [220, -78, 18], [48, -92, 14], [-250, -190, 18], [270, -205, 16]];
+      clearings.forEach(([cx, cz, r], i) => {
+        this._nmRects.push({ x0: cx - r, x1: cx + r, z0: cz - r, z1: cz + r });
+        if (i % 3 === 0) {
+          this._buildSandbagBunker(cx, cz + 5, 0);
+          this._buildCrateStack(cx + 4, cz - 3, rng);
+          this._buildMilitaryTruck(cx - 7, cz - 2, rng() * 3);
+        } else if (i % 3 === 1) {
+          this._placeGeoEuler(this.geo.unitBox, cx, 1.1, cz, 2.4, 2.2, 16, 0.08, rng() * 3, 0.12, A.woodGray);
+          this._placeGeoEuler(this.geo.unitBox, cx + 3, 0.5, cz + 1, 11, 0.25, 2.6, 0, 0.3, -0.2, A.woodGray);
+          this._addCollider(cx - 4, cx + 4, 0, 2.2, cz - 4, cz + 4, 'wall');
+          this._addRayAABB(cx - 3.5, cx + 3.5, 0, 2.2, cz - 3.5, cz + 3.5);
+          this.coverPoints.push({ x: cx, y: 0, z: cz, radius: 4 });
+        } else {
+          this._buildCrateStack(cx, cz, rng);
+          this._buildOilDrumCluster(cx + 5, cz + 3, 3);
+        }
+        this.nmForestSpots.push({ x: cx, z: cz });
+        this.spawnPoints.push({ x: cx + 3, y: 0, z: cz + 6, isRooftop: false });
+        this.itemSpawnSpots.push({ x: cx - 3, y: 0.1, z: cz + 2 });
+      });
+      // 숲 가장자리 참호 (해안 쪽 · 내륙 쪽)
+      this._nmTrench(-s + 6, s - 6, -46, rng);
+      // 땅을 파서 만든 참호선
+      this._nmForestTrenches(rng);
+      // 1인 참호 · 쓰러진 통나무
+      for (let i = 0; i < 46; i++) {
+        const x = (rng() - 0.5) * (s * 2 - 20);
+        const z = -60 - rng() * 160;
+        if (this._nmBlocked(x - 3, x + 3, z - 3, z + 3)) continue;
+        if (i % 3 === 0) {
+          this._placeGeoEuler(this.geo.trunk, x, 0.35, z, 1.6, 6 + rng() * 3, 1.6, Math.PI / 2, rng() * 3, 0, this.mats.trunk);
+          this._addCollider(x - 1.6, x + 1.6, 0, 0.7, z - 1.6, z + 1.6, 'sandbag');
+          this.coverPoints.push({ x, y: 0, z, radius: 2 });
+          this._nmRects.push({ x0: x - 3, x1: x + 3, z0: z - 3, z1: z + 3 });
+        } else {
+          this._nmFoxhole(x, z);
+          if (i % 2) this.nmForestSpots.push({ x, z });
+        }
+      }
+      // 나무 (빽빽한 숲 · 샤토 주변 성긴 숲)
+      const plant = (z0, z1, step, avoidRoads) => {
+        for (let z = z0; z > z1; z -= step) {
+          for (let x = -s + 3; x < s - 3; x += step) {
+            const px = x + (rng() - 0.5) * step * 0.9;
+            const pz = z + (rng() - 0.5) * step * 0.9;
+            if (this._nmBlocked(px - 1.2, px + 1.2, pz - 1.2, pz + 1.2)) continue;
+            this._nmTree(px, pz, rng, true);
+            if (rng() < 0.35) this._placeGeo(this.geo.crown, px + (rng() - 0.5) * 5, 0.4, pz + (rng() - 0.5) * 5, 1.1 + rng() * 0.6, 0.7, 1.1, rng() * 6, A.leaves[Math.floor(rng() * A.leaves.length)], false);
+          }
+        }
+      };
+      plant(-50, -232, 7.5);
+      plant(-1160, -1505, 13); // 샤토 주변 성긴 숲
+      plant(-236, -248, 9); // 마을 남쪽 가로수 띠
     }
 
     // ---------------- 보카주: 생울타리로 나뉜 들판 · 과수원 · 글라이더 잔해 ----------------
-    _nmBocage() {
+    _nmBocage(zTop, zBot) {
       const A = this.nm;
       const rng = this.rng;
-      const s = this.mapHalfSize;
+      const s = this.nmS;
       const H = 2.5;
       const T = 1.6;
-      const XS = [-s + 4, -128, -92, -58, -24, 24, 58, 92, 128, s - 4];
-      const ZS = [12, -22, -60, -96, -130, -s + 4];
+      const XS = [-s + 4, -266, -208, -150, -92, -34, 34, 92, 150, 208, 266, s - 4];
+      const ZS = [];
+      const nz = Math.round((zTop - zBot) / 42);
+      for (let k = 0; k <= nz; k++) ZS.push(zTop - ((zTop - zBot) * k) / nz);
       const hedgeRun = (x0, z0, x1, z1) => {
         // 4m 조각으로 나눠 막힌 곳은 비우고, 이어지는 조각끼리 하나의 상자로 합침
         const alongX = z0 === z1;
@@ -4134,44 +5814,60 @@ window.UrbanFPS = window.UrbanFPS || {};
     }
 
     _nmSpawnPoints() {
-      const s = this.mapHalfSize;
-      for (let z = 50; z > -s + 8; z -= 14) {
+      const s = this.nmS;
+      for (let z = 50; z > -1210; z -= 14) {
+        if (z < -650 && z > -695) continue;
         this.spawnPoints.push({ x: z % 28 === 0 ? 2.5 : -2.5, y: 0, z, isRooftop: false });
-        this.itemSpawnSpots.push({ x: 4.5, y: 0.1, z: z - 7 });
+        if (z % 42 === 8) this.itemSpawnSpots.push({ x: 4.5, y: 0.1, z: z - 7 });
       }
-      for (let x = -s + 10; x < s - 8; x += 14) this.spawnPoints.push({ x, y: 0, z: -60 + (Math.round(x) % 2 ? 2 : -2), isRooftop: false });
-      for (const gx of [-100, 100, -45, 45]) for (let z = 44; z > -50; z -= 16) this.spawnPoints.push({ x: gx + 1.5, y: 0, z, isRooftop: false });
+      for (const gx of [-100, 100, -45, 45, -180, 180, -250, 250]) for (let z = 44; z > -10; z -= 16) this.spawnPoints.push({ x: gx + 1.5, y: 0, z, isRooftop: false });
       // 참호 뒤 · 언덕 뒤
       for (let x = -s + 12; x < s - 10; x += 18) this.spawnPoints.push({ x, y: 0, z: 31, isRooftop: false });
       // 해변 물품 (장애물 사이)
-      for (let x = -140; x <= 140; x += 28) this.itemSpawnSpots.push({ x: x + 3, y: 0.1, z: 86 });
+      for (let x = -300; x <= 300; x += 28) this.itemSpawnSpots.push({ x: x + 3, y: 0.1, z: 86 });
+      for (let x = -290; x <= 290; x += 36) this.itemSpawnSpots.push({ x: x + 3, y: 0.1, z: 138 });
+      for (let x = -280; x <= 280; x += 40) this.itemSpawnSpots.push({ x: x + 3, y: 0.1, z: -30 });
     }
 
     // =====================================================================
     // Navigation grid + BFS flow field (enemies route around buildings)
     // =====================================================================
+    // 문 · 철조망처럼 열리고 닫히는 장애물이 바뀐 뒤 길찾기 격자의 막힌 칸만 다시 계산
+    _refreshNavBlocked() {
+      const old = this.nav;
+      if (!old) return;
+      this._buildNavGrid();
+      old.blocked.set(this.nav.blocked);
+      this.nav = old;
+    }
+
     _buildNavGrid() {
       const cell = 1.5;
-      const origin = -this.mapHalfSize;
-      const N = Math.ceil((this.mapHalfSize * 2) / cell);
-      const blocked = new Uint8Array(N * N);
+      const B = this.bounds;
+      const ox = B.minX;
+      const oz = B.minZ;
+      const N = Math.ceil((B.maxX - B.minX) / cell); // 가로 칸 수 (행 길이)
+      const H = Math.ceil((B.maxZ - B.minZ) / cell); // 세로 칸 수
+      const blocked = new Uint8Array(N * H);
       const inflate = 0.42;
       for (const c of this.colliders) {
-        if (c.maxY <= 0.4 || c.minY >= 1.7) continue;
-        let i0 = Math.ceil((c.minX - inflate - origin) / cell - 0.5);
-        let i1 = Math.floor((c.maxX + inflate - origin) / cell - 0.5);
-        let j0 = Math.ceil((c.minZ - inflate - origin) / cell - 0.5);
-        let j1 = Math.floor((c.maxZ + inflate - origin) / cell - 0.5);
+        // 지형 높이 기준으로 사람 키 높이대(0.4 ~ 1.7m)를 막는 것만 장애물
+        const base = this._terrainFn ? this._terrainFn((c.minX + c.maxX) / 2, (c.minZ + c.maxZ) / 2) : 0;
+        if (c.maxY <= base + 0.4 || c.minY >= base + 1.7) continue;
+        let i0 = Math.ceil((c.minX - inflate - ox) / cell - 0.5);
+        let i1 = Math.floor((c.maxX + inflate - ox) / cell - 0.5);
+        let j0 = Math.ceil((c.minZ - inflate - oz) / cell - 0.5);
+        let j1 = Math.floor((c.maxZ + inflate - oz) / cell - 0.5);
         i0 = Math.max(0, i0); j0 = Math.max(0, j0);
-        i1 = Math.min(N - 1, i1); j1 = Math.min(N - 1, j1);
+        i1 = Math.min(N - 1, i1); j1 = Math.min(H - 1, j1);
         for (let j = j0; j <= j1; j++) {
           for (let i = i0; i <= i1; i++) blocked[j * N + i] = 1;
         }
       }
       this.nav = {
-        cell, origin, N, blocked,
-        dist: new Uint16Array(N * N).fill(65535),
-        queue: new Int32Array(N * N),
+        cell, ox, oz, N, H, blocked,
+        dist: new Uint16Array(N * H).fill(65535),
+        queue: new Int32Array(N * H),
         ready: false
       };
     }
@@ -4180,13 +5876,13 @@ window.UrbanFPS = window.UrbanFPS || {};
     computeFlowField(tx, tz, field = null) {
       const nav = this.nav;
       if (!nav) return;
-      const { N, cell, origin, blocked, queue } = nav;
+      const { N, H, cell, ox, oz, blocked, queue } = nav;
       const dist = field || nav.dist;
       dist.fill(65535);
-      let si = Math.floor((tx - origin) / cell);
-      let sj = Math.floor((tz - origin) / cell);
+      let si = Math.floor((tx - ox) / cell);
+      let sj = Math.floor((tz - oz) / cell);
       si = Math.max(0, Math.min(N - 1, si));
-      sj = Math.max(0, Math.min(N - 1, sj));
+      sj = Math.max(0, Math.min(H - 1, sj));
       let head = 0;
       let tail = 0;
       const start = sj * N + si;
@@ -4198,7 +5894,7 @@ window.UrbanFPS = window.UrbanFPS || {};
           for (let di = -2; di <= 2; di++) {
             const i = si + di;
             const j = sj + dj;
-            if (i < 0 || j < 0 || i >= N || j >= N) continue;
+            if (i < 0 || j < 0 || i >= N || j >= H) continue;
             const k = j * N + i;
             if (!blocked[k] && dist[k] === 65535) {
               dist[k] = 1;
@@ -4210,12 +5906,13 @@ window.UrbanFPS = window.UrbanFPS || {};
       while (head < tail) {
         const c = queue[head++];
         const nd = dist[c] + 1;
+        if (nd >= 65535) continue;
         const ci = c % N;
         const cj = (c - ci) / N;
         if (ci > 0) { const k = c - 1; if (!blocked[k] && dist[k] === 65535) { dist[k] = nd; queue[tail++] = k; } }
         if (ci < N - 1) { const k = c + 1; if (!blocked[k] && dist[k] === 65535) { dist[k] = nd; queue[tail++] = k; } }
         if (cj > 0) { const k = c - N; if (!blocked[k] && dist[k] === 65535) { dist[k] = nd; queue[tail++] = k; } }
-        if (cj < N - 1) { const k = c + N; if (!blocked[k] && dist[k] === 65535) { dist[k] = nd; queue[tail++] = k; } }
+        if (cj < H - 1) { const k = c + N; if (!blocked[k] && dist[k] === 65535) { dist[k] = nd; queue[tail++] = k; } }
       }
       if (!field) nav.ready = true;
     }
@@ -4224,10 +5921,10 @@ window.UrbanFPS = window.UrbanFPS || {};
     findEscapeCell(x, z, maxR = 12) {
       const nav = this.nav;
       if (!nav) return null;
-      const { N, cell, origin, blocked, dist } = nav;
-      const ci = Math.floor((x - origin) / cell);
-      const cj = Math.floor((z - origin) / cell);
-      const here = (ci >= 0 && cj >= 0 && ci < N && cj < N) ? dist[cj * N + ci] : 65535;
+      const { N, H, cell, ox, oz, blocked, dist } = nav;
+      const ci = Math.floor((x - ox) / cell);
+      const cj = Math.floor((z - oz) / cell);
+      const here = (ci >= 0 && cj >= 0 && ci < N && cj < H) ? dist[cj * N + ci] : 65535;
       const maxRing = Math.ceil(maxR / cell);
       let best = null;
       let bestScore = Infinity;
@@ -4237,7 +5934,7 @@ window.UrbanFPS = window.UrbanFPS || {};
             if (Math.max(Math.abs(di), Math.abs(dj)) !== r) continue;
             const i = ci + di;
             const j = cj + dj;
-            if (i < 1 || j < 1 || i >= N - 1 || j >= N - 1) continue;
+            if (i < 1 || j < 1 || i >= N - 1 || j >= H - 1) continue;
             const k = j * N + i;
             if (blocked[k]) continue;
             if (nav.ready && dist[k] >= 65535) continue;
@@ -4249,7 +5946,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         }
         if (best && r >= 2) break;
       }
-      return best ? { x: origin + (best.i + 0.5) * cell, z: origin + (best.j + 0.5) * cell } : null;
+      return best ? { x: ox + (best.i + 0.5) * cell, z: oz + (best.j + 0.5) * cell } : null;
     }
 
     // =====================================================================
@@ -4266,12 +5963,12 @@ window.UrbanFPS = window.UrbanFPS || {};
       // 지상 높이를 가로막는 구조물이면 내비 격자 칸을 막음 (겹친 구조물은 개수로 관리)
       const nav = this.nav;
       if (collide && nav && maxY > 0.4 && minY < 1.7) {
-        if (!nav.dyn) { nav.dyn = new Uint8Array(nav.N * nav.N); nav.staticBlocked = nav.blocked.slice(); }
+        if (!nav.dyn) { nav.dyn = new Uint8Array(nav.N * nav.H); nav.staticBlocked = nav.blocked.slice(); }
         const inflate = 0.42;
-        const i0 = Math.max(0, Math.ceil((minX - inflate - nav.origin) / nav.cell - 0.5));
-        const i1 = Math.min(nav.N - 1, Math.floor((maxX + inflate - nav.origin) / nav.cell - 0.5));
-        const j0 = Math.max(0, Math.ceil((minZ - inflate - nav.origin) / nav.cell - 0.5));
-        const j1 = Math.min(nav.N - 1, Math.floor((maxZ + inflate - nav.origin) / nav.cell - 0.5));
+        const i0 = Math.max(0, Math.ceil((minX - inflate - nav.ox) / nav.cell - 0.5));
+        const i1 = Math.min(nav.N - 1, Math.floor((maxX + inflate - nav.ox) / nav.cell - 0.5));
+        const j0 = Math.max(0, Math.ceil((minZ - inflate - nav.oz) / nav.cell - 0.5));
+        const j1 = Math.min(nav.H - 1, Math.floor((maxZ + inflate - nav.oz) / nav.cell - 0.5));
         for (let j = j0; j <= j1; j++) {
           for (let i = i0; i <= i1; i++) {
             const k = j * nav.N + i;
@@ -4342,9 +6039,9 @@ window.UrbanFPS = window.UrbanFPS || {};
     isNavFree(x, z) {
       const nav = this.nav;
       if (!nav) return true;
-      const i = Math.floor((x - nav.origin) / nav.cell);
-      const j = Math.floor((z - nav.origin) / nav.cell);
-      if (i < 0 || j < 0 || i >= nav.N || j >= nav.N) return false;
+      const i = Math.floor((x - nav.ox) / nav.cell);
+      const j = Math.floor((z - nav.oz) / nav.cell);
+      if (i < 0 || j < 0 || i >= nav.N || j >= nav.H) return false;
       return !nav.blocked[j * nav.N + i];
     }
 
@@ -4356,11 +6053,11 @@ window.UrbanFPS = window.UrbanFPS || {};
     getFlowDirection(x, z, field = null) {
       const nav = this.nav;
       if (!nav || (!field && !nav.ready)) return null;
-      const { N, cell, origin, blocked } = nav;
+      const { N, H, cell, ox, oz, blocked } = nav;
       const dist = field || nav.dist;
-      const i = Math.floor((x - origin) / cell);
-      const j = Math.floor((z - origin) / cell);
-      if (i < 1 || j < 1 || i >= N - 1 || j >= N - 1) return null;
+      const i = Math.floor((x - ox) / cell);
+      const j = Math.floor((z - oz) / cell);
+      if (i < 1 || j < 1 || i >= N - 1 || j >= H - 1) return null;
       const here = dist[j * N + i];
       let best = here;
       let bi = -1;
@@ -4382,8 +6079,8 @@ window.UrbanFPS = window.UrbanFPS || {};
         }
       }
       if (bi < 0 || best === 65535) return null;
-      const tx = origin + (bi + 0.5) * cell;
-      const tz = origin + (bj + 0.5) * cell;
+      const tx = ox + (bi + 0.5) * cell;
+      const tz = oz + (bj + 0.5) * cell;
       const dx = tx - x;
       const dz = tz - z;
       const len = Math.hypot(dx, dz) || 1;
@@ -4682,7 +6379,7 @@ window.UrbanFPS = window.UrbanFPS || {};
     // Physics queries
     // =====================================================================
     getGroundHeightAt(x, z, currentFeetY = 0) {
-      let bestY = 0;
+      let bestY = this._terrainFn ? this._terrainFn(x, z) - this._trenchDepth(x, z) : 0;
       const list = this.walkGrid.cellAt(x, z);
       for (let i = 0; i < list.length; i++) {
         const s = list[i];
@@ -4729,9 +6426,9 @@ window.UrbanFPS = window.UrbanFPS || {};
         }
       }
       }
-      const lim = this.mapHalfSize - 1.5;
-      pos.x = Math.max(-lim, Math.min(lim, pos.x));
-      pos.z = Math.max(-lim, Math.min(lim, pos.z));
+      const B = this.bounds;
+      pos.x = Math.max(B.minX + 1.5, Math.min(B.maxX - 1.5, pos.x));
+      pos.z = Math.max(B.minZ + 1.5, Math.min(B.maxZ - 1.5, pos.z));
     }
   };
 })();

@@ -60,19 +60,20 @@ window.UrbanFPS.WEAPON_CATALOG = {
   },
   p320: {
     id: 'p320', name: 'SIG P320', shortName: 'P320', ammoType: '9mm',
-    opticName: 'Round Micro Red Dot', opticType: 'reddot',
+    opticName: 'Enclosed Red Dot', opticType: 'reddot',
     fireModes: ['SEMI'], defaultFireMode: 'SEMI',
     rpm: 430, damage: 28, headMultiplier: 2.0, magSize: 17, reserveMax: 102,
     reloadTime: 1.45, adsFov: 62, hipSpread: 0.014, adsSpread: 0.0024,
     recoilPitch: 0.023, recoilYaw: 0.008, drawTime: 0.22,
-    hipPos: { x: 0.22, y: -0.21, z: -0.38 }, adsPos: { x: 0, y: -0.064, z: -0.32 }, muzzleZ: -0.52
+    hipPos: { x: 0.22, y: -0.21, z: -0.38 }, adsPos: { x: 0, y: -0.0563, z: -0.32 }, muzzleZ: -0.52
   },
   scar: {
     id: 'scar', name: 'FN SCAR-H', shortName: 'SCAR', ammoType: '7.62x51mm',
-    opticName: 'EOTech 홀로그래픽 사이트', opticType: 'greencircle',
+    opticName: 'ACOG TA01NSN 4×32', opticType: 'scope', acog: true,
+    defaultZoom: 4.0, minZoom: 4.0, maxZoom: 4.0, zoomAdjustable: false,
     fireModes: ['AUTO', 'BURST', 'SEMI'], defaultFireMode: 'AUTO',
     rpm: 625, damage: 45, headMultiplier: 2.35, magSize: 20, reserveMax: 140,
-    reloadTime: 2.15, adsFov: 52.0, hipSpread: 0.018, adsSpread: 0.0012,
+    reloadTime: 2.15, adsFov: 27.5, hipSpread: 0.018, adsSpread: 0.001,
     recoilPitch: 0.027, recoilYaw: 0.011, drawTime: 0.36,
     hipPos: { x: 0.24, y: -0.22, z: -0.45 }, adsPos: { x: 0, y: -0.1, z: -0.30 }, muzzleZ: -0.58, suppressed: true
   },
@@ -141,7 +142,7 @@ window.UrbanFPS.WEAPON_CATALOG = {
     rpm: 460, damage: 26, headMultiplier: 2.0, magSize: 15, reserveMax: 105,
     reloadTime: 1.35, adsFov: 62, hipSpread: 0.013, adsSpread: 0.0022,
     recoilPitch: 0.02, recoilYaw: 0.008, drawTime: 0.2,
-    hipPos: { x: 0.22, y: -0.21, z: -0.38 }, adsPos: { x: 0, y: -0.064, z: -0.32 }, muzzleZ: -0.5
+    hipPos: { x: 0.22, y: -0.21, z: -0.38 }, adsPos: { x: 0, y: -0.056, z: -0.32 }, muzzleZ: -0.5
   },
   sks: {
     id: 'sks', name: 'SKS CARBINE', shortName: 'SKS', ammoType: '7.62x39mm',
@@ -249,12 +250,12 @@ window.UrbanFPS.WEAPON_CATALOG = {
   },
   deagle: {
     id: 'deagle', name: 'Desert Eagle .50', shortName: 'DEagle', ammoType: '.50AE',
-    opticName: 'Slide Red Dot', opticType: 'reddot',
+    opticName: 'Iron Sight (기계식 조준기)', opticType: 'ironsight',
     fireModes: ['SEMI'], defaultFireMode: 'SEMI',
     rpm: 200, damage: 62, headMultiplier: 2.2, magSize: 7, reserveMax: 42,
     reloadTime: 1.9, adsFov: 60, hipSpread: 0.02, adsSpread: 0.003,
     recoilPitch: 0.06, recoilYaw: 0.015, drawTime: 0.3,
-    hipPos: { x: 0.22, y: -0.22, z: -0.4 }, adsPos: { x: 0, y: -0.074, z: -0.34 }, muzzleZ: -0.58
+    hipPos: { x: 0.22, y: -0.22, z: -0.4 }, adsPos: { x: 0, y: -0.05, z: -0.34 }, muzzleZ: -0.58
   },
   m1911: {
     id: 'm1911', name: 'Colt M1911A1', shortName: 'M1911', ammoType: '.45ACP',
@@ -263,7 +264,7 @@ window.UrbanFPS.WEAPON_CATALOG = {
     rpm: 400, damage: 34, headMultiplier: 2.0, magSize: 8, reserveMax: 64,
     reloadTime: 1.5, adsFov: 62, hipSpread: 0.015, adsSpread: 0.0026,
     recoilPitch: 0.028, recoilYaw: 0.009, drawTime: 0.22,
-    hipPos: { x: 0.22, y: -0.21, z: -0.38 }, adsPos: { x: 0, y: -0.052, z: -0.32 }, muzzleZ: -0.52
+    hipPos: { x: 0.22, y: -0.21, z: -0.38 }, adsPos: { x: 0, y: -0.0334, z: -0.32 }, muzzleZ: -0.52
   },
   // ---------- 기관총 (보급 · 사격장) ----------
   rpk: {
@@ -317,8 +318,8 @@ window.UrbanFPS.WEAPON_CATALOG = {
     opticName: '6연장 회전식 · 3000RPM (회전 예열 필요)', opticType: 'none',
     fireModes: ['AUTO'], defaultFireMode: 'AUTO',
     rpm: 3000, damage: 34, headMultiplier: 2.0, magSize: 500, reserveMax: 1000,
-    reloadTime: 6.2, adsFov: 68, hipSpread: 0.03, adsSpread: 0.016,
-    recoilPitch: 0.0065, recoilYaw: 0.009, drawTime: 1.15, moveMul: 0.55, spinUp: 0.6,
+    reloadTime: 6.2, adsFov: 68, hipSpread: 0.014, adsSpread: 0.006, heatMul: 0.35,
+    recoilPitch: 0.0035, recoilYaw: 0.005, drawTime: 1.15, moveMul: 0.55, spinUp: 0.6,
     hipPos: { x: 0.2, y: -0.34, z: -0.42 }, adsPos: { x: 0.1, y: -0.27, z: -0.4 }, muzzleZ: -0.92
   },
   // ---------- 2차 세계대전 (노르망디 상륙작전 전용 · 사격장에서도 사용 가능) ----------
@@ -327,8 +328,8 @@ window.UrbanFPS.WEAPON_CATALOG = {
     opticName: 'Iron Sight (기계식) · 8발 클립', opticType: 'ironsight',
     fireModes: ['SEMI'], defaultFireMode: 'SEMI',
     rpm: 300, damage: 66, headMultiplier: 2.5, magSize: 8, reserveMax: 80,
-    reloadTime: 2.1, adsFov: 52, hipSpread: 0.016, adsSpread: 0.0004,
-    recoilPitch: 0.05, recoilYaw: 0.013, drawTime: 0.42,
+    reloadTime: 2.1, adsFov: 52, hipSpread: 0.011, adsSpread: 0.00012, heatMul: 0.25,
+    recoilPitch: 0.034, recoilYaw: 0.007, drawTime: 0.42,
     hipPos: { x: 0.25, y: -0.23, z: -0.47 }, adsPos: { x: 0, y: -0.0456, z: -0.3 }, muzzleZ: -0.72
   },
   m1carbine: {
@@ -344,7 +345,7 @@ window.UrbanFPS.WEAPON_CATALOG = {
     id: 'thompson', name: 'THOMPSON M1A1', shortName: '톰슨', ammoType: '.45ACP', ww2: true,
     opticName: 'Iron Sight (기계식) · 30발 탄창', opticType: 'ironsight',
     fireModes: ['AUTO', 'SEMI'], defaultFireMode: 'AUTO',
-    rpm: 700, damage: 30, headMultiplier: 2.0, magSize: 30, reserveMax: 180,
+    rpm: 700, damage: 30, headMultiplier: 2.0, magSize: 30, reserveMax: 390,
     reloadTime: 2.2, adsFov: 58, hipSpread: 0.02, adsSpread: 0.003,
     recoilPitch: 0.022, recoilYaw: 0.012, drawTime: 0.36,
     hipPos: { x: 0.23, y: -0.22, z: -0.42 }, adsPos: { x: 0, y: -0.0382, z: -0.3 }, muzzleZ: -0.4
@@ -466,11 +467,11 @@ window.UrbanFPS.WEAPON_CATEGORIES = {
     BR: { range: 110, minDmg: 0.65, longSpread: 0.0035 },
     LMG: { range: 100, minDmg: 0.6, longSpread: 0.005 },
     GPMG: { range: 130, minDmg: 0.65, longSpread: 0.0045 },
-    MINIGUN: { range: 70, minDmg: 0.55, longSpread: 0.008 },
+    MINIGUN: { range: 95, minDmg: 0.6, longSpread: 0.0035 },
     DMR: { range: 180, minDmg: 0.75, longSpread: 0.0012 },
     SR: { range: 450, minDmg: 0.9, longSpread: 0 }
   };
-  const PER = { kar98k: { range: 260, minDmg: 0.85 }, m1carbine: { range: 75, longSpread: 0.0025 }, garand: { range: 140, longSpread: 0.0016 }, stg44: { range: 80 }, vss: { range: 90 }, sks: { range: 140 }, mpx: { range: 40 }, vector: { range: 30 }, deagle: { range: 35, minDmg: 0.5 }, akm: { range: 75 }, m82: { range: 600 }, cheytac: { range: 650 } };
+  const PER = { kar98k: { range: 260, minDmg: 0.85 }, m1carbine: { range: 75, longSpread: 0.0025 }, garand: { range: 230, longSpread: 0.0005 }, stg44: { range: 80 }, vss: { range: 90 }, sks: { range: 140 }, mpx: { range: 40 }, vector: { range: 30 }, deagle: { range: 35, minDmg: 0.5 }, akm: { range: 75 }, m82: { range: 600 }, cheytac: { range: 650 } };
   for (const w of Object.values(window.UrbanFPS.WEAPON_CATALOG)) {
     Object.assign(w, RANGE[w.category] || RANGE.AR, PER[w.id] || {});
     // 권총은 더 약하게
@@ -483,6 +484,15 @@ window.UrbanFPS.WEAPON_CATEGORIES = {
       w.heatMul = 0.5;
     }
   }
+  // 볼트액션: 한 발 쏠 때마다 노리쇠 조작(boltTime 초, 손잡이 후퇴 boltThrow) · 그때 탄피 배출
+  //  singleLoad: 노리쇠를 열고 한 발씩 밀어 넣는 장전 (perRound 초/발)
+  const BOLT = {
+    m24: { boltTime: 0.95, boltThrow: 0.075 },
+    cheytac: { boltTime: 1.1, boltThrow: 0.09 },
+    m1903: { boltTime: 0.85, boltThrow: 0.07, singleLoad: true, perRound: 0.52, boltUnscope: true },
+    kar98k: { boltTime: 0.8, boltThrow: 0.07, singleLoad: true, perRound: 0.5, boltUnscope: true }
+  };
+  for (const id of Object.keys(BOLT)) Object.assign(window.UrbanFPS.WEAPON_CATALOG[id], { boltAction: true }, BOLT[id]);
 })();
 
 // 배율 표기: 고정배율은 "4x 고정", 가변은 "1-4x"
@@ -548,12 +558,17 @@ function buildMinigun(group, mats) {
   spinner.position.set(0, 0, -0.16);
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2;
-    add(zCyl(0.0105, 0.0105, 0.7, 8), mats.steel, Math.cos(a) * 0.034, Math.sin(a) * 0.034, -0.35, spinner);
+    add(zCyl(0.0105, 0.0105, 0.7, 16), mats.steel, Math.cos(a) * 0.034, Math.sin(a) * 0.034, -0.35, spinner);
   }
-  add(zCyl(0.05, 0.05, 0.03, 14), mats.dark, 0, 0, -0.18, spinner);
-  add(zCyl(0.048, 0.048, 0.03, 14), mats.dark, 0, 0, -0.62, spinner);
+  add(zCyl(0.05, 0.05, 0.03, 28), mats.dark, 0, 0, -0.18, spinner);
+  add(zCyl(0.048, 0.048, 0.03, 28), mats.dark, 0, 0, -0.62, spinner);
   add(zCyl(0.012, 0.012, 0.7, 8), mats.dark, 0, 0, -0.35, spinner);
-  group.add(spinner);
+  // 회전하는 묶음은 두께(x) 압축을 받으면 원이 타원으로 찌그러지며 돌아감 →
+  //  회전하지 않는 바깥 그룹에서 압축을 되돌려(optic 표시) 안쪽은 균일한 비율로 회전
+  const spinHolder = new THREE.Group();
+  spinHolder.userData.optic = true;
+  spinHolder.add(spinner);
+  group.add(spinHolder);
 
   // 스페이드 그립 + 방아쇠
   for (const sx of [-0.085, 0.085]) {
@@ -3345,7 +3360,7 @@ function buildAR15(group, mats) {
 //  키 큰 일체형 상부(긴 위 레일 · 옆면 긴 홈 · 앞쪽 검정 측면/하부 레일) · 왼쪽 장전손잡이
 //  접이식 가늠쇠·가늠자(검정) · 짧은 총열 + 탄색 소음기(뒤쪽 널링 띠) · 탄색 수직 손잡이
 //  폴리머 하부(넓은 삽입구 · 조정간) · 20발 상자 탄창(홈) · 손잡이 · 접이식 개머리판(볼받침 · 버트)
-//  탄색 EOTech 홀로그래픽
+//  4배율 ACOG 4×32
 // ---------------------------------------------------------------------
 function buildSCARH(group, mats) {
   const tan = new THREE.MeshStandardMaterial({ color: 0xa48c66, roughness: 0.55, metalness: 0.3 });
@@ -3483,10 +3498,8 @@ function buildSCARH(group, mats) {
   box(0.044, 0.14, 0.012, mats.rubber || D, 0, -0.053, 0.458);
   box(0.012, 0.014, 0.024, D, 0, -0.04, 0.22); // 길이 조절 버튼
 
-  // ---- 탄색 EOTech ----
-  const holo = buildHoloSight(D, Mt, 0xa08b68);
-  holo.position.set(0, 0.1, 0.0);
-  group.add(holo);
+  // ---- 4배율 ACOG 4×32 (위 레일 윗면 y 0.058 → 광축 0.1) ----
+  addAcogMesh(group, 0.058, -0.01, D, Mt, mats.rubber || mats.black || D, mats.glass);
 
   return { magMesh, magRestPos, chargingHandle, handleRestZ, muzzleZ, muzzleY: axisY };
 }
@@ -4962,7 +4975,7 @@ function buildLuger(group) {
   box(0.0115 * XS, 0.0016, 0.004, lM, 0, SY - 0.0019 - pinY, nz, 0, link2);
   const pose = () => {
     const t = Math.min(1, Math.max(0, slideMesh.position.z / 0.04));
-    const d = t * 0.02;
+    const d = t * 0.03;
     const zb = zB0 + d;
     const D = zR - zb;
     const a = (L1 * L1 - L2 * L2 + D * D) / (2 * D);
@@ -4980,6 +4993,788 @@ function buildLuger(group) {
     pose();
   };
   return { slideMesh, magMesh, magRestPos, muzzleY: By, muzzleZ };
+}
+
+// ---------------------------------------------------------------------
+// 콜트 M1911: 사진 왼쪽 옆모습(총구가 왼쪽) 픽셀 좌표를 따라 그림. 1px = K (전장 약 0.216)
+//  긴 슬라이드(뒤쪽 세로 톱니 · 각인) · 짧은 총열 부싱 · 둥근 방아쇠울 · 긴 방아쇠
+//  격자 무늬 호두나무 손잡이(나사 2개) · 손잡이 안전장치 꼬리 · 젖혀진 공이치기 · 슬라이드 멈치 · 엄지 안전장치
+//  slideMesh(그룹)는 원점 기준 → 발사/장전 시 z 로 뒤로 밀림
+// ---------------------------------------------------------------------
+// 총기 각인 글자 텍스처 (투명 배경, 어두운 각인 + 아래 밝은 테두리)
+const _rollMarkCache = {};
+function rollMarkTexture(lines, dark = true) {
+  const key = lines.join('|') + (dark ? 'd' : 'l');
+  if (_rollMarkCache[key]) return _rollMarkCache[key];
+  const W = 2048, H = 64 * lines.length + 16;
+  const cv = document.createElement('canvas');
+  cv.width = W;
+  cv.height = H;
+  const g = cv.getContext('2d');
+  g.font = 'bold 50px Arial, sans-serif';
+  g.textBaseline = 'middle';
+  const longest = Math.max(...lines.map((l) => g.measureText(l).width));
+  const sc = Math.min(1, (W - 20) / longest);
+  g.setTransform(sc, 0, 0, 1, 10, 0);
+  lines.forEach((l, i) => {
+    const y = 40 + i * 64;
+    if (dark) {
+      g.fillStyle = 'rgba(235,235,240,0.35)';
+      g.fillText(l, 1, y + 2);
+      g.fillStyle = 'rgba(28,28,32,0.85)';
+    } else {
+      g.fillStyle = 'rgba(190,192,198,0.8)';
+    }
+    g.fillText(l, 0, y);
+  });
+  const t = new THREE.CanvasTexture(cv);
+  t.anisotropy = 8;
+  _rollMarkCache[key] = t;
+  return t;
+}
+function buildM1911(group) {
+  const K = 0.000383;
+  const XS = 1 / 0.75;
+  const By = 0.02; // 총열 중심 높이
+  const Z = (x) => -0.14 + (x - 8) * K;
+  const Y = (y) => By - (y - 48) * K;
+  const P = (pts) => pts.map(([x, y]) => [Z(x), Y(y)]);
+  const zc = (a, b) => Z((a + b) / 2);
+  const len = (a, b) => Math.abs(b - a) * K;
+  const SY = Y(13); // 조준선 = 가늠쇠 꼭대기 (catalog adsPos.y = -SY)
+  const ws = wornSteelTexture();
+  const sM = new THREE.MeshStandardMaterial({ map: ws, roughnessMap: ws, color: 0xaeb3ba, roughness: 0.36, metalness: 0.86 }); // 닳은 강철
+  const sDark = new THREE.MeshStandardMaterial({ map: ws, color: 0x6c7078, roughness: 0.42, metalness: 0.82 });
+  const sEdge = new THREE.MeshStandardMaterial({ color: 0x3c4046, roughness: 0.3, metalness: 0.9 });
+  const sHole = new THREE.MeshStandardMaterial({ color: 0x060607, roughness: 0.9 });
+  const ct = lugerCheckerTexture();
+  const wood = new THREE.MeshStandardMaterial({ map: ct, bumpMap: ct, bumpScale: 0.00025, color: 0x5c4c48, roughness: 0.6, side: THREE.DoubleSide });
+  const add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0, parent = group) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    m.rotation.set(rx, ry, rz);
+    parent.add(m);
+    return m;
+  };
+  const box = (w, h, d, mat, x, y, z, rx = 0, parent = group) => add(softBox(w, h, d), mat, x, y, z, rx, 0, 0, parent);
+  const cylZ = (r1, r2, l, mat, x, y, z, seg = 20, parent = group) => add(new THREE.CylinderGeometry(r1, r2, l, seg), mat, x, y, z, Math.PI / 2, 0, 0, parent);
+  const piece = (pts, thick, bev, mat, parent = group, xo = 0) => add(roundedSideGeo(P(pts), thick, bev), mat, xo, 0, 0, 0, Math.PI / 2, 0, parent);
+  const disc = (r, t, mat, x, y, z, seg = 18, parent = group) => add(new THREE.CylinderGeometry(r, r, t, seg), mat, x, y, z, 0, 0, Math.PI / 2, parent);
+  const SW = 0.0234; // 슬라이드 폭
+  const FW = 0.0222; // 프레임 폭
+  const GW = 0.0322; // 손잡이 판 포함 폭
+
+  // ================= 슬라이드 (움직이는 부분) =================
+  const slideMesh = new THREE.Group();
+  group.add(slideMesh);
+  // 윗부분 + 앞 코(조금 좁음 → 사진의 가로 그림자 단)
+  piece([[10, 22], [485, 21], [492, 24], [497, 32], [497, 70], [118, 70], [106, 61], [90, 56], [12, 55], [8, 40]], SW * XS, 0.0026, sM, slideMesh);
+  piece([[9, 52], [92, 53], [110, 60], [121, 70], [121, 108], [14, 109], [9, 101]], (SW - 0.0016) * XS, 0.0028, sM, slideMesh);
+  // 뒤쪽 세로 톱니 (양옆)
+  for (let i = 0; i < 17; i++) {
+    const x = 385 + i * 5.1;
+    for (const sx of [-1, 1]) box(0.0012 * XS, len(25, 66), 0.0011, sEdge, sx * (SW / 2 + 0.0001) * XS, Y(45.5), Z(x), 0, slideMesh);
+  }
+  // 슬라이드 멈치 홈 (왼쪽 아래) · 오른쪽 탄피 배출구 · 추출기
+  box(0.0012 * XS, len(62, 70), len(232, 246), sHole, -(SW / 2) * XS, Y(66), zc(232, 246), 0, slideMesh);
+  box(0.0014 * XS, len(30, 56), len(285, 365), sHole, (SW / 2) * XS, Y(43), zc(285, 365), 0, slideMesh);
+  box(0.009 * XS, len(32, 48), len(292, 360), sM, (SW / 2 - 0.004) * XS, Y(40), zc(292, 360));
+  box(0.0016 * XS, 0.0022, len(370, 420), sDark, (SW / 2 + 0.0003) * XS, Y(30), zc(370, 420), 0, slideMesh);
+  // 각인 (글자 텍스처를 얇은 판에): 왼쪽 특허 날짜 · 제조사, 오른쪽 모델명
+  {
+    const L = rollMarkTexture(["PATENTED APR.20.1897. SEPT.9.1902.        COLT'S PT.F.A.MFG.CO.", "DEC.19.1905. FEB.14.1911. AUG.19.1913.     HARTFORD,CT.U.S.A."]);
+    const lw = len(128, 372), lh = len(34, 58);
+    const pl = add(new THREE.PlaneGeometry(lw, lh), new THREE.MeshStandardMaterial({ map: L, transparent: true, alphaTest: 0.05, roughness: 0.5, metalness: 0.6, depthWrite: false }),
+      -(SW / 2 + 0.00025) * XS, Y(46), zc(128, 372), 0, -Math.PI / 2, 0, slideMesh);
+    pl.renderOrder = 1;
+    const R = rollMarkTexture(['MODEL OF 1911. U.S. ARMY']);
+    const pr = add(new THREE.PlaneGeometry(len(130, 260), len(36, 50)), new THREE.MeshStandardMaterial({ map: R, transparent: true, alphaTest: 0.05, roughness: 0.5, metalness: 0.6, depthWrite: false }),
+      (SW / 2 + 0.00025) * XS, Y(46), zc(130, 260), 0, Math.PI / 2, 0, slideMesh);
+    pr.renderOrder = 1;
+  }
+  // 가늠쇠 (앞 칼날) · 가늠자 (뒤, 가운데 홈)
+  piece([[27, 22], [30, 15], [35, 12.5], [46, 13], [49, 22]], 0.0028 * XS, 0.0005, sM, slideMesh);
+  box(0.0115 * XS, Y(22) - (SY - 0.0016) + 0.0006, len(448, 471), sM, 0, (Y(22) + SY - 0.0016) / 2 - 0.0003, zc(448, 471), 0, slideMesh);
+  for (const sx of [-1, 1]) box(0.0042 * XS, 0.0042, len(450, 470), sM, sx * 0.0036 * XS, SY + 0.0005, zc(450, 470), 0, slideMesh);
+  // 총열 부싱 · 총구 · 복좌 스프링 마개
+  cylZ(0.0093, 0.0093, 0.004, sM, 0, By, Z(8) + 0.0015, 24, slideMesh);
+  cylZ(0.0062, 0.0062, 0.003, sDark, 0, By, Z(8) - 0.0006, 22, slideMesh);
+  cylZ(0.0058, 0.0058, 0.0025, sDark, 0, Y(90), Z(8) + 0.0008, 20, slideMesh);
+  // 총구 구멍 (부싱과 함께 움직임)
+  cylZ(0.0046, 0.0046, 0.004, sHole, 0, By, Z(8) - 0.0002, 18, slideMesh);
+
+  // ================= 프레임 =================
+  piece([[120, 70], [500, 70], [512, 72], [522, 84], [530, 98], [536, 115], [541, 150], [545, 200], [552, 250], [565, 300], [572, 330], [571, 346],
+    [440, 352], [430, 330], [418, 270], [407, 220], [398, 205], [380, 194], [362, 188], [352, 176], [347, 150], [344, 120], [330, 116], [260, 115],
+    [250, 113], [125, 112], [120, 108]], FW * XS, 0.0024, sM);
+  // 방아쇠울 (구멍 뚫린 판)
+  {
+    const pt = (x, y) => [-Z(x), Y(y)];
+    const sh = new THREE.Shape();
+    sh.moveTo(...pt(249, 113));
+    sh.lineTo(...pt(252, 160));
+    sh.quadraticCurveTo(...pt(253, 185), ...pt(278, 185));
+    sh.lineTo(...pt(362, 189));
+    sh.lineTo(...pt(352, 113));
+    sh.closePath();
+    const hp = new THREE.Path();
+    hp.moveTo(...pt(266, 119));
+    hp.lineTo(...pt(343, 119));
+    hp.lineTo(...pt(345, 160));
+    hp.quadraticCurveTo(...pt(346, 174), ...pt(332, 174));
+    hp.lineTo(...pt(283, 174));
+    hp.quadraticCurveTo(...pt(266, 174), ...pt(266, 158));
+    hp.closePath();
+    sh.holes.push(hp);
+    const g = new THREE.ExtrudeGeometry(sh, { depth: 0.0095 * XS, bevelEnabled: true, bevelThickness: 0.0012, bevelSize: 0.0012, bevelSegments: 2, curveSegments: 16 });
+    g.translate(0, 0, -0.00475 * XS);
+    add(g, sM, 0, 0, 0, 0, Math.PI / 2, 0);
+  }
+  // 긴 방아쇠
+  piece([[318, 118], [334, 118], [338, 140], [340, 165], [337, 176], [331, 175], [327, 160], [322, 140], [316, 124]], 0.0068 * XS, 0.0014, sDark);
+  // 손잡이 안전장치 (꼬리) · 젖혀진 공이치기
+  piece([[518, 92], [540, 96], [560, 100], [574, 108], [576, 117], [568, 124], [548, 124], [541, 135], [546, 170], [548, 205], [540, 214], [532, 208],
+    [536, 170], [532, 130], [522, 108]], 0.0168 * XS, 0.0042, sM);
+  piece([[497, 72], [500, 50], [508, 38], [520, 30], [538, 26], [545, 31], [536, 38], [524, 46], [518, 58], [517, 74]], 0.0092 * XS, 0.0016, sM);
+  disc(0.0026, 0.0098 * XS * 0.75, sHole, 0, Y(36), Z(532), 14);
+  // 엄지 안전장치 (왼쪽 뒤) · 플런저 튜브 · 슬라이드 멈치 레버
+  piece([[462, 73], [486, 72], [500, 77], [506, 88], [497, 94], [470, 92], [462, 85]], 0.0022 * XS, 0.0007, sM, group, -(FW / 2 + 0.0011) * XS);
+  cylZ(0.0021, 0.0021, len(384, 458), sDark, -(FW / 2 + 0.0018) * XS, Y(80), zc(384, 458), 14);
+  piece([[298, 82], [306, 76], [340, 75], [352, 79], [384, 79], [386, 87], [384, 92], [352, 93], [338, 98], [306, 98], [298, 92]], 0.0024 * XS, 0.0008, sM, group, -(FW / 2 + 0.0012) * XS);
+  disc(0.0028, 0.0012, sEdge, -(FW / 2 + 0.0026) * XS, Y(86), Z(376), 14);
+  // 탄창 멈치 단추 (톱니)
+  disc(0.0038, 0.0024, sDark, -(FW / 2 + 0.0012) * XS, Y(155), Z(383), 20);
+  for (let i = -2; i <= 2; i++) box(0.0008 * XS, 0.0006, 0.0068 - Math.abs(i) * 0.0012, sEdge, -(FW / 2 + 0.0025) * XS, Y(155) + i * 0.0013, Z(383));
+  // 메인스프링 하우징(손잡이 뒤) 가로 홈
+  for (let i = 0; i < 16; i++) {
+    const t = i / 15, yy = 222 + t * 112;
+    const xx = 552 + (yy - 250) * 0.24 + (yy > 300 ? (yy - 300) * 0.08 : 0);
+    box(0.0168 * XS, 0.0007, 0.0024, sEdge, 0, Y(yy), Z(xx - 1), 0);
+  }
+  // 프레임 앞 판 · 끈 고리
+  add(new THREE.TorusGeometry(0.0032, 0.0008, 6, 14), sDark, 0, Y(360), Z(575), 0, Math.PI / 2, 0);
+
+  // ================= 격자 무늬 호두나무 손잡이 판 + 나사 =================
+  piece([[381, 87], [470, 85], [477, 95], [492, 140], [503, 200], [515, 250], [528, 300], [533, 330], [525, 341], [430, 343], [424, 320],
+    [413, 260], [404, 205], [395, 150], [383, 100]], GW * XS, 0.0032, wood);
+  for (const [x, y] of [[432, 108], [512, 312]]) {
+    for (const sx of [-1, 1]) {
+      disc(0.0034, 0.0014, sM, sx * (GW / 2 + 0.0002) * XS, Y(y), Z(x), 18);
+      box(0.0006 * XS, 0.0055, 0.0008, sHole, sx * (GW / 2 + 0.0009) * XS, Y(y), Z(x), 0.7);
+    }
+  }
+
+  // ================= 탄창 (손잡이 기울기, 바닥판만 보임) =================
+  const magMesh = new THREE.Group();
+  box(0.0185 * XS, 0.099, 0.03, sDark, 0, 0, 0, 0, magMesh);
+  box(0.0205 * XS, 0.0036, 0.036, sM, 0, -0.0505, 0.002, 0, magMesh);
+  magMesh.rotation.x = -0.25;
+  const magRestPos = { x: 0, y: Y(230), z: Z(458) };
+  magMesh.position.set(magRestPos.x, magRestPos.y, magRestPos.z);
+  group.add(magMesh);
+
+  return { slideMesh, magMesh, magRestPos, muzzleY: By, muzzleZ: Z(8) - 0.002 };
+}
+
+// ---------------------------------------------------------------------
+// 데저트 이글 .50AE (Mark XIX, 스테인리스): 사진 왼쪽 옆모습(총구가 왼쪽) 픽셀 좌표. 1px = K (전장 약 0.273)
+//  고정 총열(총구 포트 4개 · 위 피카티니 레일) · 그 아래·뒤를 감싸는 슬라이드(비스듬한 톱니 · 안전 레버)
+//  프레임 아래 레일 · 각진 방아쇠울 · 검은 고무 손잡이(점 무늬 · 로고) · 긴 비버테일
+//  slideMesh(그룹)는 원점 기준 → 발사/장전 시 z 로 뒤로 밀림 (총열은 고정)
+// ---------------------------------------------------------------------
+let _deGripTex = null;
+function deagleGripTexture() {
+  if (_deGripTex) return _deGripTex;
+  const N = 256;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = N;
+  const g = cv.getContext('2d');
+  g.fillStyle = 'rgb(30,30,33)';
+  g.fillRect(0, 0, N, N);
+  for (let r = 0; r < 16; r++) {
+    for (let c = 0; c < 16; c++) {
+      const x = c * 16 + (r % 2) * 8 + 4, y = r * 16 + 8;
+      const gr = g.createRadialGradient(x - 1, y - 1, 0, x, y, 5);
+      gr.addColorStop(0, 'rgb(92,92,98)');
+      gr.addColorStop(0.6, 'rgb(48,48,52)');
+      gr.addColorStop(1, 'rgba(20,20,22,0)');
+      g.fillStyle = gr;
+      g.beginPath();
+      g.arc(x, y, 5, 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+  const t = new THREE.CanvasTexture(cv);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(26, 26);
+  t.anisotropy = 8;
+  _deGripTex = t;
+  return t;
+}
+function buildDeagle(group) {
+  const K = 0.000282;
+  const XS = 1 / 0.75;
+  const By = 0.03; // 총열 중심 높이
+  const Z = (x) => -0.175 + (x - 18) * K;
+  const Y = (y) => By - (y - 268) * K;
+  const P = (pts) => pts.map(([x, y]) => [Z(x), Y(y)]);
+  const zc = (a, b) => Z((a + b) / 2);
+  const len = (a, b) => Math.abs(b - a) * K;
+  const SY = Y(197); // 조준선 = 가늠쇠 꼭대기 (catalog adsPos.y = -SY)
+  const ws = wornSteelTexture();
+  const sM = new THREE.MeshStandardMaterial({ map: ws, roughnessMap: ws, color: 0xffffff, roughness: 0.3, metalness: 0.6 }); // 브러시드 스테인리스
+  const sShade = new THREE.MeshStandardMaterial({ map: ws, color: 0xc4c8ce, roughness: 0.32, metalness: 0.6 });
+  const blk = new THREE.MeshStandardMaterial({ color: 0x1e1f22, roughness: 0.42, metalness: 0.55 });
+  const hole = new THREE.MeshStandardMaterial({ color: 0x050506, roughness: 0.9 });
+  const gt = deagleGripTexture();
+  const rubber = new THREE.MeshStandardMaterial({ map: gt, bumpMap: gt, bumpScale: 0.0004, color: 0xffffff, roughness: 0.85, metalness: 0.05, side: THREE.DoubleSide });
+  const add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0, parent = group) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    m.rotation.set(rx, ry, rz);
+    parent.add(m);
+    return m;
+  };
+  const box = (w, h, d, mat, x, y, z, rx = 0, parent = group) => add(softBox(w, h, d), mat, x, y, z, rx, 0, 0, parent);
+  const cylZ = (r1, r2, l, mat, x, y, z, seg = 20, parent = group) => add(new THREE.CylinderGeometry(r1, r2, l, seg), mat, x, y, z, Math.PI / 2, 0, 0, parent);
+  const piece = (pts, thick, bev, mat, parent = group, xo = 0) => add(roundedSideGeo(P(pts), thick, bev), mat, xo, 0, 0, 0, Math.PI / 2, 0, parent);
+  const disc = (r, t, mat, x, y, z, seg = 18, parent = group) => add(new THREE.CylinderGeometry(r, r, t, seg), mat, x, y, z, 0, 0, Math.PI / 2, parent);
+  const BW = 0.03; // 총열/슬라이드 폭
+  const FW = 0.028; // 프레임 폭
+  const GW = 0.037; // 손잡이 폭
+
+  // ================= 고정 총열: 총구 블록(포트) · 위 레일 · 뒤쪽 원통부 =================
+  piece([[18, 228], [24, 221], [122, 221], [128, 238], [462, 238], [470, 224], [482, 216], [578, 216], [578, 286], [125, 286], [125, 365],
+    [62, 365], [40, 352], [24, 330], [18, 300]], BW * XS, 0.003, sM);
+  // 총구 포트 4개 (위에서 옆으로 뚫린 홈: 양옆 + 위)
+  for (const x0 of [24, 46, 68, 90]) {
+    for (const sx of [-1, 1]) box(0.0012 * XS, len(232, 268), len(0, 12), hole, sx * (BW / 2) * XS, Y(250), Z(x0 + 6));
+    box(0.022 * XS, 0.0012, len(0, 12), hole, 0, Y(221) + 0.0001, Z(x0 + 6));
+  }
+  // 총구 구멍 · 가늠쇠
+  cylZ(0.0064, 0.0064, 0.004, hole, 0, By, Z(18) + 0.0015, 22);
+  piece([[38, 222], [40, 212], [47, 202], [57, 197], [66, 200], [76, 213], [79, 222]], 0.0034 * XS, 0.0006, blk);
+  // 위 피카티니 레일 이빨 (8개)
+  for (let i = 0; i < 8; i++) {
+    const a = 148 + i * 38.3;
+    box(0.021 * XS, len(225, 239), len(a, a + 27), sM, 0, Y(232), zc(a, a + 27));
+  }
+  // 약실 쪽 둥근 총열 (평소엔 슬라이드 안, 슬라이드가 밀리면 보임)
+  cylZ(0.0112, 0.0112, len(560, 770), sShade, 0, By - 0.002, zc(560, 770), 24);
+  // 총열 옆 둥근 모서리 그림자 줄 · 각인
+  box(0.0006 * XS, 0.0012, len(128, 462), sShade, -(BW / 2) * XS, Y(246), zc(128, 462));
+  box(0.0006 * XS, 0.0014, len(46, 70), sShade, -(BW / 2) * XS, Y(342), zc(46, 70));
+
+  // ================= 슬라이드 (움직임): 뒤 블록 + 총열 아래로 뻗은 앞부분 =================
+  const slideMesh = new THREE.Group();
+  group.add(slideMesh);
+  piece([[575, 214], [580, 210], [722, 210], [730, 221], [858, 222], [876, 230], [887, 245], [892, 270], [893, 330], [896, 348], [895, 362], [575, 362]],
+    BW * XS, 0.003, sM, slideMesh);
+  piece([[123, 292], [128, 288], [578, 288], [578, 362], [128, 362], [123, 356]], (BW - 0.0014) * XS, 0.003, sM, slideMesh);
+  // 비스듬한 톱니 (양옆, 위가 앞쪽으로 기움)
+  for (let i = 0; i < 14; i++) {
+    const xt = 600 + i * 19.5, top = 258, bot = 350;
+    const dz = len(0, 35), dy = len(top, bot);
+    for (const sx of [-1, 1]) {
+      const m = box(0.0012 * XS, Math.hypot(dz, dy), 0.0016, sShade, sx * (BW / 2 + 0.0001) * XS, Y((top + bot) / 2), Z(xt + 17.5), 0, slideMesh);
+      m.rotation.x = -Math.atan2(dz, dy);
+    }
+  }
+  // 오른쪽 탄피 배출구
+  box(0.0014 * XS, len(232, 282), len(590, 720), hole, (BW / 2) * XS, Y(257), zc(590, 720), 0, slideMesh);
+  // 안전 레버 (양쪽) + 중심 축
+  for (const sx of [-1, 1]) {
+    piece([[686, 262], [692, 249], [740, 244], [790, 240], [830, 237], [846, 251], [849, 276], [838, 296], [815, 305], [790, 301], [760, 285], [700, 281], [688, 273]],
+      0.0024 * XS, 0.0008, blk, slideMesh, sx * (BW / 2 + 0.0012) * XS);
+    disc(0.0052, 0.0016, blk, sx * (BW / 2 + 0.0026) * XS, Y(268), Z(817), 22, slideMesh);
+    box(0.0005 * XS, 0.0062, 0.0011, hole, sx * (BW / 2 + 0.0035) * XS, Y(268), Z(817), 0.4, slideMesh);
+    piece([[722, 286], [790, 302], [783, 322], [728, 318]], 0.0012 * XS, 0.0004, sShade, slideMesh, sx * (BW / 2 + 0.0004) * XS);
+  }
+  disc(0.0012, 0.001, new THREE.MeshStandardMaterial({ color: 0xcc1010, roughness: 0.5 }), -(BW / 2 + 0.0011) * XS, Y(296), Z(764), 12, slideMesh);
+  // 가늠자 (가운데 홈)
+  box(0.02 * XS, Y(222) - (SY - 0.0012), len(770, 813), blk, 0, (Y(222) + SY - 0.0012) / 2, zc(770, 813), 0, slideMesh);
+  for (const sx of [-1, 1]) piece([[766, 222], [772, 214], [792, 196], [808, 188], [813, 188], [813, 222]], 0.0068 * XS, 0.0008, blk, slideMesh, sx * 0.0052 * XS);
+
+  // ================= 프레임: 먼지 덮개 · 아래 레일 · 비버테일 · 손잡이 뼈대 =================
+  piece([[75, 365], [905, 365], [930, 358], [962, 364], [985, 372], [986, 382], [960, 386], [930, 388], [908, 398], [890, 420], [880, 450], [878, 490],
+    [895, 520], [915, 560], [935, 615], [946, 670], [946, 705], [935, 718], [640, 718], [632, 705], [622, 640], [612, 580], [600, 530], [595, 510],
+    [608, 470], [612, 420], [600, 400], [480, 398], [460, 395], [455, 386], [75, 386]], FW * XS, 0.0028, sM);
+  // 아래 레일 (검은 띠 + 이빨 10개)
+  box(0.0215 * XS, len(368, 386), len(78, 455), blk, 0, Y(377), zc(78, 455));
+  for (let i = 0; i < 10; i++) {
+    const a = 88 + i * 37.6;
+    box(0.0215 * XS, len(385, 400), len(a, a + 26), blk, 0, Y(392.5), zc(a, a + 26));
+  }
+  // 각진 방아쇠울 (구멍 뚫린 판)
+  {
+    const pt = (x, y) => [-Z(x), Y(y)];
+    const sh = new THREE.Shape();
+    sh.moveTo(...pt(452, 390));
+    sh.lineTo(...pt(458, 482));
+    sh.quadraticCurveTo(...pt(460, 501), ...pt(480, 501));
+    sh.lineTo(...pt(598, 501));
+    sh.lineTo(...pt(612, 470));
+    sh.lineTo(...pt(612, 392));
+    sh.closePath();
+    const hp = new THREE.Path();
+    hp.moveTo(...pt(477, 412));
+    hp.quadraticCurveTo(...pt(478, 399), ...pt(492, 399));
+    hp.lineTo(...pt(575, 401));
+    hp.quadraticCurveTo(...pt(591, 403), ...pt(591, 420));
+    hp.lineTo(...pt(589, 470));
+    hp.quadraticCurveTo(...pt(587, 486), ...pt(571, 486));
+    hp.lineTo(...pt(492, 486));
+    hp.quadraticCurveTo(...pt(477, 486), ...pt(477, 471));
+    hp.closePath();
+    sh.holes.push(hp);
+    const g = new THREE.ExtrudeGeometry(sh, { depth: 0.012 * XS, bevelEnabled: true, bevelThickness: 0.0014, bevelSize: 0.0014, bevelSegments: 2, curveSegments: 14 });
+    g.translate(0, 0, -0.006 * XS);
+    add(g, sM, 0, 0, 0, 0, Math.PI / 2, 0);
+  }
+  // 방아쇠 (검정, 앞으로 휜 날)
+  piece([[550, 410], [575, 412], [588, 430], [590, 455], [578, 475], [548, 489], [545, 483], [560, 466], [566, 445], [562, 425], [550, 418]], 0.008 * XS, 0.0016, blk);
+  // 분해 버튼 2개 · 탄창 멈치 단추
+  for (const sx of [-1, 1]) {
+    disc(0.0042, 0.002, blk, sx * (FW / 2 + 0.0008) * XS, Y(376), Z(490), 20);
+    disc(0.0042, 0.002, blk, sx * (FW / 2 + 0.0008) * XS, Y(405), Z(500), 20);
+  }
+  disc(0.0036, 0.0026, blk, -(FW / 2 + 0.0012) * XS, Y(478), Z(616), 18);
+  // 슬라이드 멈치 레버 (왼쪽)
+  piece([[630, 381], [640, 372], [700, 372], [705, 362], [740, 362], [742, 386], [710, 393], [640, 393]], 0.0026 * XS, 0.0008, blk, group, -(FW / 2 + 0.0013) * XS);
+  // 공이치기 (뒤, 검정)
+  piece([[878, 262], [890, 249], [905, 242], [919, 240], [923, 250], [913, 262], [906, 290], [899, 330], [890, 342]], 0.011 * XS, 0.0016, blk);
+
+  // ================= 검은 고무 손잡이 (점 무늬) · 로고 · 나사 =================
+  piece([[668, 408], [742, 405], [746, 380], [790, 378], [820, 392], [856, 412], [872, 480], [905, 560], [935, 630], [945, 690], [935, 712], [705, 715],
+    [690, 690], [682, 600], [676, 500], [672, 440]], GW * XS, 0.0036, rubber);
+  for (const sx of [-1, 1]) {
+    disc(0.0046, 0.0012, new THREE.MeshStandardMaterial({ color: 0x2c2c30, roughness: 0.7 }), sx * (GW / 2 + 0.0002) * XS, Y(545), Z(735), 26);
+    disc(0.0022, 0.0014, sShade, sx * (GW / 2 + 0.0003) * XS, Y(608), Z(877), 14);
+  }
+
+  // ================= 탄창 (손잡이 기울기, 바닥판만 보임) =================
+  const magMesh = new THREE.Group();
+  box(0.021 * XS, 0.12, 0.036, sShade, 0, 0, 0, 0, magMesh);
+  box(0.024 * XS, 0.0034, len(670, 860) * 0.96, blk, 0, -0.0612, 0.004, 0, magMesh);
+  magMesh.rotation.x = -0.2;
+  // 바닥판 중심이 사진 (765, 728) 에 오도록
+  const magRestPos = { x: 0, y: Y(728) + 0.0612 * Math.cos(0.2), z: Z(765) - 0.0612 * Math.sin(0.2) };
+  magMesh.position.set(magRestPos.x, magRestPos.y, magRestPos.z);
+  group.add(magMesh);
+
+  return { slideMesh, magMesh, magRestPos, muzzleY: By, muzzleZ: Z(18) - 0.002 };
+}
+
+// ---------------------------------------------------------------------
+// 글록 19 (5세대 + MOS 레드닷): 실제 치수(mm)로 그림. u = 총구에서 뒤로, v = 슬라이드 윗면에서 아래로
+//  각진 검은 슬라이드(앞·뒤 톱니 · 오른쪽 탄피 배출구 · 각인) · 폴리머 프레임(레일 · 각진 방아쇠울 · 거친 손잡이 무늬)
+//  흰 점 가늠쇠 · U 가늠자 · 슬라이드에 얹은 RMR · 바닥판이 튀어나온 탄창
+// ---------------------------------------------------------------------
+let _glockGripTex = null;
+function glockGripTexture() {
+  if (_glockGripTex) return _glockGripTex;
+  const N = 256;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = N;
+  const g = cv.getContext('2d');
+  g.fillStyle = 'rgb(26,27,29)';
+  g.fillRect(0, 0, N, N);
+  for (let y = 0; y < N; y += 8) {
+    for (let x = 0; x < N; x += 8) {
+      const o = (y / 8) % 2 ? 4 : 0;
+      g.fillStyle = 'rgb(58,59,63)';
+      g.fillRect(x + o + 1, y + 1, 4, 4);
+      g.fillStyle = 'rgb(84,85,90)';
+      g.fillRect(x + o + 1, y + 1, 2, 2);
+    }
+  }
+  const t = new THREE.CanvasTexture(cv);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(40, 40);
+  t.anisotropy = 8;
+  _glockGripTex = t;
+  return t;
+}
+function buildGlock19(group, m) {
+  const XS = 1 / 0.75;
+  const T = 0.042; // 슬라이드 윗면 높이
+  const Z = (u) => -0.108 + u * 0.001;
+  const Y = (v) => T - v * 0.001;
+  const P = (pts) => pts.map(([u, v]) => [Z(u), Y(v)]);
+  const zc = (a, b) => Z((a + b) / 2);
+  const len = (a, b) => Math.abs(b - a) * 0.001;
+  const By = Y(10); // 총열 중심
+  const sightY = T + 0.014; // RMR 점 높이 (catalog adsPos.y = -sightY)
+  const paint = akPaintTexture();
+  const slideM = new THREE.MeshStandardMaterial({ map: paint, roughnessMap: paint, color: 0x5a5d63, roughness: 0.5, metalness: 0.72 }); // 질화 처리 검정
+  const barrelM = new THREE.MeshStandardMaterial({ color: 0x70747b, roughness: 0.32, metalness: 0.9 });
+  const poly = new THREE.MeshStandardMaterial({ color: 0x1e1f22, roughness: 0.74, metalness: 0.04 });
+  const polyDark = new THREE.MeshStandardMaterial({ color: 0x121315, roughness: 0.8, metalness: 0.02 });
+  const steel = new THREE.MeshStandardMaterial({ color: 0x8a8e95, roughness: 0.35, metalness: 0.88 });
+  const hole = new THREE.MeshStandardMaterial({ color: 0x050506, roughness: 0.9 });
+  const white = new THREE.MeshBasicMaterial({ color: 0xe8e8e2 });
+  const gt = glockGripTexture();
+  const gripM = new THREE.MeshStandardMaterial({ map: gt, bumpMap: gt, bumpScale: 0.0003, color: 0xb0b0b4, roughness: 0.9, metalness: 0.02, side: THREE.DoubleSide });
+  const add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0, parent = group) => {
+    const me = new THREE.Mesh(geo, mat);
+    me.position.set(x, y, z);
+    me.rotation.set(rx, ry, rz);
+    parent.add(me);
+    return me;
+  };
+  const box = (w, h, d, mat, x, y, z, rx = 0, parent = group) => add(softBox(w, h, d), mat, x, y, z, rx, 0, 0, parent);
+  const cylZ = (r, l, mat, x, y, z, seg = 20, parent = group) => add(new THREE.CylinderGeometry(r, r, l, seg), mat, x, y, z, Math.PI / 2, 0, 0, parent);
+  const piece = (pts, thick, bev, mat, parent = group, xo = 0) => add(roundedSideGeo(P(pts), thick, bev), mat, xo, 0, 0, 0, Math.PI / 2, 0, parent);
+  const disc = (r, t, mat, x, y, z, seg = 16, parent = group) => add(new THREE.CylinderGeometry(r, r, t, seg), mat, x, y, z, 0, 0, Math.PI / 2, parent);
+  const SW = 0.0255; // 슬라이드 폭
+  const FW = 0.0232; // 프레임(먼지 덮개) 폭
+  const GW = 0.0302; // 손잡이 폭
+
+  // ================= 슬라이드 (움직임) =================
+  const slideMesh = new THREE.Group();
+  group.add(slideMesh);
+  piece([[0, 4.5], [2.5, 0.8], [5, 0], [170, 0], [173, 0.8], [174, 4], [173.6, 26], [172, 28], [7, 28], [2, 25.5], [0, 21]], SW * XS, 0.0019, slideM, slideMesh);
+  // 앞 · 뒤 세로 톱니 (양옆)
+  for (const [u0, n] of [[15, 6], [141, 9]]) {
+    for (let i = 0; i < n; i++) {
+      for (const sx of [-1, 1]) box(0.001 * XS, len(6, 24), 0.0013, polyDark, sx * (SW / 2 + 0.0001) * XS, Y(15), Z(u0 + i * 3.2), 0, slideMesh);
+    }
+  }
+  // 오른쪽 탄피 배출구 (옆 + 위 모서리) · 안에 보이는 총열 덮개 · 추출기
+  box(0.0012 * XS, len(0.5, 12), len(78, 118), hole, (SW / 2) * XS, Y(6.3), zc(78, 118), 0, slideMesh);
+  box(0.009 * XS, 0.0012, len(78, 118), hole, (SW / 2 - 0.0045) * XS, Y(0.2), zc(78, 118), 0, slideMesh);
+  box(0.0112 * XS, len(2, 11), len(80, 117), barrelM, 0.0035 * XS, Y(6.5), zc(80, 117), 0, slideMesh);
+  box(0.0016 * XS, 0.0028, len(119, 141), steel, (SW / 2 + 0.0004) * XS, Y(9), zc(119, 141), 0, slideMesh);
+  // 왼쪽 각인 (밝은 레이저 각인)
+  {
+    const tx = rollMarkTexture(['GLOCK 19  Gen5', 'AUSTRIA   9x19'], false);
+    const pl = add(new THREE.PlaneGeometry(len(48, 100), len(9, 21)), new THREE.MeshStandardMaterial({ map: tx, transparent: true, alphaTest: 0.05, roughness: 0.6, metalness: 0.3, depthWrite: false }),
+      -(SW / 2 + 0.00025) * XS, Y(15), zc(48, 100), 0, -Math.PI / 2, 0, slideMesh);
+    pl.renderOrder = 1;
+  }
+  // 총구 (총열 끝 · 구멍) · 복좌 스프링 가이드 구멍
+  cylZ(0.0067, 0.003, barrelM, 0, By, Z(0) + 0.0012, 22, slideMesh);
+  cylZ(0.0046, 0.0034, hole, 0, By, Z(0) + 0.0012, 18, slideMesh);
+  cylZ(0.0036, 0.002, hole, 0, Y(21), Z(0) + 0.0006, 16, slideMesh);
+  // 가늠쇠 (흰 점) · U 가늠자 (흰 테두리)
+  box(0.0035 * XS, 0.0052, len(4, 10), slideM, 0, T + 0.0026, zc(4, 10), 0, slideMesh);
+  box(0.0018 * XS, 0.0018, 0.0006, white, 0, T + 0.0032, Z(10) + 0.0003, 0, slideMesh);
+  box(0.017 * XS, 0.0026, len(161, 171), slideM, 0, T + 0.0013, zc(161, 171), 0, slideMesh);
+  for (const sx of [-1, 1]) {
+    box(0.0064 * XS, 0.0036, len(161, 171), slideM, sx * 0.0053 * XS, T + 0.0044, zc(161, 171), 0, slideMesh);
+    box(0.0008 * XS, 0.0026, 0.0006, white, sx * 0.0027 * XS, T + 0.0044, Z(171) + 0.0002, 0, slideMesh);
+  }
+  box(0.0062 * XS, 0.0008, 0.0006, white, 0, T + 0.0028, Z(171) + 0.0002, 0, slideMesh);
+  // MOS 레드닷 (가늠자 앞, 슬라이드와 함께 움직임)
+  {
+    const rmr = buildRMR(0.78, m.darkMetal, m.matteMetal, m.glassMat);
+    rmr.position.set(0, sightY, Z(140));
+    slideMesh.add(rmr);
+  }
+
+  // ================= 폴리머 프레임 =================
+  piece([[8, 28], [176, 28], [181, 29], [186, 32], [187, 36], [183, 39], [175, 41], [170, 46], [171, 60], [175, 80], [180, 100], [185, 118], [184, 121],
+    [134, 121], [130, 118], [124, 100], [118, 80], [113, 66], [109, 62], [104, 58], [100, 46], [96, 42], [60, 41], [14, 40], [9, 37]], FW * XS, 0.0022, poly);
+  // 거친 손잡이 면 (양옆 볼록)
+  piece([[106, 46], [165, 46], [171, 60], [175, 80], [180, 100], [184, 116], [134, 116], [125, 100], [119, 80], [114, 66], [108, 56]], GW * XS, 0.0034, gripM);
+  // 엄지 홈 위 · 손잡이 앞쪽 부드러운 띠 (아래쪽 벌어짐)
+  piece([[126, 112], [184, 112], [186, 121], [133, 121]], (GW + 0.0008) * XS, 0.0022, poly);
+  // 액세서리 레일 (옆 홈 + 아래 가로 홈)
+  for (const sx of [-1, 1]) box(0.0009 * XS, 0.0024, len(10, 54), polyDark, sx * (FW / 2) * XS, Y(32), zc(10, 54));
+  box(0.018 * XS, 0.0014, len(30, 34), polyDark, 0, Y(40), zc(30, 34));
+  // 각진 방아쇠울 (구멍 뚫린 판)
+  {
+    const pt = (u, v) => [-Z(u), Y(v)];
+    const sh = new THREE.Shape();
+    sh.moveTo(...pt(54, 38));
+    sh.lineTo(...pt(53, 61));
+    sh.lineTo(...pt(54, 66));
+    sh.quadraticCurveTo(...pt(55, 70), ...pt(60, 70));
+    sh.lineTo(...pt(100, 69));
+    sh.lineTo(...pt(107, 62));
+    sh.lineTo(...pt(106, 38));
+    sh.closePath();
+    const hp = new THREE.Path();
+    hp.moveTo(...pt(61, 47));
+    hp.lineTo(...pt(61, 59));
+    hp.quadraticCurveTo(...pt(61, 64), ...pt(66, 64));
+    hp.lineTo(...pt(93, 63));
+    hp.quadraticCurveTo(...pt(100, 62), ...pt(99, 55));
+    hp.lineTo(...pt(96, 45));
+    hp.quadraticCurveTo(...pt(94, 42), ...pt(88, 42));
+    hp.lineTo(...pt(66, 42));
+    hp.quadraticCurveTo(...pt(61, 42), ...pt(61, 47));
+    sh.holes.push(hp);
+    const g = new THREE.ExtrudeGeometry(sh, { depth: 0.0105 * XS, bevelEnabled: true, bevelThickness: 0.0013, bevelSize: 0.0013, bevelSegments: 2, curveSegments: 10 });
+    g.translate(0, 0, -0.00525 * XS);
+    add(g, poly, 0, 0, 0, 0, Math.PI / 2, 0);
+  }
+  // 방아쇠 (가운데 안전 날)
+  piece([[86, 42], [92, 42], [92.5, 50], [89.5, 57], [83, 62], [79.5, 61], [82, 56], [85, 50]], 0.0072 * XS, 0.0015, polyDark);
+  piece([[84.5, 47], [86.5, 47], [83, 58.5], [81, 58]], 0.0026 * XS, 0.0005, poly, group, 0);
+  // 탄창 멈치 (왼쪽) · 슬라이드 멈치 (양쪽) · 분해 레버 · 핀 3개
+  box(0.0026 * XS, len(48, 55), len(104, 112), polyDark, -(FW / 2 + 0.0011) * XS, Y(51.5), zc(104, 112));
+  for (const sx of [-1, 1]) {
+    box(0.0016 * XS, 0.0026, len(110, 127), steel, sx * (FW / 2 + 0.0007) * XS, Y(30), zc(110, 127));
+    box(0.0018 * XS, 0.004, len(66, 73), steel, sx * (FW / 2 + 0.0008) * XS, Y(31.5), zc(66, 73));
+    for (const [u, v] of [[63, 36.5], [96, 35], [158, 37]]) disc(0.0013, 0.0008, steel, sx * (FW / 2 + 0.0003) * XS, Y(v), Z(u), 12);
+  }
+
+  // ================= 탄창 (손잡이 기울기, 바닥판 튀어나옴) =================
+  const magMesh = new THREE.Group();
+  const ang = 0.36;
+  box(0.0215 * XS, 0.104, 0.031, polyDark, 0, 0, 0, 0, magMesh);
+  box(0.0262 * XS, 0.0055, 0.047, poly, 0, -0.054, 0.002, ang, magMesh);
+  magMesh.rotation.x = -ang;
+  const ly = -0.054, lz = 0.002;
+  const magRestPos = {
+    x: 0,
+    y: Y(124) - (ly * Math.cos(-ang) - lz * Math.sin(-ang)),
+    z: Z(157) - (ly * Math.sin(-ang) + lz * Math.cos(-ang))
+  };
+  magMesh.position.set(magRestPos.x, magRestPos.y, magRestPos.z);
+  group.add(magMesh);
+
+  return { slideMesh, magMesh, magRestPos, muzzleY: By, muzzleZ: Z(0) - 0.002 };
+}
+
+// ---------------------------------------------------------------------
+// SIG P320 (코요테 · 슬라이드 포트 · 밀폐형 레드닷 · 웨펀 라이트): 사진 왼쪽 옆모습 원본 픽셀 좌표. 1px = K (전장 약 0.203)
+//  슬라이드: 위쪽 포트 3개 · 앞뒤 비스듬한 톱니 · 각인 / 밀폐형 레드닷(앞 높은 창 + 뒤 낮은 몸통) · 검정 가늠쇠·가늠자
+//  프레임: 분해 레버 · 슬라이드 멈치 · 둥근 방아쇠울 · 납작 방아쇠 · 모래 질감 손잡이 · 긴 비버테일 · 연장 탄창
+//  레일에 붙은 라이트(앞 렌즈 베젤 · 몸통 · 검정 고정쇠 · 스위치)
+// ---------------------------------------------------------------------
+let _sandTex = null;
+function sandGripTexture() {
+  if (_sandTex) return _sandTex;
+  const N = 256;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = N;
+  const g = cv.getContext('2d');
+  g.fillStyle = 'rgb(150,112,76)';
+  g.fillRect(0, 0, N, N);
+  let seed = 7;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  for (let i = 0; i < 5200; i++) {
+    const v = rnd();
+    g.fillStyle = v < 0.45 ? 'rgba(92,64,40,0.9)' : v < 0.8 ? 'rgba(196,156,112,0.9)' : 'rgba(225,190,145,0.85)';
+    const s = 1 + rnd() * 2.2;
+    g.fillRect(rnd() * N, rnd() * N, s, s);
+  }
+  const t = new THREE.CanvasTexture(cv);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(22, 22);
+  t.anisotropy = 8;
+  _sandTex = t;
+  return t;
+}
+function buildP320(group, m) {
+  const K = 0.0000861;
+  const XS = 1 / 0.75;
+  const By = 0.032; // 총열 중심
+  const Z = (x) => -0.119 + (x - 80) * K;
+  const Y = (y) => By - (y - 600) * K;
+  const P = (pts) => pts.map(([x, y]) => [Z(x), Y(y)]);
+  const zc = (a, b) => Z((a + b) / 2);
+  const len = (a, b) => Math.abs(b - a) * K;
+  const coy = new THREE.MeshStandardMaterial({ color: 0xa8845f, roughness: 0.55, metalness: 0.22 }); // 코요테 세라코트
+  const coyF = new THREE.MeshStandardMaterial({ color: 0xae8a66, roughness: 0.62, metalness: 0.12 });
+  const coyD = new THREE.MeshStandardMaterial({ color: 0x8a6a4c, roughness: 0.6, metalness: 0.15 });
+  const blk = new THREE.MeshStandardMaterial({ color: 0x1c1d20, roughness: 0.45, metalness: 0.55 });
+  const optM = new THREE.MeshStandardMaterial({ map: akPaintTexture(), color: 0x6a6c70, roughness: 0.45, metalness: 0.7 });
+  const hole = new THREE.MeshStandardMaterial({ color: 0x060606, roughness: 0.9 });
+  const steel = new THREE.MeshStandardMaterial({ color: 0x8e9298, roughness: 0.3, metalness: 0.9 });
+  const lightM = new THREE.MeshStandardMaterial({ color: 0xb98a62, roughness: 0.35, metalness: 0.6 });
+  const chrome = new THREE.MeshStandardMaterial({ color: 0xe8e8ea, roughness: 0.12, metalness: 1.0 });
+  const sand = sandGripTexture();
+  const sandM = new THREE.MeshStandardMaterial({ map: sand, bumpMap: sand, bumpScale: 0.0003, roughness: 0.95, metalness: 0.02, side: THREE.DoubleSide });
+  const add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0, parent = group) => {
+    const me = new THREE.Mesh(geo, mat);
+    me.position.set(x, y, z);
+    me.rotation.set(rx, ry, rz);
+    parent.add(me);
+    return me;
+  };
+  const box = (w, h, d, mat, x, y, z, rx = 0, parent = group) => add(softBox(w, h, d), mat, x, y, z, rx, 0, 0, parent);
+  const cylZ = (r, l, mat, x, y, z, seg = 24, parent = group) => add(new THREE.CylinderGeometry(r, r, l, seg), mat, x, y, z, Math.PI / 2, 0, 0, parent);
+  const piece = (pts, thick, bev, mat, parent = group, xo = 0) => add(roundedSideGeo(P(pts), thick, bev), mat, xo, 0, 0, 0, Math.PI / 2, 0, parent);
+  const disc = (r, t, mat, x, y, z, seg = 18, parent = group) => add(new THREE.CylinderGeometry(r, r, t, seg), mat, x, y, z, 0, 0, Math.PI / 2, parent);
+  const text = (lines, dark, w, h, x, y, z, side, rz = 0, parent = group) => {
+    const tx = rollMarkTexture(lines, dark);
+    const pl = add(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: tx, transparent: true, alphaTest: 0.05, roughness: 0.6, metalness: 0.2, depthWrite: false }),
+      x, y, z, 0, side * Math.PI / 2, rz, parent);
+    pl.renderOrder = 1;
+    return pl;
+  };
+  const slant = (x0, yb, yt, lean, mat, w, parent) => { // 비스듬한 홈 (아래 x0 → 위 x0+lean)
+    const dz = len(0, lean), dy = len(yt, yb);
+    for (const sx of [-1, 1]) {
+      const me = box(0.0011 * XS, Math.hypot(dz, dy), 0.0011, mat, sx * (w / 2 + 0.0001) * XS, Y((yb + yt) / 2), Z(x0 + lean / 2), 0, parent);
+      me.rotation.x = Math.atan2(dz, dy);
+    }
+  };
+  const SW = 0.0254, FW = 0.025, GW = 0.032;
+
+  // ================= 슬라이드 (움직임) =================
+  const slideMesh = new THREE.Group();
+  group.add(slideMesh);
+  piece([[80, 500], [92, 489], [2170, 489], [2200, 520], [2218, 620], [2223, 721], [92, 721], [80, 705]], SW * XS, 0.0018, coy, slideMesh);
+  // 위쪽 포트 3개 (위 홈 + 양옆 구멍)
+  for (const [a, b] of [[312, 437], [509, 616], [705, 830]]) {
+    box(0.016 * XS, 0.0014, len(a, b), hole, 0, Y(489) + 0.0001, zc(a, b), 0, slideMesh);
+    for (const sx of [-1, 1]) box(0.0012 * XS, len(516, 552), len(a + 8, b - 8), hole, sx * (SW / 2) * XS, Y(534), zc(a + 8, b - 8), 0, slideMesh);
+  }
+  // 앞 · 뒤 비스듬한 톱니
+  for (let i = 0; i < 9; i++) slant(300 + i * 56, 712, 585, 55, coyD, SW, slideMesh);
+  for (let i = 0; i < 9; i++) slant(1590 + i * 58, 712, 548, 60, coyD, SW, slideMesh);
+  // 오른쪽 탄피 배출구 · 각인
+  box(0.0012 * XS, len(492, 600), len(1050, 1450), hole, (SW / 2) * XS, Y(546), zc(1050, 1450), 0, slideMesh);
+  box(0.009 * XS, 0.0012, len(1050, 1450), hole, (SW / 2 - 0.0045) * XS, Y(489) + 0.0001, zc(1050, 1450), 0, slideMesh);
+  box(0.011 * XS, len(500, 590), len(1060, 1440), steel, 0.004 * XS, Y(548), zc(1060, 1440), 0, slideMesh);
+  text(['SIG SAUER   P320'], true, len(1230, 1640), len(612, 692), -(SW / 2 + 0.00025) * XS, Y(652), zc(1230, 1640), -1, 0, slideMesh);
+  text(['DH3'], true, len(105, 270), len(521, 572), -(SW / 2 + 0.00025) * XS, Y(546), zc(105, 270), -1, 0, slideMesh);
+  // 총구 · 가이드 구멍
+  cylZ(0.0066, 0.003, steel, 0, By, Z(80) + 0.0012, 22, slideMesh);
+  cylZ(0.0047, 0.0034, hole, 0, By, Z(80) + 0.0012, 18, slideMesh);
+  // 가늠쇠 · 가늠자 (검정, 레드닷과 겹쳐 보임)
+  piece([[152, 489], [160, 412], [265, 400], [277, 489]], 0.004 * XS, 0.0006, blk, slideMesh);
+  box(0.017 * XS, len(450, 489), len(2054, 2143), blk, 0, Y(470), zc(2054, 2143), 0, slideMesh);
+  for (const sx of [-1, 1]) box(0.0062 * XS, len(400, 452), len(2054, 2143), blk, sx * 0.0054 * XS, Y(426), zc(2054, 2143), 0, slideMesh);
+  // 밀폐형 레드닷: 앞 높은 창(통) + 뒤 낮은 몸통(발광부) · 왼쪽 버튼판 · 로고
+  const sightY = Y(318); // 점 높이 (catalog adsPos.y = -sightY)
+  {
+    const opt = new THREE.Group();
+    opt.userData.optic = true;
+    slideMesh.add(opt);
+    const yb = Y(525), yt = Y(205), hw = 0.0142;
+    const sh = new THREE.Shape();
+    sh.moveTo(-hw, yb);
+    sh.lineTo(hw, yb);
+    sh.lineTo(hw, yt - 0.006);
+    sh.quadraticCurveTo(hw, yt, hw - 0.006, yt);
+    sh.lineTo(-hw + 0.006, yt);
+    sh.quadraticCurveTo(-hw, yt, -hw, yt - 0.006);
+    sh.closePath();
+    const wh = new THREE.Path();
+    const ww = 0.0106, w0 = sightY - 0.0085, w1 = sightY + 0.0072;
+    wh.moveTo(-ww, w0 + 0.002);
+    wh.quadraticCurveTo(-ww, w0, -ww + 0.002, w0);
+    wh.lineTo(ww - 0.002, w0);
+    wh.quadraticCurveTo(ww, w0, ww, w0 + 0.002);
+    wh.lineTo(ww, w1 - 0.004);
+    wh.quadraticCurveTo(ww, w1, ww - 0.004, w1);
+    wh.lineTo(-ww + 0.004, w1);
+    wh.quadraticCurveTo(-ww, w1, -ww, w1 - 0.004);
+    wh.closePath();
+    sh.holes.push(wh);
+    const hd = len(1527, 1750);
+    const hg = new THREE.ExtrudeGeometry(sh, { depth: hd, bevelEnabled: true, bevelThickness: 0.0008, bevelSize: 0.0008, bevelSegments: 2, curveSegments: 8 });
+    add(hg, optM, 0, 0, Z(1527), 0, 0, 0, opt);
+    // 비스듬한 앞면 (위가 뒤로 기움)
+    box(0.0284, 0.0012, len(1527, 1560), optM, 0, yt - 0.0004, Z(1545), 0, opt);
+    // 렌즈 (옅은 유리) · 빨간 점
+    add(new THREE.PlaneGeometry(ww * 2, w1 - w0), m.glassMat, 0, (w0 + w1) / 2, Z(1532), 0, 0, 0, opt);
+    add(new THREE.CircleGeometry(0.00055, 12), new THREE.MeshBasicMaterial({ color: 0xff2020 }), 0, sightY, Z(1533), 0, 0, 0, opt);
+    // 뒤 몸통 (발광부, 낮음) + 경사
+    add(roundedSideGeo(P([[1750, 525], [1750, 418], [1800, 418], [1830, 440], [2036, 445], [2036, 525]]), 0.026, 0.0016), optM, 0, 0, 0, 0, Math.PI / 2, 0, opt);
+    disc(0.0026, 0.0012, blk, -0.0136, Y(480), Z(1965), 18, opt);
+    // 왼쪽 버튼판 (둥근 직사각형 + ▲▼ 버튼 2개) · 로고 고리
+    box(0.0012, len(440, 510), len(1580, 1720), blk, -(hw + 0.0006), Y(475), zc(1580, 1720), 0, opt);
+    for (const x of [1612, 1688]) disc(0.0019, 0.0012, new THREE.MeshStandardMaterial({ color: 0x3a3c40, roughness: 0.5 }), -(hw + 0.0012), Y(475), Z(x), 16, opt);
+    add(new THREE.TorusGeometry(0.0036, 0.00035, 6, 24), blk, -(hw + 0.0002), Y(305), Z(1595), 0, Math.PI / 2, 0, opt);
+    // 받침판 (슬라이드에 닿는 면)
+    box(0.024, len(521, 530), len(1520, 2040), blk, 0, Y(526), zc(1520, 2040), 0, opt);
+  }
+
+  // ================= 프레임 (코요테 폴리머) =================
+  piece([[80, 722], [2223, 722], [2250, 740], [2290, 790], [2350, 828], [2410, 834], [2437, 838], [2420, 858], [2350, 870], [2304, 880], [2232, 918], [2195, 1000],
+    [2187, 1079], [2200, 1221], [2240, 1450], [2268, 1579], [2300, 1800], [2321, 1918], [1800, 1918], [1785, 1880], [1768, 1800], [1730, 1560], [1700, 1420],
+    [1679, 1380], [1640, 1290], [1618, 1240], [1622, 1100], [1620, 965], [1600, 945], [1071, 945], [1040, 938], [420, 900], [110, 895], [84, 875]], FW * XS, 0.0024, coyF);
+  // 레일 홈 (먼지 덮개 아래) · 앞 덮개 단차
+  for (const sx of [-1, 1]) box(0.0009 * XS, len(870, 888), len(430, 1040), coyD, sx * (FW / 2) * XS, Y(879), zc(430, 1040));
+  box(0.0009 * XS, len(722, 900), 0.0008, coyD, -(FW / 2) * XS, Y(811), Z(410));
+  // 둥근 방아쇠울
+  {
+    const pt = (x, y) => [-Z(x), Y(y)];
+    const sh = new THREE.Shape();
+    sh.moveTo(...pt(1040, 936));
+    sh.lineTo(...pt(1050, 1170));
+    sh.quadraticCurveTo(...pt(1058, 1240), ...pt(1130, 1240));
+    sh.lineTo(...pt(1630, 1250));
+    sh.lineTo(...pt(1640, 940));
+    sh.closePath();
+    const hp = new THREE.Path();
+    hp.moveTo(...pt(1089, 1010));
+    hp.quadraticCurveTo(...pt(1089, 955), ...pt(1150, 955));
+    hp.lineTo(...pt(1550, 955));
+    hp.quadraticCurveTo(...pt(1616, 955), ...pt(1616, 1020));
+    hp.lineTo(...pt(1612, 1160));
+    hp.quadraticCurveTo(...pt(1608, 1213), ...pt(1550, 1213));
+    hp.lineTo(...pt(1150, 1213));
+    hp.quadraticCurveTo(...pt(1089, 1213), ...pt(1089, 1160));
+    hp.closePath();
+    sh.holes.push(hp);
+    const g = new THREE.ExtrudeGeometry(sh, { depth: 0.012 * XS, bevelEnabled: true, bevelThickness: 0.0014, bevelSize: 0.0014, bevelSegments: 2, curveSegments: 12 });
+    g.translate(0, 0, -0.006 * XS);
+    add(g, coyF, 0, 0, 0, 0, Math.PI / 2, 0);
+  }
+  // 납작한 방아쇠 (가운데 홈)
+  piece([[1395, 1000], [1450, 1005], [1440, 1060], [1405, 1130], [1365, 1205], [1340, 1222], [1348, 1180], [1378, 1100], [1398, 1040]], 0.0062 * XS, 0.0012, blk);
+  // 분해 레버 · 슬라이드 멈치 · 탄창 멈치 (격자)
+  piece([[1116, 760], [1160, 732], [1420, 740], [1420, 800], [1290, 805], [1230, 838], [1180, 838]], 0.0022 * XS, 0.0008, blk, group, -(FW / 2 + 0.0011) * XS);
+  for (let i = 0; i < 4; i++) box(0.0008 * XS, 0.0007, len(1260, 1410), coyD, -(FW / 2 + 0.0023) * XS, Y(752 + i * 13), zc(1260, 1410));
+  for (const sx of [-1, 1]) box(0.0018 * XS, len(739, 793), len(1723, 1848), blk, sx * (FW / 2 + 0.0008) * XS, Y(766), zc(1723, 1848));
+  disc(0.0043, 0.0024, blk, -(FW / 2 + 0.0012) * XS, Y(1204), Z(1688), 22);
+  for (let i = -2; i <= 2; i++) {
+    box(0.0007 * XS, 0.0006, 0.0078 - Math.abs(i) * 0.0014, coyD, -(FW / 2 + 0.0025) * XS, Y(1204) + i * 0.0015, Z(1688));
+    box(0.0007 * XS, 0.0078 - Math.abs(i) * 0.0014, 0.0006, coyD, -(FW / 2 + 0.0025) * XS, Y(1204), Z(1688) + i * 0.0015);
+  }
+  // 모래 질감 손잡이 판 · 나사 2개 · 세로 각인 · 앞쪽 톱니
+  piece([[1598, 793], [2107, 793], [2125, 812], [2150, 1000], [2200, 1250], [2260, 1550], [2300, 1850], [2290, 1905], [1990, 1910], [1964, 1880], [1900, 1600],
+    [1820, 1350], [1760, 1200], [1700, 1000], [1640, 830]], GW * XS, 0.003, sandM);
+  for (const [x, y] of [[1920, 1132], [2071, 1784]]) {
+    for (const sx of [-1, 1]) {
+      disc(0.0035, 0.0012, blk, sx * (GW / 2 + 0.0002) * XS, Y(y), Z(x), 18);
+      box(0.0006 * XS, 0.0058, 0.0008, hole, sx * (GW / 2 + 0.0008) * XS, Y(y), Z(x), 0.3);
+    }
+  }
+  text(['SIGSAUER'], false, len(1380, 1790), len(0, 70), -(GW / 2 + 0.0003) * XS, Y(1585), Z(2040), -1, -1.27);
+  for (let i = 0; i < 12; i++) {
+    const yy = 1450 + i * 20, xx = 1700 + (yy - 1420) * 0.2;
+    box(0.022 * XS, 0.0007, 0.0016, coyD, 0, Y(yy), Z(xx - 4));
+  }
+
+  // ================= 웨펀 라이트 (레일에 고정) =================
+  {
+    const cy = Y(1132);
+    box(0.0296 * XS, len(936, 1284), len(411, 929), lightM, 0, Y(1110), zc(411, 929));
+    box(0.022 * XS, len(900, 940), len(560, 900), lightM, 0, Y(920), zc(560, 900));
+    cylZ(0.0139, len(161, 411), lightM, 0, cy, zc(161, 411), 32);
+    cylZ(0.0142, len(200, 216), chrome, 0, cy, zc(200, 216), 32);
+    for (const x of [338, 352, 366]) cylZ(0.0141, len(0, 5), coyD, 0, cy, Z(x), 32);
+    cylZ(0.0118, 0.0006, new THREE.MeshStandardMaterial({ color: 0xf2f2ea, roughness: 0.08, metalness: 0.2, emissive: 0x222218 }), 0, cy, Z(161) - 0.0003, 32);
+    box(0.032 * XS, len(962, 1275), len(929, 1071), blk, 0, Y(1118), zc(929, 1071));
+    for (const sx of [-1, 1]) {
+      box(0.0026 * XS, len(1150, 1205), len(990, 1090), blk, sx * (0.016 + 0.0013) * XS, Y(1178), zc(990, 1090));
+      disc(0.0058, 0.002, blk, sx * (0.0148 + 0.001) * XS, Y(1012), Z(608), 24);
+      disc(0.0024, 0.0016, hole, sx * (0.0148 + 0.0008) * XS, Y(1016), Z(494), 14);
+    }
+    text(['TLR-1 HL', 'STREAMLIGHT'], false, len(474, 790), len(1120, 1215), -(0.0148 + 0.0003) * XS, Y(1166), zc(474, 790), -1);
+  }
+
+  // ================= 연장 탄창 (바닥 슬리브 보임) =================
+  const magMesh = new THREE.Group();
+  const ang = 0.2;
+  box(0.024 * XS, 0.12, 0.033, coyD, 0, 0, 0, 0, magMesh);
+  box(0.031 * XS, 0.028, 0.041, coyF, 0, -0.074, 0.002, 0, magMesh);
+  for (const sx of [-1, 1]) box(0.0012 * XS, 0.012, 0.024, sandM, sx * 0.0156 * XS, -0.074, 0.003, 0, magMesh);
+  box(0.032 * XS, 0.004, 0.043, coyF, 0, -0.0865, 0.002, 0, magMesh);
+  magMesh.rotation.x = -ang;
+  const magRestPos = { x: 0, y: Y(2239) + 0.088 * Math.cos(ang), z: Z(2060) - 0.088 * Math.sin(ang) };
+  magMesh.position.set(magRestPos.x, magRestPos.y, magRestPos.z);
+  group.add(magMesh);
+
+  return { slideMesh, magMesh, magRestPos, muzzleY: By, muzzleZ: Z(80) - 0.002, sightY };
 }
 
 function buildWW2Gun(id, group, mats) {
@@ -7014,16 +7809,35 @@ function addIronSights(group, yCenter, zRear, zFront, darkMetal) {
 }
 
 // ---------------------------------------------------------------------
-// ACOG 4×32 (TA31 형태, 사진 참고) — 각진 앞 하우징 + 광섬유
-//  · 앞: 32mm 대물렌즈 경통 (살짝 벌어진 후드)
-//  · 가운데: 위가 평평하고 모서리가 둥근 프리즘 하우징 (뒤쪽이 비스듬히 낮아짐)
-//  · 뒤: 가는 접안 경통 + 고무 아이컵
-//  · 위·오른쪽 조절 다이얼 캡, 아래 일체형 레일 클램프 + 왼쪽 손나사 2개
-//  railTop: 레일 윗면 높이, zc: 하우징 중심 위치
+// 4×32 프리즘 조준경 (사진 참고)
+//  · 앞: 굵은 원통형 대물 경통 + 위가 튀어나온 차양 + 위 광섬유(빨강) + 아래 받침
+//  · 가운데: 뒤로 가늘어지는 원뿔 경통 + 위 고저 터렛(빨간 띠) + 왼쪽 밝기 다이얼(0·1·2·3)
+//  · 뒤: 굵은 링 플랜지(양옆 돌기) → 접안 경통 + 위 접이식 보조 가늠자
+//  · 아래: 긴 레일 클램프 + 왼쪽 큰 손나사 2개
+//  railTop: 레일 윗면 높이, zc: 하우징 중심 위치 (광축 = railTop + 0.042)
 // ---------------------------------------------------------------------
+let _acogDialTex = null;
+function acogDialTexture() {
+  if (_acogDialTex) return _acogDialTex;
+  const cv = document.createElement('canvas');
+  cv.width = 128; cv.height = 128;
+  const x = cv.getContext('2d');
+  x.fillStyle = '#121314'; x.beginPath(); x.arc(64, 64, 63, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = '#2a2c2e'; x.lineWidth = 6; x.stroke();
+  x.fillStyle = '#e9e6dc'; x.font = 'bold 19px Arial'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  const labs = ['0', '3', '2', '1', '1', '2', '3'];
+  labs.forEach((t, i) => {
+    const an = Math.PI * (0.62 + i * 0.29);
+    x.save(); x.translate(64 + Math.cos(an) * 42, 64 + Math.sin(an) * 42); x.rotate(an + Math.PI / 2); x.fillText(t, 0, 0); x.restore();
+  });
+  x.strokeStyle = '#e9e6dc'; x.lineWidth = 3;
+  x.beginPath(); x.arc(64, 64, 16, Math.PI * 1.1, Math.PI * 2.1); x.stroke();
+  x.beginPath(); x.moveTo(64, 64); x.lineTo(64 + 20, 64 - 8); x.stroke();
+  _acogDialTex = new THREE.CanvasTexture(cv);
+  return _acogDialTex;
+}
+
 function addAcogMesh(group, railTop, zc, darkMetal, matteMetal, rubber, glassMat) {
-  // (사진 참고: TA31 형태) 뒤 굵은 접안부 + 사각 플랜지 / 가운데 경통 + 위·오른쪽 다이얼
-  //  앞: 위로 솟는 각진 대물 하우징 + 윗면 빨간 광섬유 / 아래: 길고 낮은 플랫탑 마운트
   const g = new THREE.Group();
   g.position.set(0, railTop, zc);
   group.add(g);
@@ -7034,94 +7848,105 @@ function addAcogMesh(group, railTop, zc, darkMetal, matteMetal, rubber, glassMat
     g.add(m);
     return m;
   };
-  const sideExtrude = (prof, thick, mat, bev = 0.005) => {
+  // 옆에서 본 윤곽 [z, y] 를 x 방향으로 두께만큼 밀어냄
+  const sideExtrude = (prof, thick, mat, bev = 0.004, x0 = 0) => {
     const sh = new THREE.Shape();
     sh.moveTo(-prof[0][0], prof[0][1]);
     for (let i = 1; i < prof.length; i++) sh.lineTo(-prof[i][0], prof[i][1]);
     sh.closePath();
-    const geo = new THREE.ExtrudeGeometry(sh, { depth: thick - bev * 2, bevelEnabled: true, bevelThickness: bev, bevelSize: bev * 0.85, bevelSegments: 3, curveSegments: 4 });
+    const geo = new THREE.ExtrudeGeometry(sh, { depth: Math.max(0.0005, thick - bev * 2), bevelEnabled: bev > 0, bevelThickness: bev, bevelSize: bev * 0.85, bevelSegments: 3, curveSegments: 4 });
     geo.translate(0, 0, -(thick - bev * 2) / 2);
-    return add(geo, mat, 0, 0, 0, 0, Math.PI / 2, 0);
+    return add(geo, mat, x0, 0, 0, 0, Math.PI / 2, 0);
   };
-  const axisY = 0.042; // 광축 높이 (레일 윗면 기준)
+  const tube = (r0, r1, z0, z1, mat, seg = 24) => add(new THREE.CylinderGeometry(r1, r0, z1 - z0, seg), mat, 0, axisY, (z0 + z1) / 2, Math.PI / 2);
+  const axisY = 0.042;
+  const black = new THREE.MeshStandardMaterial({ color: 0x141516, roughness: 0.55, metalness: 0.35 });
+  const blackSoft = new THREE.MeshStandardMaterial({ color: 0x1b1c1e, roughness: 0.8, metalness: 0.1 });
 
-  // ---- 마운트: 레일 클램프 블록 + 위 받침 (뒤쪽 비스듬) + 가로 볼트 + 왼쪽 손나사 ----
-  add(softBox(0.03, 0.011, 0.086), darkMetal, 0, 0.0055, 0);
-  sideExtrude([[0.046, 0.0095], [-0.059, 0.0095], [-0.059, 0.022], [0.03, 0.022]], 0.034, darkMetal, 0.003);
-  for (const bz of [0.022, -0.045]) {
-    add(new THREE.CylinderGeometry(0.0034, 0.0034, 0.037, 10), matteMetal, 0, 0.005, bz, 0, 0, Math.PI / 2);
-  }
-  const nut = add(new THREE.CylinderGeometry(0.0075, 0.0075, 0.007, 12), matteMetal, -0.021, 0.006, -0.03, 0, 0, Math.PI / 2);
-  nut.userData.knob = true;
-  for (let k = 0; k < 8; k++) {
-    const an = (k / 8) * Math.PI * 2;
-    add(new THREE.BoxGeometry(0.0072, 0.0015, 0.0015), darkMetal, -0.021, 0.006 + Math.cos(an) * 0.0075, -0.03 + Math.sin(an) * 0.0075, an);
-  }
-
-  // ---- 앞 대물 하우징 (각진 측면 윤곽: 위가 앞쪽으로 솟음) ----
-  sideExtrude([
-    [0.034, 0.0215], [-0.059, 0.0205], [-0.0605, 0.074], [-0.054, 0.0785], [0.02, 0.062], [0.03, 0.0545]
-  ], 0.044, darkMetal, 0.006);
-  // 옆면 오목 패널 (각진 하우징 옆 홈)
-  for (const sx of [-1, 1]) {
-    add(new THREE.BoxGeometry(0.001, 0.003, 0.07), matteMetal, sx * 0.0222, 0.028, -0.014, 0.01);
-    add(new THREE.BoxGeometry(0.001, 0.003, 0.06), matteMetal, sx * 0.0222, 0.064, -0.028, 0.2);
-  }
-  // 앞 렌즈 (안으로 들어간 대물렌즈 + 테두리)
-  add(new THREE.CylinderGeometry(0.019, 0.019, 0.004, 22), rubber, 0, axisY + 0.002, -0.0595, Math.PI / 2);
-  add(new THREE.TorusGeometry(0.0188, 0.0016, 6, 22), matteMetal, 0, axisY + 0.002, -0.0615);
-  const lensF = add(new THREE.CircleGeometry(0.0172, 22), new THREE.MeshStandardMaterial({ color: 0x3a2c18, roughness: 0.08, metalness: 0.6, transparent: true, opacity: 0.55 }), 0, axisY + 0.002, -0.0617, 0, Math.PI, 0);
-  lensF.renderOrder = 2;
-
-  // ---- 윗면 광섬유 (빨간 집광 섬유 + 투명 덮개 + 양옆 턱) ----
-  const fz0 = 0.026, fy0 = 0.0605, fz1 = -0.054, fy1 = 0.0785;
-  const fl = Math.hypot(fz1 - fz0, fy1 - fy0);
-  const fa = Math.atan2(fy1 - fy0, fz0 - fz1);
-  const fcz = (fz0 + fz1) / 2;
-  const fcy = (fy0 + fy1) / 2 + 0.0055;
-  const fiberMat = new THREE.MeshStandardMaterial({ color: 0xff2a2a, emissive: 0xaa1010, emissiveIntensity: 0.7, roughness: 0.3, metalness: 0.1 });
-  const fiberCover = new THREE.MeshStandardMaterial({ color: 0xdfe6ea, roughness: 0.05, metalness: 0.2, transparent: true, opacity: 0.35 });
-  add(new THREE.BoxGeometry(0.004, 0.003, fl * 0.94), fiberMat, 0, fcy + 0.002, fcz, fa);
-  add(new THREE.BoxGeometry(0.003, 0.0025, fl * 0.9), fiberMat, 0.006, fcy + 0.0015, fcz, fa);
-  add(new THREE.BoxGeometry(0.02, 0.003, fl * 0.96), fiberCover, 0, fcy + 0.004, fcz, fa);
-  for (const sx of [-1, 1]) add(new THREE.BoxGeometry(0.004, 0.006, fl), darkMetal, sx * 0.0125, fcy + 0.003, fcz, fa);
-
-  // ---- 가운데 경통 + 사각 플랜지 (모서리 나사) ----
-  add(new THREE.CylinderGeometry(0.0185, 0.021, 0.042, 20), darkMetal, 0, axisY, 0.036, Math.PI / 2);
-  add(softBox(0.044, 0.046, 0.02), darkMetal, 0, axisY, 0.066);
-  for (const sx of [-1, 1]) for (const dy of [-0.018, 0.018]) {
-    add(new THREE.CylinderGeometry(0.0026, 0.0026, 0.003, 8), matteMetal, sx * 0.0222, axisY + dy, 0.072, 0, 0, Math.PI / 2);
-  }
-
-  // ---- 뒤 접안부 (굵은 경통 + 고무 링) ----
-  add(new THREE.CylinderGeometry(0.0185, 0.0185, 0.02, 20), darkMetal, 0, axisY, 0.085, Math.PI / 2);
-  add(new THREE.CylinderGeometry(0.0212, 0.0205, 0.018, 22), rubber, 0, axisY, 0.102, Math.PI / 2);
-  add(new THREE.TorusGeometry(0.0195, 0.0024, 6, 22), rubber, 0, axisY, 0.111);
-  add(new THREE.CylinderGeometry(0.0214, 0.0214, 0.003, 22), matteMetal, 0, axisY, 0.096, Math.PI / 2);
-  add(new THREE.CircleGeometry(0.015, 18), glassMat, 0, axisY, 0.104);
-
-  // ---- 조절 다이얼 (위: 고저 / 오른쪽: 편차) ----
-  const cap = (x, y, z, rz) => {
-    const c = new THREE.Group();
-    c.position.set(x, y, z);
-    c.rotation.z = rz;
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.0115, 0.0125, 0.006, 18), darkMetal);
-    base.position.y = 0.003;
-    const top = new THREE.Mesh(new THREE.CylinderGeometry(0.0108, 0.0108, 0.009, 18), matteMetal);
-    top.position.y = 0.0105;
-    c.add(base, top);
-    for (let k = 0; k < 2; k++) {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.0108, 0.0009, 4, 18), darkMetal);
-      ring.rotation.x = Math.PI / 2;
-      ring.position.y = 0.008 + k * 0.004;
-      c.add(ring);
+  // ---- 아래: 긴 레일 클램프 (아래 레일 물림 + 위 받침) ----
+  sideExtrude([[-0.062, 0.0], [0.05, 0.0], [0.05, 0.0105], [-0.062, 0.0105]], 0.03, black, 0.0015);
+  sideExtrude([[-0.058, 0.0105], [0.046, 0.0105], [0.04, 0.019], [-0.058, 0.021]], 0.026, black, 0.002);
+  for (const sx of [-1, 1]) add(new THREE.BoxGeometry(0.002, 0.004, 0.108), matteMetal, sx * 0.0152, 0.004, -0.006); // 물림 턱
+  add(new THREE.CylinderGeometry(0.006, 0.006, 0.01, 14), black, 0.017, 0.012, 0.047, 0, 0, Math.PI / 2); // 뒤쪽 오른 나사
+  // 왼쪽 큰 손나사 2개 (홈 파인 둥근 머리 + 가운데 육각 구멍)
+  for (const nz of [-0.046, 0.024]) {
+    add(new THREE.CylinderGeometry(0.0098, 0.0098, 0.007, 20), black, -0.0185, 0.006, nz, 0, 0, Math.PI / 2);
+    add(new THREE.CylinderGeometry(0.0072, 0.0098, 0.004, 20), black, -0.0235, 0.006, nz, 0, 0, Math.PI / 2);
+    for (let k = 0; k < 6; k++) {
+      const an = (k / 6) * Math.PI * 2;
+      add(new THREE.BoxGeometry(0.0062, 0.0018, 0.0022), matteMetal, -0.019, 0.006 + Math.cos(an) * 0.0094, nz + Math.sin(an) * 0.0094, an);
     }
-    g.add(c);
-  };
-  cap(0, axisY + 0.017, 0.041, 0);
-  cap(0.017, axisY, 0.041, -Math.PI / 2);
+    add(new THREE.CylinderGeometry(0.0028, 0.0028, 0.001, 6), rubber, -0.0258, 0.006, nz, 0, 0, Math.PI / 2);
+  }
 
-  if (window.UrbanFPS.weaponEnvMap) g.traverse((o) => { if (o.isMesh && o.material.metalness > 0.5 && !o.material.envMap) { o.material.envMap = window.UrbanFPS.weaponEnvMap; } });
+  // ---- 앞 대물 경통 (원통형 · 사진 참고) ----
+  //  굵은 원통 → 원뿔로 가늘어짐 · 앞 끝 테두리 + 위쪽이 앞으로 튀어나온 차양
+  add(new THREE.CylinderGeometry(0.0262, 0.0262, 0.036, 32, 1, true), new THREE.MeshStandardMaterial({ color: 0x141516, roughness: 0.55, metalness: 0.35, side: THREE.DoubleSide }), 0, axisY, -0.046, Math.PI / 2); // 앞이 뚫린 굵은 원통
+  tube(0.0262, 0.0188, -0.028, 0.012, black, 32);
+  add(new THREE.TorusGeometry(0.0252, 0.0022, 8, 32), black, 0, axisY, -0.064);
+  // 차양: 위쪽 반원만 앞으로 (위가 더 길게)
+  const hood = new THREE.CylinderGeometry(0.0262, 0.0262, 0.012, 32, 1, true, -Math.PI * 0.55, Math.PI * 1.1);
+  add(hood, black, 0, axisY, -0.07, Math.PI / 2, 0, 0);
+  // 옆면 얕은 홈 (원통 위 길쭉한 패널)
+  for (const sx of [-1, 1]) add(new THREE.BoxGeometry(0.0015, 0.006, 0.03), blackSoft, sx * 0.0258, axisY - 0.004, -0.046);
+  // 대물렌즈 (안으로 들어간 32mm 렌즈 + 검은 내벽)
+  tube(0.0232, 0.0232, -0.064, -0.054, new THREE.MeshStandardMaterial({ color: 0x070708, roughness: 0.9, metalness: 0, side: THREE.BackSide }), 28);
+  add(new THREE.TorusGeometry(0.0178, 0.0014, 6, 26), matteMetal, 0, axisY, -0.054);
+  const lensF = add(new THREE.CircleGeometry(0.0172, 26), new THREE.MeshStandardMaterial({ color: 0x3a2a30, roughness: 0.04, metalness: 0.75, transparent: true, opacity: 0.65 }), 0, axisY, -0.0545, 0, Math.PI, 0);
+  lensF.renderOrder = 2;
+  // 아래: 경통과 마운트를 잇는 받침 (옆에서 보면 비스듬한 판)
+  sideExtrude([[-0.056, 0.019], [-0.056, axisY - 0.02], [-0.01, axisY - 0.017], [0.03, 0.021], [0.03, 0.019]], 0.022, black, 0.002);
+
+  // ---- 위 광섬유: 차양 위에서 터렛 쪽으로 비스듬히 내려옴 (빨간 섬유 + 투명 덮개) ----
+  {
+    const z0 = -0.072, y0 = axisY + 0.0285, z1 = 0.021, y1 = axisY + 0.0195;
+    const L = Math.hypot(z1 - z0, y1 - y0);
+    const ang = Math.atan2(y0 - y1, z1 - z0);
+    const cz = (z0 + z1) / 2, cy = (y0 + y1) / 2;
+    const fiberMat = new THREE.MeshStandardMaterial({ color: 0xff2a2a, emissive: 0xcc1414, emissiveIntensity: 0.8, roughness: 0.3, metalness: 0.1 });
+    const cover = new THREE.MeshStandardMaterial({ color: 0xe6ecef, roughness: 0.05, metalness: 0.2, transparent: true, opacity: 0.4 });
+    add(new THREE.BoxGeometry(0.0035, 0.0025, L), fiberMat, -0.002, cy + 0.0015, cz, ang);
+    add(new THREE.BoxGeometry(0.0025, 0.002, L * 0.96), fiberMat, 0.0035, cy + 0.001, cz, ang);
+    add(new THREE.BoxGeometry(0.014, 0.006, L), cover, 0, cy + 0.003, cz, ang);
+    for (const sx of [-1, 1]) add(new THREE.BoxGeometry(0.003, 0.007, L), black, sx * 0.0085, cy + 0.0015, cz, ang);
+  }
+
+  // ---- 가운데 경통 ----
+  tube(0.0188, 0.0188, 0.012, 0.046, black);
+  // 위 고저 터렛: 빨간 띠 + 굵은 널링 캡
+  add(new THREE.CylinderGeometry(0.0115, 0.0115, 0.002, 22), new THREE.MeshStandardMaterial({ color: 0x9a1414, roughness: 0.5, metalness: 0.2 }), 0, axisY + 0.0195, 0.033);
+  add(new THREE.CylinderGeometry(0.0105, 0.0108, 0.0125, 22), black, 0, axisY + 0.027, 0.033);
+  for (let k = 0; k < 18; k++) {
+    const an = (k / 18) * Math.PI * 2;
+    add(new THREE.BoxGeometry(0.0016, 0.011, 0.0016), blackSoft, Math.cos(an) * 0.0108, axisY + 0.027, 0.033 + Math.sin(an) * 0.0108, 0, -an, 0);
+  }
+  add(new THREE.CylinderGeometry(0.0098, 0.0098, 0.001, 22), blackSoft, 0, axisY + 0.0335, 0.033);
+  // 왼쪽 밝기 다이얼 (숫자 0~3)
+  add(new THREE.CylinderGeometry(0.0118, 0.0118, 0.006, 24), black, -0.0205, axisY, 0.033, 0, 0, Math.PI / 2);
+  add(new THREE.CircleGeometry(0.0112, 24), new THREE.MeshStandardMaterial({ map: acogDialTexture(), roughness: 0.6, metalness: 0.2 }), -0.0237, axisY, 0.033, 0, -Math.PI / 2, 0);
+  // 오른쪽 편차 터렛 (작은 캡)
+  add(new THREE.CylinderGeometry(0.009, 0.009, 0.008, 18), black, 0.021, axisY, 0.033, 0, 0, Math.PI / 2);
+
+  // ---- 굵은 링 플랜지 (양옆 돌기) ----
+  tube(0.0215, 0.0245, 0.046, 0.05, black);
+  tube(0.0245, 0.0245, 0.05, 0.068, black);
+  tube(0.0245, 0.021, 0.068, 0.072, black);
+  for (const sx of [-1, 1]) {
+    add(new THREE.BoxGeometry(0.006, 0.016, 0.014), black, sx * 0.0265, axisY + 0.004, 0.059);
+    add(new THREE.CylinderGeometry(0.0022, 0.0022, 0.003, 8), matteMetal, sx * 0.0298, axisY - 0.012, 0.059, 0, 0, Math.PI / 2);
+  }
+  // ---- 접안 경통 + 끝 고무 ----
+  tube(0.0195, 0.0195, 0.072, 0.1, black);
+  tube(0.0205, 0.0205, 0.1, 0.106, rubber);
+  add(new THREE.TorusGeometry(0.0195, 0.0017, 6, 24), rubber, 0, axisY, 0.106);
+  add(new THREE.CircleGeometry(0.0165, 22), glassMat, 0, axisY, 0.103);
+  // ---- 위 접이식 보조 가늠자 (세운 상태: 경통 띠 + 뒤로 기운 판) ----
+  add(new THREE.CylinderGeometry(0.021, 0.021, 0.012, 24, 1, true), black, 0, axisY, 0.091, Math.PI / 2);
+  add(new THREE.BoxGeometry(0.012, 0.006, 0.012), black, 0, axisY + 0.022, 0.091);
+  sideExtrude([[0.086, axisY + 0.024], [0.094, axisY + 0.024], [0.098, axisY + 0.038], [0.093, axisY + 0.039]], 0.008, black, 0.0008);
+  add(new THREE.BoxGeometry(0.003, 0.006, 0.004), black, 0.005, axisY + 0.03, 0.093);
+
+  if (window.UrbanFPS.weaponEnvMap) g.traverse((o) => { if (o.isMesh && o.material.metalness > 0.3 && !o.material.envMap) { o.material.envMap = window.UrbanFPS.weaponEnvMap; } });
   return g;
 }
 
@@ -7410,6 +8235,45 @@ function addScopeMesh(group, yCenter, zPos, length, darkMetal, matteMetal, objRa
 // 지정사수 소총 길이 배율 (모델 + 카탈로그 총구 위치에 같이 적용)
 window.UrbanFPS.DMR_LENGTH_SCALE = { ar15: 1.15, psg1: 1.15, sks: 1.15, vss: 1.15, mk14: 1.15 };
 
+// 조준선(sx, sy)에 닿는 가장 앞쪽의 가는 기둥(= 가늠쇠)을 찾아 그 끝에 형광 초록 점을 붙임
+window.UrbanFPS.addFrontSightDot = function addFrontSightDot(group, sx, sy, eyeZ = 0.3) {
+  group.updateMatrixWorld(true);
+  const box = new THREE.Box3();
+  let best = null;
+  group.traverse((o) => {
+    if (!o.isMesh || !o.geometry || !o.visible) return;
+    const m = o.material;
+    if (!m || m.transparent || m.isMeshBasicMaterial) return;
+    if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+    box.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld);
+    if (box.max.y < sy - 0.0045 || box.max.y > sy + 0.006) return;
+    if (box.min.x > sx + 0.0025 || box.max.x < sx - 0.0025) return;
+    if (box.max.x - box.min.x > 0.016) return;
+    if (box.max.y - box.min.y < 0.003) return;
+    const cz = (box.min.z + box.max.z) / 2;
+    if (cz > -0.12) return; // 눈앞의 가늠자는 제외
+    if (!best || cz < best.cz) best = { cz, top: box.max.y, back: box.max.z, front: box.min.z, w: box.max.x - box.min.x };
+  });
+  if (!best) return null;
+  // 가늠쇠 기둥 두께보다 가늘게 (지름 = 기둥 폭의 84%)
+  const r = Math.max(0.0008, Math.min(0.0016, best.w * 0.42));
+  const dot = new THREE.Group();
+  const core = new THREE.Mesh(new THREE.SphereGeometry(r, 10, 8), new THREE.MeshBasicMaterial({ color: 0x5dff2a }));
+  dot.add(core);
+  // 영점: 점의 중심 = 조준선(화면 정중앙, 탄이 나가는 곳)
+  //  가늠쇠 기둥 끝이 점 위 끝보다 낮으면 기둥을 살짝 늘려 점이 기둥 끝에 박혀 있게 함
+  const topY = sy + r;
+  dot.position.set(sx, sy, Math.min(best.back, best.cz + 0.003) + r * 0.3);
+  if (best.top < topY - 0.0003) {
+    const ext = new THREE.Mesh(new THREE.BoxGeometry(best.w, topY - best.top + 0.0002, 0.003), new THREE.MeshStandardMaterial({ color: 0x1d2127, roughness: 0.5, metalness: 0.7 }));
+    ext.position.set(sx, (topY + best.top) / 2, dot.position.z - r * 0.3 - 0.0012);
+    group.add(ext);
+  }
+  dot.userData.sightDot = true;
+  group.add(dot);
+  return dot;
+};
+
 window.UrbanFPS.buildWeaponMesh = function buildWeaponMesh(id) {
   const group = new THREE.Group();
   const darkMetal = new THREE.MeshStandardMaterial({ color: 0x1d2127, roughness: 0.38, metalness: 0.82 });
@@ -7438,6 +8302,34 @@ window.UrbanFPS.buildWeaponMesh = function buildWeaponMesh(id) {
     magRestPos = lg.magRestPos;
     muzzleY = lg.muzzleY;
     muzzleZ = lg.muzzleZ;
+  } else if (id === 'm1911') {
+    const cm = buildM1911(group);
+    slideMesh = cm.slideMesh;
+    magMesh = cm.magMesh;
+    magRestPos = cm.magRestPos;
+    muzzleY = cm.muzzleY;
+    muzzleZ = cm.muzzleZ;
+  } else if (id === 'deagle') {
+    const de = buildDeagle(group);
+    slideMesh = de.slideMesh;
+    magMesh = de.magMesh;
+    magRestPos = de.magRestPos;
+    muzzleY = de.muzzleY;
+    muzzleZ = de.muzzleZ;
+  } else if (id === 'glock19') {
+    const gl = buildGlock19(group, { darkMetal, matteMetal, glassMat });
+    slideMesh = gl.slideMesh;
+    magMesh = gl.magMesh;
+    magRestPos = gl.magRestPos;
+    muzzleY = gl.muzzleY;
+    muzzleZ = gl.muzzleZ;
+  } else if (id === 'p320') {
+    const sg = buildP320(group, { glassMat });
+    slideMesh = sg.slideMesh;
+    magMesh = sg.magMesh;
+    magRestPos = sg.magRestPos;
+    muzzleY = sg.muzzleY;
+    muzzleZ = sg.muzzleZ;
   } else if (window.UrbanFPS.isPistol(id)) {
     const P = {
       p320: { frame: tanPolymer, slide: darkMetal, len: 0.21, h: 0.034, w: 0.035, optic: 'rds', sightY: 0.064 },
@@ -7621,10 +8513,15 @@ window.UrbanFPS.buildWeaponMesh = function buildWeaponMesh(id) {
     });
   }
 
+  // 기계식 조준기 총: 가늠쇠 기둥 끝에 형광 초록 점 (트리튬/광섬유 느낌)
+  const cfgW = window.UrbanFPS.WEAPON_CATALOG && window.UrbanFPS.WEAPON_CATALOG[id];
+  let sightDot = null;
+  if (cfgW && cfgW.opticType === 'ironsight' && cfgW.adsPos) sightDot = window.UrbanFPS.addFrontSightDot(group, -cfgW.adsPos.x, -cfgW.adsPos.y, -cfgW.adsPos.z);
+
   const muzzleFlash = window.UrbanFPS.createEnhancedMuzzleFlash(0, muzzleY, muzzleZ);
   group.add(muzzleFlash);
 
-  return { group, slideMesh, magMesh, magRestPos, chargingHandle, handleRestZ, muzzleFlash, spinner, muzzleY, muzzleZ };
+  return { group, slideMesh, magMesh, magRestPos, chargingHandle, handleRestZ, muzzleFlash, spinner, muzzleY, muzzleZ, sightDot };
 };
 
 window.UrbanFPS.createSVDMesh = function createSVDMesh() {
@@ -7932,8 +8829,99 @@ window.UrbanFPS.WeaponController = class WeaponController {
       this._setClipRounds(w, true);
     }
     this.clipEject = null;
+    this.boltCycle = null;
+    this.singleReload = null;
     if (w.meshData.chargingHandle) {
       w.meshData.chargingHandle.position.z = w.meshData.handleRestZ + this._garandOpen(w);
+      w.meshData.chargingHandle.rotation.z = 0;
+    }
+  }
+
+  // 볼트 손잡이 자세: lift(0~1) = 위로 젖힘, back(0~1) = 뒤로 당김
+  _setBolt(w, lift, back) {
+    const h = w.meshData.chargingHandle;
+    if (!h) return;
+    h.position.z = w.meshData.handleRestZ + back * (w.boltThrow || 0.07);
+    h.rotation.z = lift * 1.05;
+  }
+
+  // 한 발씩 장전 (스프링필드 · Kar98k): 노리쇠 열기 → 한 발씩 → 닫기
+  _updateSingleReload(dt, w, posOff, rotOff) {
+    const R = this.singleReload;
+    R.t += dt;
+    const OPEN = 0.4, CLOSE = 0.42;
+    let tilt = 1;
+    if (R.phase === 'open') {
+      const k = Math.min(1, R.t / OPEN);
+      tilt = k;
+      this._setBolt(w, Math.min(1, k * 2), Math.max(0, k * 2 - 1));
+      if (k >= 1) { R.phase = 'load'; R.t = 0; R.inserted = false; }
+    } else if (R.phase === 'load') {
+      const k = Math.min(1, R.t / w.perRound);
+      this._setBolt(w, 1, 1);
+      // 엄지로 탄을 누르는 동작: 총이 살짝 내려갔다 올라옴
+      posOff.y -= Math.sin(k * Math.PI) * 0.012;
+      rotOff.x -= Math.sin(k * Math.PI) * 0.04;
+      if (k >= 0.6 && !R.inserted) {
+        R.inserted = true;
+        let got = false;
+        if (w.reserve > 0) { w.reserve -= 1; got = true; }
+        else if (this.ammoPool && this.ammoPool[w.ammoType] > 0) { this.ammoPool[w.ammoType] -= 1; got = true; }
+        if (got) {
+          w.mag += 1;
+          this.audio.playReloadStage('magIn');
+        }
+      }
+      if (k >= 1) {
+        const pool = this.ammoPool ? (this.ammoPool[w.ammoType] || 0) : 0;
+        if (w.mag >= w.magSize || (w.reserve + pool) <= 0) { R.phase = 'close'; R.t = 0; this.audio.playReloadStage('boltRack'); }
+        else { R.t = 0; R.inserted = false; }
+      }
+    } else {
+      const k = Math.min(1, R.t / CLOSE);
+      tilt = 1 - k;
+      this._setBolt(w, Math.min(1, (1 - k) * 2), Math.max(0, 1 - k * 2));
+      if (k >= 1) {
+        this.reloading = false;
+        this.singleReload = null;
+        this._setBolt(w, 0, 0);
+      }
+    }
+    // 진행 표시줄: 채운 탄 수 기준
+    const frac = R.startMag >= w.magSize ? 1 : (w.mag - R.startMag) / Math.max(1, w.magSize - R.startMag);
+    this.reloadTimer = w.reloadTime * (1 - Math.min(1, frac));
+    const e = tilt * tilt * (3 - 2 * tilt);
+    rotOff.z += 0.38 * e;
+    rotOff.y += 0.2 * e;
+    rotOff.x += 0.1 * e;
+    posOff.x -= 0.03 * e;
+    posOff.y -= 0.035 * e;
+  }
+
+  // 발사 후 노리쇠 조작: 젖힘 → 후퇴(탄피 배출) → 전진 → 내림
+  _updateBoltCycle(dt, w, posOff, rotOff) {
+    const B = this.boltCycle;
+    B.t += dt;
+    if (B.t < 0) return;
+    if (!B.sound) { B.sound = true; this.audio.playReloadStage('boltRack'); }
+    const k = Math.min(1, B.t / B.dur);
+    let lift, back;
+    if (k < 0.22) { lift = k / 0.22; back = 0; }
+    else if (k < 0.5) { lift = 1; back = (k - 0.22) / 0.28; }
+    else if (k < 0.75) { lift = 1; back = 1 - (k - 0.5) / 0.25; }
+    else { lift = 1 - (k - 0.75) / 0.25; back = 0; }
+    this._setBolt(w, lift, back);
+    if (k >= 0.45 && !B.ejected) {
+      B.ejected = true;
+      if (this.onCasing) this.onCasing(w);
+    }
+    const e = Math.sin(k * Math.PI);
+    rotOff.z += 0.1 * e;
+    rotOff.y += 0.04 * e;
+    posOff.y -= 0.012 * e;
+    if (k >= 1) {
+      this.boltCycle = null;
+      this._setBolt(w, 0, 0);
     }
   }
 
@@ -7978,9 +8966,12 @@ window.UrbanFPS.WeaponController = class WeaponController {
     if (this.reloading || this.swappingTimer > 0) return false;
     const pool = this.ammoPool ? (this.ammoPool[w.ammoType] || 0) : 0;
     if (w.mag >= w.magSize || (w.reserve + pool) <= 0) return false;
+    if (this.boltCycle) return false;
     this.reloading = true;
     this.burstRemaining = 0;
     this.reloadTimer = w.reloadTime;
+    this.singleReload = w.singleLoad ? { phase: 'open', t: 0, startMag: w.mag, inserted: false } : null;
+    if (w.singleLoad) this.audio.playReloadStage('magOut');
     this.reloadStageFired = { magOut: false, magIn: false, boltRack: false };
     this.isAds = false;
     return true;
@@ -7989,7 +8980,14 @@ window.UrbanFPS.WeaponController = class WeaponController {
   tryShoot(isTriggerDown, justPressed) {
     const w = this.getCurrentWeapon();
     this.triggerHeld = isTriggerDown;
+    if (this.reloading && this.singleReload && justPressed && w.mag > 0 && this.singleReload.phase === 'load') {
+      this.singleReload.phase = 'close'; // 장전 중단: 노리쇠를 닫고 바로 쏠 준비
+      this.singleReload.t = 0;
+      this.audio.playReloadStage('boltRack');
+      return null;
+    }
     if (this.reloading || this.swappingTimer > 0) return null;
+    if (this.boltCycle) return null;
 
     // 방아쇠를 놓으면 누적된 연사 타이밍은 버림 (고RPM 총기의 프레임 보정용 음수 쿨다운)
     if (!isTriggerDown && this.burstRemaining <= 0 && this.fireCooldown < 0) this.fireCooldown = 0;
@@ -8036,6 +9034,10 @@ window.UrbanFPS.WeaponController = class WeaponController {
       this.fireCooldown = Math.max(-0.05, this.fireCooldown) + 60 / w.rpm;
     } else {
       this.fireCooldown = 60 / w.rpm;
+    }
+    if (w.boltAction) {
+      this.fireCooldown = 0.1;
+      this.boltCycle = { t: -0.14, dur: w.boltTime, ejected: false, sound: false };
     }
 
     // 총기 자체의 시각적 반동 (매 발 약간씩 다르게)
@@ -8132,7 +9134,9 @@ window.UrbanFPS.WeaponController = class WeaponController {
     let reloadPosOffset = { x: 0, y: 0, z: 0 };
     let reloadRotOffset = { x: 0, y: 0, z: 0 };
 
-    if (this.reloading) {
+    if (this.reloading && this.singleReload) {
+      this._updateSingleReload(dt, w, reloadPosOffset, reloadRotOffset);
+    } else if (this.reloading) {
       this.reloadTimer -= dt;
       const progress = Math.min(1, Math.max(0, 1 - this.reloadTimer / w.reloadTime));
 
@@ -8218,6 +9222,8 @@ window.UrbanFPS.WeaponController = class WeaponController {
       }
     }
 
+    if (this.boltCycle && !this.reloading) this._updateBoltCycle(dt, w, reloadPosOffset, reloadRotOffset);
+
     // 개런드 엔블록 클립 사출: 위·오른쪽으로 튀어 오르며 회전하다 화면 밖으로 떨어짐
     if (this.clipEject && w.meshData.magMesh) {
       const c = this.clipEject;
@@ -8240,7 +9246,9 @@ window.UrbanFPS.WeaponController = class WeaponController {
       w.meshData.chargingHandle.position.z = w.meshData.handleRestZ + 0.05;
     }
 
-    const targetAds = (!mountedM2 && this.isAds && !this.reloading && !isSprinting && this.swappingTimer <= 0) ? 1 : 0;
+    // boltUnscope(스프링필드 · Kar98k): 노리쇠를 조작하는 동안 조준이 풀렸다가, 끝나면 (조준 버튼을 누르고 있으면) 다시 조준
+    const boltOut = !!(this.boltCycle && w.boltUnscope);
+    const targetAds = (!mountedM2 && this.isAds && !this.reloading && !boltOut && !isSprinting && this.swappingTimer <= 0) ? 1 : 0;
     const adsSpeed = w.opticType === 'scope' ? 9 : 12;
     this.adsProgress += (targetAds - this.adsProgress) * Math.min(1, dt * adsSpeed);
 

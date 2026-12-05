@@ -21,7 +21,17 @@ window.UrbanFPS.AudioEngine = class AudioEngine {
     this.ctx = new AudioCtx();
     this.masterGain = this.ctx.createGain();
     this.masterGain.gain.value = this.volume;
-    this.masterGain.connect(this.ctx.destination);
+    // 저체력/스침 시 바깥 소리가 먹먹해지는 저역 필터 (심장·숨소리는 bodyGain으로 우회)
+    this.muffle = this.ctx.createBiquadFilter();
+    this.muffle.type = 'lowpass';
+    this.muffle.frequency.value = 20000;
+    this.muffle.Q.value = 0.5;
+    this.masterGain.connect(this.muffle);
+    this.muffle.connect(this.ctx.destination);
+    this.bodyGain = this.ctx.createGain();
+    this.bodyGain.gain.value = this.volume;
+    this.bodyGain.connect(this.ctx.destination);
+    this._muffleK = 0;
 
     // 짧은 노이즈 버퍼 (총기 사운드용)
     const len = Math.floor(this.ctx.sampleRate * 2.0);
@@ -484,7 +494,55 @@ window.UrbanFPS.AudioEngine = class AudioEngine {
     this.volume = Math.max(0, Math.min(1, val));
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.02);
+      if (this.bodyGain) this.bodyGain.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.02);
     }
+  }
+
+  // 0 = 정상, 1 = 아주 먹먹함 (바깥 소리 저역만 남음)
+  setMuffle(k) {
+    if (!this.muffle) return;
+    k = Math.max(0, Math.min(1, k));
+    if (Math.abs(k - this._muffleK) < 0.01) return;
+    this._muffleK = k;
+    const f = 20000 * Math.pow(650 / 20000, k);
+    this.muffle.frequency.setTargetAtTime(f, this.ctx.currentTime, 0.06);
+  }
+
+  // 총알이 귀 옆을 스치는 소리: 초음속 '딱' + 짧은 쉬익 (pan: -1 왼쪽 ~ 1 오른쪽)
+  playBulletWhiz(power = 1, pan = 0) {
+    if (!this.ctx || !this.noiseBuffer) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const out = ctx.createGain();
+    out.gain.value = Math.min(1, 0.35 + power * 0.5);
+    let tail = out;
+    if (ctx.createStereoPanner) {
+      const p = ctx.createStereoPanner();
+      p.pan.value = Math.max(-1, Math.min(1, pan));
+      out.connect(p); tail = p;
+    }
+    tail.connect(this.bodyGain || this.masterGain);
+    // 딱 (충격파)
+    const n = this._noise();
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass'; hp.frequency.value = 2400;
+    const g1 = ctx.createGain();
+    g1.gain.setValueAtTime(0.55, now);
+    g1.gain.exponentialRampToValueAtTime(0.001, now + 0.022);
+    n.connect(hp); hp.connect(g1); g1.connect(out);
+    n.start(now); n.stop(now + 0.03);
+    // 쉬익 (도플러로 내려가는 대역 잡음)
+    const n2 = this._noise();
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass'; bp.Q.value = 3;
+    bp.frequency.setValueAtTime(5200, now + 0.005);
+    bp.frequency.exponentialRampToValueAtTime(1300, now + 0.16);
+    const g2 = ctx.createGain();
+    g2.gain.setValueAtTime(0.0001, now);
+    g2.gain.exponentialRampToValueAtTime(0.3, now + 0.02);
+    g2.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+    n2.connect(bp); bp.connect(g2); g2.connect(out);
+    n2.start(now); n2.stop(now + 0.19);
   }
 
   // 짧은 노이즈 소스 생성 헬퍼
@@ -885,6 +943,113 @@ window.UrbanFPS.AudioEngine = class AudioEngine {
     }
   }
 
+  // 안전핀 뽑기: 펴진 핀이 신관 구멍을 긁고 빠지는 금속 마찰음 + 고리가 흔들리는 짤랑
+  playPinPull() {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime + 0.01;
+    const out = ctx.createGain();
+    out.gain.value = 0.7;
+    out.connect(this.masterGain);
+    // 1) 딸깍: 클립/핀 다리가 펴지는 소리
+    const click = (t, f, g) => {
+      const n = this._noise();
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass'; bp.frequency.value = f; bp.Q.value = 4;
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(g, t);
+      ng.gain.exponentialRampToValueAtTime(0.001, t + 0.018);
+      n.connect(bp); bp.connect(ng); ng.connect(out);
+      n.start(t); n.stop(t + 0.03);
+    };
+    click(now, 3200, 0.5);
+    // 2) 긁힘: 핀이 빠져나오는 동안 주파수가 올라가는 금속 마찰
+    const n = this._noise();
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass'; bp.Q.value = 9;
+    bp.frequency.setValueAtTime(2600, now + 0.02);
+    bp.frequency.exponentialRampToValueAtTime(6200, now + 0.14);
+    const sg = ctx.createGain();
+    sg.gain.setValueAtTime(0.0001, now + 0.02);
+    sg.gain.exponentialRampToValueAtTime(0.45, now + 0.05);
+    sg.gain.setValueAtTime(0.4, now + 0.11);
+    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    n.connect(bp); bp.connect(sg); sg.connect(out);
+    n.start(now + 0.02); n.stop(now + 0.17);
+    // 3) 빠지는 순간 '팅' + 고리 짤랑
+    const tEnd = now + 0.145;
+    click(tEnd, 5200, 0.35);
+    [[3420, 0.07, 0.16], [5180, 0.045, 0.11], [7330, 0.03, 0.07]].forEach(([f, g, d]) => {
+      [0, 0.075].forEach((dt, k) => {
+        const o = ctx.createOscillator();
+        const gn = ctx.createGain();
+        o.type = 'sine';
+        o.frequency.value = f * (k ? 1.035 : 1);
+        const t0 = tEnd + dt;
+        const gg = g * (k ? 0.45 : 1);
+        gn.gain.setValueAtTime(0.0001, t0);
+        gn.gain.exponentialRampToValueAtTime(gg, t0 + 0.002);
+        gn.gain.exponentialRampToValueAtTime(0.0003, t0 + d);
+        o.connect(gn); gn.connect(out);
+        o.start(t0); o.stop(t0 + d + 0.02);
+      });
+    });
+  }
+
+  // 손을 놓는 순간 스프링에 튕겨 나가는 스푼 '핑' + 공이 때리는 딱
+  playSpoonRelease() {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime + 0.01;
+    const out = ctx.createGain();
+    out.gain.value = 0.6;
+    out.connect(this.masterGain);
+    [[1760, 0.12, 0.32], [2890, 0.08, 0.22], [4370, 0.05, 0.14], [6020, 0.025, 0.08]].forEach(([f, g, d]) => {
+      const o = ctx.createOscillator();
+      const gn = ctx.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(f * 1.03, now);
+      o.frequency.exponentialRampToValueAtTime(f * 0.985, now + d);
+      gn.gain.setValueAtTime(0.0001, now);
+      gn.gain.exponentialRampToValueAtTime(g, now + 0.002);
+      gn.gain.exponentialRampToValueAtTime(0.0003, now + d);
+      o.connect(gn); gn.connect(out);
+      o.start(now); o.stop(now + d + 0.02);
+    });
+    // 공이(스트라이커)가 뇌관을 치는 둔탁한 딱 — 살짝 늦게
+    const n = this._noise();
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass'; bp.frequency.value = 1500; bp.Q.value = 2;
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.35, now + 0.03);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+    n.connect(bp); bp.connect(ng); ng.connect(out);
+    n.start(now + 0.03); n.stop(now + 0.07);
+  }
+
+  // 스푼이 바닥에 떨어지는 짤랑
+  playSpoonClink(distance = 0) {
+    if (!this.ctx) return;
+    const vol = Math.max(0, 1 - distance / 25);
+    if (vol <= 0.02) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime + 0.01;
+    [[0, 1], [0.09, 0.5], [0.15, 0.25]].forEach(([dt, a]) => {
+      [[2650, 0.05, 0.09], [4120, 0.035, 0.06]].forEach(([f, g, d]) => {
+        const o = ctx.createOscillator();
+        const gn = ctx.createGain();
+        o.type = 'sine';
+        o.frequency.value = f * (1 + dt * 0.3);
+        const t0 = now + dt;
+        gn.gain.setValueAtTime(0.0001, t0);
+        gn.gain.exponentialRampToValueAtTime(g * a * vol, t0 + 0.002);
+        gn.gain.exponentialRampToValueAtTime(0.0002, t0 + d);
+        o.connect(gn); gn.connect(this.masterGain);
+        o.start(t0); o.stop(t0 + d + 0.02);
+      });
+    });
+  }
+
   playEmptyClick() {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
@@ -1038,7 +1203,7 @@ window.UrbanFPS.AudioEngine = class AudioEngine {
       g.gain.setValueAtTime(0.0001, now + t0);
       g.gain.linearRampToValueAtTime(vol, now + t0 + dur * (kind === 'in' ? 0.7 : 0.25));
       g.gain.exponentialRampToValueAtTime(0.0001, now + t0 + dur);
-      n.connect(bp); bp.connect(g); g.connect(this.masterGain);
+      n.connect(bp); bp.connect(g); g.connect(this.bodyGain || this.masterGain);
       n.start(now + t0); n.stop(now + t0 + dur + 0.02);
     }
   }
@@ -1057,7 +1222,7 @@ window.UrbanFPS.AudioEngine = class AudioEngine {
       g.gain.setValueAtTime(0.0001, now + t);
       g.gain.linearRampToValueAtTime(v, now + t + 0.015);
       g.gain.exponentialRampToValueAtTime(0.0001, now + t + 0.16);
-      osc.connect(g); g.connect(this.masterGain);
+      osc.connect(g); g.connect(this.bodyGain || this.masterGain);
       osc.start(now + t); osc.stop(now + t + 0.18);
     });
   }

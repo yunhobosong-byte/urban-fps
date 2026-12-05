@@ -493,7 +493,8 @@ window.UrbanFPS = window.UrbanFPS || {};
       const firePlan = [];
       let k = 0;
       for (const b of buildings) {
-        if (!b.roofY || b.w < 6 || b.d < 6) continue;
+        if (!b.roofY || b.w < 6 || b.d < 6 || b.noDamageDecor) continue; // 노르망디 MG42 벙커: 총안구가 가려지지 않게
+        const by = this.map.terrainY ? this.map.terrainY(b.cx, b.cz) : 0; // 지형 높이 (노르망디 고지대)
         const F = faces(b);
         const count = 3 + ((r() * 6) | 0);
         for (let i = 0; i < count; i++) {
@@ -507,16 +508,16 @@ window.UrbanFPS = window.UrbanFPS || {};
           if (t < 0.3) {
             // 그을음: 1층~중간층 벽에 위로 번진 검댕
             const s = 3 + r() * 5;
-            c.y = Math.min(b.roofY - s / 2, s * 0.45 + r() * b.roofY * 0.5);
+            c.y = Math.min(b.roofY - s / 2, s * 0.45 + r() * b.roofY * 0.5) + by;
             quad(c, f.n, right, s, s * 1.3, atlasUV(0, (r() * 4) | 0));
           } else if (t < 0.55) {
             const s = 1.5 + r() * 2.5;
-            c.y = 1 + r() * (b.roofY - 2);
+            c.y = 1 + r() * (b.roofY - 2) + by;
             quad(c, f.n, right, s, s, atlasUV(1, (r() * 4) | 0));
           } else if (t < 0.75) {
             // 포탄 구멍 + 아래 잔해 더미
             const s = 1.2 + r() * 1.6;
-            c.y = Math.max(1.4, Math.min(b.roofY - 1, 1.5 + r() * b.roofY * 0.6));
+            c.y = Math.max(1.4, Math.min(b.roofY - 1, 1.5 + r() * b.roofY * 0.6)) + by;
             quad(c, f.n, right, s, s, atlasUV(2, (r() * 4) | 0));
             const gx = c.x + f.n.x * 1.0;
             const gz = c.z + f.n.z * 1.0;
@@ -529,7 +530,7 @@ window.UrbanFPS = window.UrbanFPS || {};
             }
           } else {
             const s = 2 + r() * 2;
-            c.y = 0.8 + r() * Math.min(10, b.roofY - 1.5);
+            c.y = 0.8 + r() * Math.min(10, b.roofY - 1.5) + by;
             quad(c, f.n, right, s * 1.3, s, atlasUV(3, (r() * 4) | 0));
           }
         }
@@ -539,7 +540,7 @@ window.UrbanFPS = window.UrbanFPS || {};
           const f = F[(r() * 4) | 0];
           const c = f.c((r() * 2 - 1) * 0.6);
           const fl = Math.max(1, Math.min((b.floors || 3) - 1, 1 + ((r() * 3) | 0)));
-          c.y = fl * (b.floorH || 3.2) + 0.9;
+          c.y = fl * (b.floorH || 3.2) + 0.9 + by;
           c.addScaledVector(f.n, 0.35);
           firePlan.push({ x: c.x, y: c.y, z: c.z, size: 1.1 + r() * 0.6, smoke: true, dark: true });
           // 불 위로 번진 그을음
@@ -548,7 +549,7 @@ window.UrbanFPS = window.UrbanFPS || {};
           sc.y += 2.2;
           quad(sc, f.n, right, 3.2, 5, atlasUV(0, (r() * 4) | 0));
         } else if (roll < 0.26) {
-          firePlan.push({ x: b.cx + (r() - 0.5) * b.w * 0.5, y: b.roofY + 0.2, z: b.cz + (r() - 0.5) * b.d * 0.5, size: 0.9 + r() * 0.8, smoke: true, dark: true, roof: true });
+          firePlan.push({ x: b.cx + (r() - 0.5) * b.w * 0.5, y: b.roofY + 0.2 + by, z: b.cz + (r() - 0.5) * b.d * 0.5, size: 0.9 + r() * 0.8, smoke: true, dark: true, roof: true });
         }
       }
       // 거리의 불타는 잔해 (건물 사이 빈 땅)

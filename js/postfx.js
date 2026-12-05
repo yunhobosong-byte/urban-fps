@@ -21,6 +21,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       uHighTint: { value: new THREE.Vector3(0.03, 0.015, -0.01) },
       uLowHp: { value: 0 },
       uDeath: { value: 0 },
+      uSuppress: { value: 0 },
       uAberration: { value: 0.0012 },
       uResolution: { value: new THREE.Vector2(1, 1) }
     },
@@ -30,7 +31,7 @@ window.UrbanFPS = window.UrbanFPS || {};
     `,
     fragmentShader: `
       uniform sampler2D tDiffuse;
-      uniform float uTime, uVignette, uGrain, uContrast, uSaturation, uLowHp, uDeath, uAberration;
+      uniform float uTime, uVignette, uGrain, uContrast, uSaturation, uLowHp, uDeath, uAberration, uSuppress;
       uniform vec3 uShadowTint, uHighTint;
       uniform vec2 uResolution;
       varying vec2 vUv;
@@ -51,6 +52,13 @@ window.UrbanFPS = window.UrbanFPS || {};
                     + texture2D(tDiffuse, uv + vec2(0.0, px.y)).rgb + texture2D(tDiffuse, uv - vec2(0.0, px.y)).rgb;
           c = mix(c, blur * 0.25, clamp(uDeath * 1.4, 0.0, 1.0));
         }
+        // 저체력 · 총알 스침: 가장자리가 흐려지는 터널 시야
+        float tun = max(uLowHp * 0.8, uSuppress);
+        if (tun > 0.01) {
+          vec2 px = dc * (0.012 + tun * 0.02);
+          vec3 eb = (texture2D(tDiffuse, uv - px).rgb + texture2D(tDiffuse, uv - px * 2.0).rgb + texture2D(tDiffuse, uv + px).rgb + c) * 0.25;
+          c = mix(c, eb, clamp(tun * smoothstep(0.03, 0.3, r2) * 1.3, 0.0, 1.0));
+        }
         // 하이라이트 소프트 숄더 (블룸이 하얗게 날아가지 않도록)
         vec3 over = max(c - 0.82, 0.0);
         c = min(c, 0.82) + over / (1.0 + over * 2.2);
@@ -62,7 +70,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         c += uShadowTint * (1.0 - smoothstep(0.0, 0.5, l));
         c += uHighTint * smoothstep(0.45, 1.0, l);
         // 채도 (저체력 시 탈색)
-        float sat = uSaturation * (1.0 - uLowHp * 0.65) * (1.0 - uDeath * 0.8);
+        float sat = uSaturation * (1.0 - uLowHp * 0.85) * (1.0 - uDeath * 0.8);
         c = mix(vec3(l), c, sat);
         // 저체력 붉은 맥동 (가장자리)
         float pulse = 0.5 + 0.5 * sin(uTime * 5.0);
@@ -155,6 +163,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       u.uTime.value = this.time;
       u.uLowHp.value += ((state.lowHp || 0) - u.uLowHp.value) * Math.min(1, dt * 4);
       u.uDeath.value = state.death || 0;
+      u.uSuppress.value = state.suppress || 0;
       u.uAberration.value = 0.0012 + (state.hitPulse || 0) * 0.006;
       this.composer.render(dt);
     }

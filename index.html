@@ -69,6 +69,7 @@
   <div id="blood-splats"></div>
   <div id="damage-vignette"></div>
   <div id="lowhp-vignette"></div>
+  <div id="suppress-vignette"></div>
   <div id="damage-indicators"></div>
 
   <!-- Circular Optical Scope Overlay (2x, 3x, 4x, 6x, 8x, 15x) -->
@@ -173,7 +174,7 @@
           <div><b>마우스 좌/우</b> 사격 / 조준</div>
           <div><b>조준+휠 · Z 드래그</b> 스코프 배율</div>
           <div><b>R</b> 재장전 · <b>B</b> 연발/점사/단발</div>
-          <div><b>1·2</b> 주무기 · <b>3</b> 권총 · <b>4</b> 망치(건설) · <b>5</b> 근접무기(다시 눌러 교체) · <b>휠</b> 전환</div>
+          <div><b>1·2</b> 주무기 · <b>3</b> 권총 · <b>4</b> 망치(건설) · <b>5</b> 근접무기(다시 눌러 교체 · 노르망디 제외) · <b>휠</b> 전환</div>
           <div><b>Q / E</b> 좌우 기울이기</div>
           <div><b>C</b> 서기 → 앉기 → 눕기</div>
           <div><b>G / T</b> 수류탄 / 연막탄</div>
@@ -288,7 +289,7 @@
         <div class="hp-header">
           <span class="hp-label">HP / ARMOR</span>
           <span class="hp-num">
-            <span id="hud-hp">100</span>
+            <span id="hud-hp">150</span>
             <span class="armor-num" id="hud-armor">+25</span>
           </span>
         </div>
@@ -622,6 +623,20 @@
     </div>
   </div>
 
+  <!-- 노르망디 스토리 브리핑 -->
+  <div id="dday-screen" class="overlay hidden">
+    <div class="modal-card story-card">
+      <div class="badge danger">1944.6.6 // 상륙 작전 브리핑</div>
+      <h1>오마하의 새벽</h1>
+      <div class="story-sub">D-DAY · 노르망디 오마하 해변 · 06:30 H-HOUR</div>
+      <div id="dday-intro" class="story-intro"></div>
+      <ol class="story-steps" id="dday-steps"></ol>
+      <p class="hint-text" id="dday-diff"></p>
+      <button id="btn-dday-go" class="primary-btn">상륙 개시 (CLICK TO LAND)</button>
+      <p class="hint-text">[F] 길게 눌러 폭약 설치 · 쓰러지면 작전을 처음부터 다시 시작합니다.</p>
+    </div>
+  </div>
+
   <!-- 엔딩 -->
   <div id="ending-screen" class="overlay hidden">
     <div class="ending-card">
@@ -701,6 +716,7 @@
   <script src="js/postfx.js"></script>
   <script src="js/thumbs.js"></script>
   <script src="js/campaign.js"></script>
+  <script src="js/dday.js"></script>
   <script src="js/builder.js"></script>
   <script src="js/gunsamples.js"></script>
   <script src="js/scope.js"></script>

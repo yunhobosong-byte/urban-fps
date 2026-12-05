@@ -71,16 +71,46 @@ window.UrbanFPS.AllyManager = class AllyManager {
     }
     this.allies = [];
     this.rallyPoint = null;
+    this.teamPoints = null;
+    this.teamHomes = null;
+    // 노르망디(1944): 소총 위주라 교전 거리가 짧고 명중률이 낮음
+    const ww2 = window.UrbanFPS.MAP_THEME === 'normandy';
+    this.engageRange = ww2 ? 58 : 110;
+    this.hitBase = ww2 ? 0.24 : 0.45;
+    this.hitFalloff = ww2 ? 0.0042 : 0.004;
+    this.hitMin = ww2 ? 0.05 : 0.16;
+    this.dmgMul = ww2 ? 0.5 : 0.66;
+    this.fireExtra = ww2 ? 0.35 : 0;
   }
 
   // 지도에서 찍은 지점으로 분대 이동 (null = 플레이어 추종으로 복귀)
   setRallyPoint(p) {
+    this.teamPoints = null;
     this.rallyPoint = p ? { x: p.x, z: p.z } : null;
     // 집결 지점까지 건물을 돌아가는 경로용 흐름장 (지점이 고정이므로 한 번만 계산)
     if (p) {
       if (!this.rallyField) this.rallyField = this.map.createFlowBuffer();
       if (this.rallyField) this.map.computeFlowField(p.x, p.z, this.rallyField);
     }
+  }
+
+  // 조(팀)별 작전 지점: points[i] = i조의 목표. 조마다 경로 흐름장을 따로 계산 → 한곳으로 몰리지 않음
+  setTeamRally(points) {
+    if (!points || !points.length) { this.setRallyPoint(null); return; }
+    this.teamPoints = points.map((p) => ({ x: p.x, z: p.z }));
+    this.rallyPoint = {
+      x: points.reduce((s, p) => s + p.x, 0) / points.length,
+      z: points.reduce((s, p) => s + p.z, 0) / points.length
+    };
+    if (!this.teamFields) this.teamFields = [];
+    points.forEach((p, i) => {
+      if (!this.teamFields[i]) this.teamFields[i] = this.map.createFlowBuffer();
+      if (this.teamFields[i]) this.map.computeFlowField(p.x, p.z, this.teamFields[i]);
+    });
+  }
+
+  teamCount() {
+    return this.allies.reduce((m, a) => Math.max(m, (a.team || 0) + 1), 1);
   }
 
   // 부상당한 팀원 치료 (구급상자 사용)
@@ -134,28 +164,56 @@ window.UrbanFPS.AllyManager = class AllyManager {
       { name: 'ALPHA-1', weapons: ['garand', 'm1911'] },
       { name: 'BRAVO-2', weapons: ['thompson', 'm1911'] },
       { name: 'CHARLIE-3', weapons: ['m1carbine', 'm1911'] },
-      { name: 'DELTA-4', weapons: ['bar', 'm1911'] }
+      { name: 'DELTA-4', weapons: ['bar', 'm1911'] },
+      { name: 'ECHO-5', weapons: ['garand', 'm1911'] },
+      { name: 'FOXTROT-6', weapons: ['thompson', 'm1911'] },
+      { name: 'GOLF-7', weapons: ['m1903', 'm1911'] },
+      { name: 'HOTEL-8', weapons: ['bar', 'm1911'] }
     ] : [
       { name: 'ALPHA-1', weapons: ['m4a1', 'p320'] },
       { name: 'BRAVO-2', weapons: ['scar', 'glock19'] },
       { name: 'CHARLIE-3', weapons: ['hk416', 'm1911'] },
       { name: 'DELTA-4', weapons: ['m249', 'deagle'] }
     ];
-    const offsets = [
+    // 노르망디: 플레이어와 같은 상륙정 안에 두 줄로 탑승
+    const offsets = window.UrbanFPS.MAP_THEME === 'normandy' ? [
+      { x: -0.8, z: 2.2 },
+      { x: 0.8, z: 2.2 },
+      { x: -0.8, z: 4.4 },
+      { x: 0.8, z: 4.4 }
+    ] : [
       { x: -6, z: 5 },
       { x: 6, z: 5 },
       { x: -9, z: -3 },
       { x: 9, z: -3 }
     ];
 
+    // 노르망디: 2명씩 4개 조 → 플레이어 배 양옆의 서로 다른 상륙정에 나눠 탐
+    const boats = window.UrbanFPS.MAP_THEME === 'normandy' && this.map.nmBoats && this.map.nmBoats.length >= 4
+      ? [...this.map.nmBoats].sort((a, b) => Math.abs(a.x - playerPos.x) - Math.abs(b.x - playerPos.x)).slice(0, 4).sort((a, b) => a.x - b.x)
+      : null;
+    if (boats) this.teamHomes = boats.map((b) => ({ x: b.x, z: b.z + 1.5 }));
     squadPresets.forEach((p, idx) => {
-      this._spawnAlly(p.name, p.weapons, playerPos.x + offsets[idx].x, playerPos.z + offsets[idx].z, idx);
+      let x, z, team = 0;
+      if (boats) {
+        team = idx % 4;
+        const b = boats[team];
+        const k = Math.floor(idx / 4);
+        x = b.x; // 배 가운데 줄에 앞뒤로 (옆벽에 걸리지 않게)
+        z = b.z + (k ? 3.2 : 0.4);
+      } else {
+        const o = offsets[idx % offsets.length];
+        x = playerPos.x + o.x;
+        z = playerPos.z + o.z;
+      }
+      const a = this._spawnAlly(p.name, p.weapons, x, z, idx);
+      if (a) a.team = team;
     });
   }
 
   _spawnAlly(name, weaponIds, x, z, slotIdx) {
     const group = new THREE.Group();
-    group.position.set(x, 0, z);
+    group.position.set(x, this.map.getGroundHeightAt ? this.map.getGroundHeightAt(x, z, 0.6) : 0, z);
 
     // 미 특수부대 검은 전술 복장 (노르망디: 1944년 미군 국방색 군복 · M1 철모)
     const ww2 = window.UrbanFPS.MAP_THEME === 'normandy';
@@ -172,10 +230,11 @@ window.UrbanFPS.AllyManager = class AllyManager {
 
     // 다리 (부츠 포함)
     const legGeo = new THREE.BoxGeometry(0.19, 0.76, 0.21);
-    const leftLeg = new THREE.Mesh(legGeo, blackUniform);
+    const legMat = ww2 ? new THREE.MeshStandardMaterial({ color: 0x5e573f, roughness: 0.95 }) : blackUniform;
+    const leftLeg = new THREE.Mesh(legGeo, legMat);
     leftLeg.position.set(-0.12, 0.42, 0);
     leftLeg.castShadow = true;
-    const rightLeg = new THREE.Mesh(legGeo, blackUniform);
+    const rightLeg = new THREE.Mesh(legGeo, legMat);
     rightLeg.position.set(0.12, 0.42, 0);
     rightLeg.castShadow = true;
 
@@ -269,6 +328,8 @@ window.UrbanFPS.AllyManager = class AllyManager {
     leftArm.rotation.z = -0.3;
     group.add(rightArm, leftArm);
 
+    if (ww2) this._dressGI(group, { leftLeg, rightLeg, leftArm, rightArm, helmet, skinMat, slotIdx });
+
     // 무기 마운트
     const weaponMount = new THREE.Group();
     weaponMount.position.set(0.16, 1.17, -0.28);
@@ -325,6 +386,68 @@ window.UrbanFPS.AllyManager = class AllyManager {
 
     this._equipAllyWeapon(ally, ally.weaponId);
     this.allies.push(ally);
+    return ally;
+  }
+
+  // 1944년 미군 보병 장구: M1941 야전 상의 · 캔버스 각반 · 탄띠(M1923) · 멜빵 · 배낭 · 침낭 말이 · 수통 · 야전삽 · 철모 그물
+  _dressGI(group, o) {
+    const C = this._giMats || (this._giMats = {
+      jacket: new THREE.MeshStandardMaterial({ color: 0x8a7d58, roughness: 0.95 }),
+      web: new THREE.MeshStandardMaterial({ color: 0x8e8560, roughness: 0.92 }),
+      webDark: new THREE.MeshStandardMaterial({ color: 0x6c6648, roughness: 0.92 }),
+      gaiter: new THREE.MeshStandardMaterial({ color: 0xa79a72, roughness: 0.95 }),
+      metal: new THREE.MeshStandardMaterial({ color: 0x55574e, roughness: 0.5, metalness: 0.6 }),
+      blanket: new THREE.MeshStandardMaterial({ color: 0x4f4a36, roughness: 1 }),
+      net: new THREE.MeshBasicMaterial({ color: 0x2a2a1e, wireframe: true, transparent: true, opacity: 0.7 }),
+      wood: new THREE.MeshStandardMaterial({ color: 0x6b4e32, roughness: 0.8 })
+    });
+    const add = (parent, geo, mat, x, y, z, rx = 0, ry = 0, rz = 0) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      m.rotation.set(rx, ry, rz);
+      m.castShadow = true;
+      parent.add(m);
+      return m;
+    };
+    const B = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+    // 상의 (몸통 위에 덧입힘): 약간 큰 상자 + 옷깃 + 단추줄 + 가슴 주머니 덮개
+    add(group, B(0.5, 0.5, 0.3), C.jacket, 0, 1.2, 0);
+    add(group, B(0.3, 0.06, 0.24), C.jacket, 0, 1.47, 0, 0.1, 0, 0);
+    for (let k = 0; k < 4; k++) add(group, B(0.022, 0.022, 0.01), C.metal, 0, 1.4 - k * 0.1, -0.153);
+    for (const sx of [-1, 1]) add(group, B(0.12, 0.05, 0.012), C.jacket, sx * 0.12, 1.33, -0.156);
+    // 탄띠 (허리) + 앞쪽 탄입대 10칸
+    add(group, B(0.52, 0.08, 0.32), C.web, 0, 0.86, 0);
+    for (let k = 0; k < 5; k++) for (const sx of [-1, 1]) add(group, B(0.065, 0.075, 0.04), C.webDark, sx * (0.04 + k * 0.05), 0.86, -0.175);
+    add(group, B(0.06, 0.05, 0.02), C.metal, 0, 0.86, -0.17);
+    // 멜빵 (앞 두 줄 · 뒤 X)
+    for (const sx of [-1, 1]) {
+      add(group, B(0.045, 0.5, 0.012), C.web, sx * 0.12, 1.13, -0.157, 0, 0, sx * 0.05);
+      add(group, B(0.045, 0.52, 0.012), C.web, sx * 0.05, 1.12, 0.157, 0, 0, sx * 0.35);
+    }
+    // 배낭 (해버색) + 침낭 말이 + 야전삽
+    add(group, B(0.3, 0.3, 0.12), C.webDark, 0, 1.2, 0.22);
+    add(group, new THREE.CylinderGeometry(0.06, 0.06, 0.38, 10), C.blanket, 0, 1.4, 0.23, 0, 0, Math.PI / 2);
+    add(group, B(0.14, 0.2, 0.03), C.webDark, 0, 1.0, 0.29);
+    add(group, B(0.03, 0.18, 0.03), C.wood, 0, 0.84, 0.3);
+    // 수통 (오른쪽 엉덩이) · 구급 주머니 (왼쪽 앞) · 총검집
+    add(group, new THREE.CylinderGeometry(0.055, 0.055, 0.16, 10), C.webDark, 0.24, 0.76, 0.08);
+    add(group, B(0.09, 0.07, 0.04), C.web, -0.2, 0.78, -0.15);
+    add(group, B(0.03, 0.28, 0.03), C.webDark, -0.26, 0.66, 0.05, 0.1, 0, 0);
+    // 캔버스 각반 (다리와 함께 움직임) · 바짓단 주름
+    for (const leg of [o.leftLeg, o.rightLeg]) {
+      add(leg, B(0.21, 0.24, 0.23), C.gaiter, 0, -0.25, 0);
+      for (let k = 0; k < 3; k++) add(leg, B(0.215, 0.012, 0.235), C.webDark, 0, -0.33 + k * 0.08, 0);
+    }
+    // 손 (팔 끝)
+    for (const arm of [o.leftArm, o.rightArm]) add(arm, B(0.1, 0.1, 0.11), o.skinMat, 0, -0.28, 0);
+    // 철모 그물 · 턱끈 (풀어서 늘어뜨림)
+    const net = add(group, new THREE.SphereGeometry(0.174, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), C.net, 0, 1.66, 0);
+    net.scale.set(1, 0.86, 1.06);
+    net.castShadow = false;
+    for (const sx of [-1, 1]) add(group, B(0.012, 0.12, 0.018), C.webDark, sx * 0.16, 1.6, 0.02, 0, 0, sx * 0.15);
+    // 분대원마다 조금씩 다르게: 수류탄을 멜빵에 · 탄약 띠(반도리어)
+    if (o.slotIdx % 2 === 0) for (const sx of [-1, 1]) add(group, new THREE.SphereGeometry(0.035, 8, 6), C.metal, sx * 0.12, 1.24, -0.18);
+    if (o.slotIdx % 3 === 1) add(group, B(0.06, 0.62, 0.02), C.webDark, 0.02, 1.15, -0.165, 0, 0, 0.62);
   }
 
   _equipAllyWeapon(ally, weaponId) {
@@ -414,13 +537,14 @@ window.UrbanFPS.AllyManager = class AllyManager {
   }
 
   // 목표가 멀면 BFS 흐름장(플레이어 방향)을 따라 건물을 돌아서 이동
-  _navDir(pos, goalX, goalZ, directWithin = 10, useRally = false) {
+  _navDir(pos, goalX, goalZ, directWithin = 10, useRally = false, field = null) {
     const dx = goalX - pos.x;
     const dz = goalZ - pos.z;
     const d = Math.hypot(dx, dz) || 1;
     if (d > directWithin) {
-      const f = useRally && this.rallyPoint && this.rallyField
-        ? this.map.getFlowDirection(pos.x, pos.z, this.rallyField)
+      const fld = field || this.rallyField;
+      const f = useRally && this.rallyPoint && fld
+        ? this.map.getFlowDirection(pos.x, pos.z, fld)
         : this.map.getFlowDirection(pos.x, pos.z);
       if (f && f.steps > 2) return { x: f.x, z: f.z };
     }
@@ -644,7 +768,7 @@ window.UrbanFPS.AllyManager = class AllyManager {
         const cands = [];
         for (const e of aliveEnemies) {
           const d = Math.hypot(e.group.position.x - pos.x, e.group.position.z - pos.z);
-          if (d < 110) cands.push({ e, d });
+          if (d < this.engageRange) cands.push({ e, d });
         }
         cands.sort((p, q) => p.d - q.d);
         for (let k = 0; k < Math.min(10, cands.length); k++) {
@@ -657,7 +781,7 @@ window.UrbanFPS.AllyManager = class AllyManager {
         }
       }
       const targetEnemy = (a.currentTarget && a.currentTarget.alive) ? a.currentTarget : null;
-      const bestDist = targetEnemy ? eye.distanceTo(targetEnemy.group.position) : 110;
+      const bestDist = targetEnemy ? eye.distanceTo(targetEnemy.group.position) : this.engageRange;
 
       // ===== 플레이어 추종 (항상 15m 이내 유지) =====
       const distToPlayer = Math.hypot(playerPos.x - pos.x, playerPos.z - pos.z);
@@ -667,11 +791,13 @@ window.UrbanFPS.AllyManager = class AllyManager {
       let goalX = playerPos.x + Math.sin(playerYaw + a.formationAngle) * formDist + a.tacticalOffset.x * (playerDowned ? 0 : 0.2);
       let goalZ = playerPos.z + Math.cos(playerYaw + a.formationAngle) * formDist + a.tacticalOffset.z * (playerDowned ? 0 : 0.2);
       // 지도에서 지정한 집결 지점이 있으면 그곳 주변에 분산 배치 (플레이어 다운 시에는 복귀)
-      const rally = this.rallyPoint && !playerDowned ? this.rallyPoint : null;
+      const tp = this.teamPoints && this.teamPoints[(a.team || 0) % this.teamPoints.length];
+      const rally = !playerDowned ? (tp || this.rallyPoint) : null;
       if (rally) {
-        const ang = a.slotIdx * (Math.PI / 2) + 0.4;
-        goalX = rally.x + Math.cos(ang) * 2.4;
-        goalZ = rally.z + Math.sin(ang) * 2.4;
+        // 같은 조 두 사람(슬롯 k, k+4)은 지점 반대편에 자리 잡음
+        const ang = a.slotIdx * (Math.PI / 2) + 0.4 + (a.slotIdx >= 4 ? Math.PI : 0);
+        goalX = rally.x + Math.cos(ang) * 4.5;
+        goalZ = rally.z + Math.sin(ang) * 4.5;
       }
       const toGoalX = goalX - pos.x;
       const toGoalZ = goalZ - pos.z;
@@ -690,7 +816,7 @@ window.UrbanFPS.AllyManager = class AllyManager {
       const refDist = rally ? goalDist : distToPlayer;
       const mustFollow = rally ? goalDist > 4 : distToPlayer > 12;
       const speed = mustFollow ? 7.6 : (refDist > 7 ? 5.4 : 3.6);
-      const goalNav = this._navDir(pos, goalX, goalZ, rally ? 4 : 10, !!rally);
+      const goalNav = this._navDir(pos, goalX, goalZ, rally ? 4 : 10, !!rally, tp ? this.teamFields[(a.team || 0) % this.teamPoints.length] : null);
 
       if (targetEnemy) {
         const tx = targetEnemy.group.position.x - pos.x;
@@ -713,7 +839,7 @@ window.UrbanFPS.AllyManager = class AllyManager {
         a.fireCooldown -= dt;
         if (a.fireCooldown <= 0) {
           const baseDelay = Math.max(0.08, 60 / wCfg.rpm);
-          a.fireCooldown = baseDelay + Math.random() * 0.16;
+          a.fireCooldown = baseDelay + Math.random() * 0.16 + this.fireExtra * (0.5 + Math.random());
           if (a.weaponMeshData) {
             a.weaponMeshData.muzzleFlash.visible = true;
             a.weaponMeshData.muzzleFlash.rotation.z = Math.random() * Math.PI;
@@ -726,9 +852,9 @@ window.UrbanFPS.AllyManager = class AllyManager {
           this._spawnTracer(muzzleWorld, ePos);
 
           // 명중률: 거리에 따라 감소
-          const hitChance = Math.max(0.16, 0.45 - bestDist * 0.004);
+          const hitChance = Math.max(this.hitMin, this.hitBase - bestDist * this.hitFalloff);
           if (Math.random() < hitChance) {
-            const killed = enemyManager.damageEnemy(targetEnemy, Math.round(wCfg.damage * 0.66));
+            const killed = enemyManager.damageEnemy(targetEnemy, Math.round(wCfg.damage * this.dmgMul));
             if (killed && onAllyKillEnemy) onAllyKillEnemy(a, targetEnemy);
           }
         }
@@ -760,6 +886,22 @@ window.UrbanFPS.AllyManager = class AllyManager {
             }
           }
         }
+      }
+
+      // 분대원끼리 뭉치지 않게: 4m 안의 다른 분대원에게서 밀려남
+      let sepX = 0, sepZ = 0;
+      for (const o of this.allies) {
+        if (o === a || !o.alive) continue;
+        const dx = pos.x - o.group.position.x;
+        const dz = pos.z - o.group.position.z;
+        const d = Math.hypot(dx, dz);
+        if (d < 4 && d > 0.01) { const w = (4 - d) / 4; sepX += (dx / d) * w; sepZ += (dz / d) * w; }
+      }
+      if (sepX || sepZ) {
+        moveX += sepX * 0.9;
+        moveZ += sepZ * 0.9;
+        const ml = Math.hypot(moveX, moveZ);
+        if (ml > 1.2) { moveX *= 1.2 / ml; moveZ *= 1.2 / ml; }
       }
 
       if (Math.abs(moveX) > 0.01 || Math.abs(moveZ) > 0.01) {

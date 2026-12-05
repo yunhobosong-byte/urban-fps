@@ -13,6 +13,7 @@ window.UrbanFPS = window.UrbanFPS || {};
     akm: { tag: 'AKM 적군', color: '#f59e0b' },
     svd: { tag: 'SVD 저격수', color: '#ec4899' },
     rpg: { tag: 'RPG-7D 대전차병', color: '#a855f7' },
+    mg42: { tag: '독일군 MG42 사수', color: '#ef4444' },
     commander: { tag: '카르프 대령 (흑요석 지휘관)', color: '#ef4444' },
     walker: { tag: '좀비', color: '#84cc16' },
     runner: { tag: '질주 좀비', color: '#facc15' },
@@ -192,6 +193,22 @@ window.UrbanFPS = window.UrbanFPS || {};
       this._byId = new Map();
     }
 
+    // 스토리: 한참 뒤에 남겨진 적은 조용히 치움 (전투가 끝난 지역의 성능 확보)
+    pruneWhere(fn) {
+      let n = 0;
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const e = this.enemies[i];
+        if (!e.alive || !fn(e)) continue;
+        e.alive = false;
+        this.scene.remove(e.group);
+        if (this._byId) this._byId.delete(e.id);
+        this.hitMeshes = this.hitMeshes.filter((m) => m.userData.enemy !== e);
+        this.enemies.splice(i, 1);
+        n++;
+      }
+      return n;
+    }
+
     aliveCount() {
       let n = 0;
       for (const e of this.enemies) if (e.alive) n++;
@@ -204,7 +221,9 @@ window.UrbanFPS = window.UrbanFPS || {};
     spawnWave(waveNum, playerPos = null) {
       if (this.mode === 'range') return 0;
       const farFrom = (s, minD) => !playerPos || Math.hypot(s.x - playerPos.x, s.z - playerPos.z) > minD;
-      let groundSpawns = this.map.spawnPoints.filter((s) => !s.isRooftop && s.y < 1 && farFrom(s, this.mode === 'zombie' ? 45 : 60));
+      const zoneOk = this.spawnFilter || (() => true);
+      let groundSpawns = this.map.spawnPoints.filter((s) => !s.isRooftop && s.y < 1 && zoneOk(s) && farFrom(s, this.mode === 'zombie' ? 45 : 60));
+      if (groundSpawns.length === 0) groundSpawns = this.map.spawnPoints.filter((s) => !s.isRooftop && zoneOk(s));
       if (groundSpawns.length === 0) groundSpawns = this.map.spawnPoints.filter((s) => !s.isRooftop);
       const shuffled = [...groundSpawns].sort(() => Math.random() - 0.5);
       const at = (i) => {
@@ -216,9 +235,10 @@ window.UrbanFPS = window.UrbanFPS || {};
       const dc = this.diff.count;
       if (this.mode === 'zombie') {
         // 좀비 모드: 웨이브가 오를수록 수 제한 없이 계속 늘어남
-        count = Math.round((30 + waveNum * 8) * dc);
-        const runnerRatio = Math.min(0.4, 0.12 + waveNum * 0.025);
-        const brutes = waveNum >= 3 ? 1 + Math.floor((waveNum - 1) / 2) : 0;
+        // (강화) 수 · 달리는 좀비 비율 · 거대 좀비가 더 빨리 늘어남
+        count = Math.round((42 + waveNum * 11) * dc);
+        const runnerRatio = Math.min(0.55, 0.22 + waveNum * 0.035);
+        const brutes = waveNum >= 2 ? 1 + Math.floor(waveNum / 2) : 0;
         for (let i = 0; i < count; i++) {
           const p = at(i);
           const role = i < brutes ? 'brute' : Math.random() < runnerRatio ? 'runner' : 'walker';
@@ -245,7 +265,17 @@ window.UrbanFPS = window.UrbanFPS || {};
           b.tag = this.map.theme === 'iraq' ? '반군 사령관 (보스)' : this.map.theme === 'normandy' ? '독일군 지휘관 (보스)' : '적 사령관 (보스)';
           count += 1;
         }
-        for (let i = 0; i < count - (waveNum === FINAL_WAVE ? 1 : 0); i++) {
+        // 노르망디 첫 웨이브: 해변 끝 벙커에 MG42 사수 고정 배치
+        // 노르망디: 적 병력 증가
+        if (this.map.theme === 'normandy') count = Math.round(count * 1.4);
+        let mgN = 0;
+        if (waveNum === 1 && this.map.nmMG42) {
+          const spots = this.map.nmMG42s && this.map.nmMG42s.length ? this.map.nmMG42s : [this.map.nmMG42];
+          for (const s of spots) this.spawnMG42(s);
+          mgN = spots.length;
+          count += mgN;
+        }
+        for (let i = 0; i < count - (waveNum === FINAL_WAVE ? 1 : 0) - mgN; i++) {
           const p = spread(i + 1);
           const role = (i % 6 === 5) ? 'svd' : (i % 7 === 3 && i > 0) ? 'rpg' : 'akm';
           this._spawnSoldier(p.x, p.y, p.z, waveNum, p.sp, role);
@@ -254,11 +284,23 @@ window.UrbanFPS = window.UrbanFPS || {};
       return count;
     }
 
+    // 노르망디 해변 MG42 벙커 사수 (움직이지 않고 총안구에서 해변을 쓸어버림)
+    spawnMG42(spot = null) {
+      const s = spot || this.map.nmMG42;
+      if (!s) return null;
+      const e = this._spawnSoldier(s.x, s.y || 0, s.z, 1, null, 'mg42');
+      e.group.rotation.y = s.yaw;
+      e.mgYaw = s.yaw;
+      e.mgHome = s.yaw;
+      return e;
+    }
+
     // 적을 지도 전체에 흩어서 배치 (서로 최소 간격 유지) → 각자 그 주변을 담당 구역으로 지킴
     _spreadSpawner(groundSpawns, playerPos) {
       const placed = [];
       const half = this.map.mapHalfSize - 6;
-      const free = (x, z) => Math.abs(x) < half && Math.abs(z) < half && (!this.map.isNavFree || this.map.isNavFree(x, z));
+      const zoneOk = this.spawnFilter || (() => true);
+      const free = (x, z) => Math.abs(x) < half && Math.abs(z) < half && zoneOk({ x, z }) && (!this.map.isNavFree || this.map.isNavFree(x, z));
       return (i) => {
         let best = null;
         let bestScore = -Infinity;
@@ -476,6 +518,74 @@ window.UrbanFPS = window.UrbanFPS || {};
         can.rotation.z = 0.25;
         add(rig.upper, this._box(0.11, 0.2, 0.03), leather, 0.2, -0.12, 0.1);
       }
+      // 새 디테일 부품은 부모 · 재질별로 모아서 한 메시로 합침 (적이 많아도 드로우콜이 크게 늘지 않게)
+      const bag = new Map();
+      const addM = (parent, geo, mat, x, y, z) => {
+        const k = parent.uuid + mat.uuid;
+        if (!bag.has(k)) bag.set(k, { parent, mat, items: [] });
+        const o = new THREE.Object3D();
+        o.position.set(x, y, z);
+        bag.get(k).items.push({ geo, o });
+        return o;
+      };
+      // 상의 디테일: 가슴 · 아래 주머니 (덮개 + 단추) · 앞 단추줄 · 어깨 견장 · 허리 아래 상의 자락 · 버클
+      const tunic = M('tunic' + cloth, cloth, 0.9);
+      const tunicDark = M('tunicD' + cloth, new THREE.Color(cloth).multiplyScalar(0.8).getHex(), 0.9);
+      const button = M('button', 0x6f6e66, 0.4, 0.6);
+      for (const sx of [-1, 1]) {
+        addM(rig.upper, this._box(0.1, 0.1, 0.012), tunicDark, sx * 0.11, 0.34, -0.143);
+        addM(rig.upper, this._box(0.11, 0.035, 0.016), tunic, sx * 0.11, 0.395, -0.146);
+        addM(rig.upper, this._box(0.018, 0.018, 0.01), button, sx * 0.11, 0.385, -0.156);
+        addM(rig.upper, this._box(0.012, 0.13, 0.11), tunicDark, sx * 0.243, 0.1, -0.06);
+        addM(rig.upper, this._box(0.09, 0.025, 0.04), tunicDark, sx * 0.17, 0.53, 0);
+      }
+      for (let k = 0; k < 5; k++) addM(rig.upper, this._box(0.02, 0.02, 0.01), button, 0, 0.47 - k * 0.1, -0.145);
+      addM(rig.upper, this._box(0.065, 0.05, 0.02), button, 0, -0.04, -0.15);
+      addM(rig.hips, this._box(0.5, 0.13, 0.3), tunic, 0, -0.02, 0);
+      if (!isBoss) {
+        // 허리띠에 꽂은 막대 수류탄 · 반합 · 수통 · 등에 만 천막천
+        const wood = M('stickWood', 0x7a5a36, 0.7);
+        const can2 = M('canGray', 0x4d5246, 0.6, 0.3);
+        if (Math.random() < 0.6) {
+          const st = addM(rig.upper, new THREE.CylinderGeometry(0.014, 0.014, 0.26, 6), wood, -0.07, 0.02, -0.17);
+          st.rotation.z = 0.35;
+          const hd = addM(rig.upper, new THREE.CylinderGeometry(0.035, 0.035, 0.08, 10), can2, -0.115, 0.13, -0.17);
+          hd.rotation.z = 0.35;
+        }
+        addM(rig.upper, this._box(0.1, 0.12, 0.06), can2, -0.2, 0.04, 0.16);
+        addM(rig.upper, new THREE.CylinderGeometry(0.045, 0.045, 0.15, 10), M('canteenFelt', 0x5c4a34, 0.95), 0.22, -0.13, 0.05);
+        if (Math.random() < 0.55) {
+          const roll = addM(rig.upper, new THREE.CylinderGeometry(0.055, 0.055, 0.4, 10), M('zeltbahn', 0x5f6448, 0.95), 0, 0.3, 0.19);
+          roll.rotation.z = Math.PI / 2 + (Math.random() - 0.5) * 0.3;
+        }
+        // 철모 위장: 그물 또는 나뭇가지
+        if (rig.helmet && Math.random() < 0.45) {
+          const net = add(hg, new THREE.SphereGeometry(0.165, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), M('hnet', 0x2b2a1e, 1), 0, 0.207, 0.01);
+          net.material.wireframe = true;
+          net.scale.set(1, 0.84, 1.1);
+          if (Math.random() < 0.5) for (let k = 0; k < 4; k++) {
+            const leaf = addM(hg, this._box(0.02, 0.09, 0.05), M('leafy', 0x3f5a2a, 1), (Math.random() - 0.5) * 0.24, 0.27, (Math.random() - 0.5) * 0.24);
+            leaf.rotation.set(Math.random() - 0.5, Math.random() * 3, Math.random() - 0.5);
+          }
+        }
+      }
+      for (const { parent, mat, items } of bag.values()) {
+        const pos = [];
+        const nor = [];
+        for (const { geo, o } of items) {
+          o.updateMatrix();
+          const g2 = (geo.index ? geo.toNonIndexed() : geo.clone()).applyMatrix4(o.matrix);
+          pos.push(...g2.attributes.position.array);
+          nor.push(...g2.attributes.normal.array);
+          g2.dispose();
+        }
+        const mg = new THREE.BufferGeometry();
+        mg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        mg.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+        const mesh = new THREE.Mesh(mg, mat);
+        mesh.castShadow = true;
+        parent.add(mesh);
+      }
       // 긴 군화 (정강이 덮개)
       const bootMat = M('jackboot', 0x121110, 0.4);
       for (const knee of [rig.kneeL, rig.kneeR]) add(knee, this._box(0.175, 0.26, 0.19), bootMat, 0, -0.25, 0);
@@ -515,6 +625,52 @@ window.UrbanFPS = window.UrbanFPS || {};
         const sc = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.26, 10).rotateX(Math.PI / 2), K.steel);
         sc.position.set(0, 0.075, -0.02);
         g.add(sc);
+      }
+      return g;
+    }
+
+    // MG42 (적 사수용): 구멍 뚫린 총열 덮개 · 양각대 · 개머리판 · 왼쪽으로 늘어진 탄띠
+    _mg42Mesh() {
+      if (!this._mg42) {
+        this._mg42 = {
+          steel: new THREE.MeshStandardMaterial({ color: 0x1f2022, roughness: 0.45, metalness: 0.7 }),
+          jacket: new THREE.MeshStandardMaterial({ color: 0x2a2b2d, roughness: 0.55, metalness: 0.6 }),
+          stock: new THREE.MeshStandardMaterial({ color: 0x2b211b, roughness: 0.7 }),
+          brass: new THREE.MeshStandardMaterial({ color: 0xb08a3e, roughness: 0.4, metalness: 0.75 }),
+          hole: new THREE.MeshBasicMaterial({ color: 0x050505 })
+        };
+      }
+      const K = this._mg42;
+      const g = new THREE.Group();
+      const box = (w, h, d, mat, x, y, z, parent = g) => {
+        const m = new THREE.Mesh(this._box(w, h, d), mat);
+        m.position.set(x, y, z);
+        m.castShadow = true;
+        parent.add(m);
+        return m;
+      };
+      box(0.05, 0.075, 0.42, K.steel, 0, 0.02, 0.02);            // 기관부
+      box(0.056, 0.03, 0.22, K.steel, 0, 0.07, 0.0);             // 덮개
+      const butt = box(0.045, 0.1, 0.3, K.stock, 0, -0.005, 0.36); // 개머리판
+      butt.rotation.x = -0.08;
+      box(0.032, 0.11, 0.05, K.stock, 0, -0.07, 0.15).rotation.x = 0.3; // 손잡이
+      const jacket = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.5), K.jacket); // 총열 덮개 (각진 원통)
+      jacket.position.set(0, 0.03, -0.44);
+      g.add(jacket);
+      for (let k = 0; k < 5; k++) for (const sx of [-1, 1]) box(0.004, 0.022, 0.05, K.hole, sx * 0.026, 0.03, -0.27 - k * 0.075); // 냉각 구멍
+      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.14, 8).rotateX(Math.PI / 2), K.steel);
+      bar.position.set(0, 0.03, -0.76);
+      g.add(bar);
+      box(0.04, 0.04, 0.05, K.steel, 0, 0.03, -0.84);            // 소염기
+      for (const sx of [-1, 1]) { // 양각대 (펼침)
+        const leg = box(0.012, 0.3, 0.012, K.steel, sx * 0.05, -0.1, -0.6);
+        leg.rotation.z = sx * 0.28;
+        leg.rotation.x = -0.35;
+      }
+      // 탄띠: 왼쪽 급탄구에서 늘어진 7.92mm 탄
+      for (let k = 0; k < 7; k++) {
+        const r = box(0.012, 0.012, 0.075, K.brass, -0.045 - k * 0.012, 0.02 - k * 0.045, -0.08 + k * 0.012);
+        r.rotation.x = 0.3;
       }
       return g;
     }
@@ -858,6 +1014,8 @@ window.UrbanFPS = window.UrbanFPS || {};
           if (ok(x, z)) { px = x; pz = z; break; }
         }
         if (px === null) continue;
+        // 땅을 판 참호 안이면 사격 발판 위로 (바닥에 서면 밖이 안 보임)
+        if (this.map.trenchSnap) { const q = this.map.trenchSnap(px, pz); px = q[0]; pz = q[1]; }
         const role = roles[i % roles.length];
         const e = this._spawnSoldier(px, this.map.getGroundHeightAt(px, pz, 0.5), pz, wave, null, role);
         if (opts.hold) { e.tactic = 'hold'; e.tacticTimer = 3 + Math.random() * 3; }
@@ -871,6 +1029,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       const isBoss = role === 'commander';
       const isSniper = role === 'svd';
       const isRpg = role === 'rpg';
+      const isMG = role === 'mg42';
       const tones = [0xc29b7c, 0xd8b08f, 0xb08562, 0x8f6447, 0xe2c1a2, 0x6f4a35];
       const skinTone = tones[Math.floor(Math.random() * tones.length)];
       // 반군 복장: 'black' = 검은 전투복 + 복면 / 'tunic' = 헐렁한 긴 상의(카미즈) + 쉬마그 두건
@@ -884,7 +1043,25 @@ window.UrbanFPS = window.UrbanFPS || {};
         : look === 'black'
           ? (Math.random() < 0.3 ? pick([0x7d7158, 0x5c5f48]) : 0x17171a) // 일부는 사막 / 녹색 바지
           : (Math.random() < 0.6 ? cloth : pick([0x7d7158, 0x4b4d40, 0x2b2b2d]));
-      const rig = this._buildHumanoid({
+      // 시가전(도시): 예전 적 — 국방색 전투복 · 방탄조끼 · 철모 (보스: 검은 전투복 + 붉은 베레모)
+      const classic = this.map.theme === 'city';
+      const rig = classic ? this._buildHumanoid({
+        top: new THREE.MeshStandardMaterial({ color: isBoss ? 0x1b1d22 : isSniper ? 0x3c4036 : 0x434a3b, roughness: 0.85 }),
+        sleeve: this._mat(isBoss ? 0x22252b : isSniper ? 0x3c4036 : 0x434a3b, 0.85),
+        vest: this._mat(isBoss ? 0x101114 : 0x26292e, isBoss ? 0.5 : 0.78, isBoss ? 0.4 : 0),
+        pants: this._mat(isBoss ? 0x1d1f24 : isSniper ? 0x3a3e33 : 0x40473a, 0.88),
+        boots: this._mat(0x1c1a17, 0.7),
+        skin: this._mat(skinTone, 0.75),
+        skinHex: skinTone,
+        hands: this._mat(0x2a2a26, 0.8),
+        helmet: isBoss ? null : this._mat(isSniper ? 0x3b4432 : 0x2c3028, 0.7),
+        hair: isBoss ? this._mat(0x7a1414, 0.9) : null,
+        face: 'human',
+        handStyle: 'grip',
+        armLen: 0.6,
+        torsoW: isBoss ? 0.54 : undefined,
+        torsoD: isBoss ? 0.32 : undefined
+      }) : this._buildHumanoid({
         top: new THREE.MeshStandardMaterial({ color: cloth, roughness: 0.92 }),
         sleeve: this._mat(cloth, 0.92),
         vest: ww2 ? null : this._mat(isBoss ? 0x101114 : look === 'black' ? 0x26261f : pick([0x4a4a32, 0x5a5440, 0x2f3128]), isBoss ? 0.5 : 0.85, isBoss ? 0.4 : 0),
@@ -903,7 +1080,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         torsoD: isBoss ? 0.32 : undefined
       });
       if (ww2) { this._dressGerman(rig, cloth, isBoss); if (isBoss) rig.group.scale.setScalar(1.1); }
-      else this._dressInsurgent(rig, look, cloth, isBoss);
+      else if (!classic) this._dressInsurgent(rig, look, cloth, isBoss);
       if (isBoss && !ww2) {
         // 중장갑 판 + 어깨 보호대 + 붉은 견장
         const plate = new THREE.Mesh(this._box(0.5, 0.36, 0.06), this._mat(0x2b2e35, 0.35, 0.7));
@@ -935,6 +1112,11 @@ window.UrbanFPS = window.UrbanFPS || {};
           spare.position.set(px, 0.56, 0.22);
           rig.upper.add(spare);
         }
+      } else if (isMG) {
+        weaponMesh = this._mg42Mesh();
+        weaponMesh.position.set(0.12, 0.27, -0.3);
+        this._reachArm(rig, 1, new V3(0.12, 0.19, -0.22), new V3(0.35, -1, 0.2));
+        this._reachArm(rig, -1, new V3(0.02, 0.3, -0.02), new V3(-0.4, -1, 0.1)); // 왼손: 개머리판 윗부분을 누름
       } else {
         weaponMesh = ww2 ? this._kar98Mesh(isSniper) : isSniper ? window.UrbanFPS.createSVDMesh() : window.UrbanFPS.createAKMMesh();
         weaponMesh.position.set(0.12, 0.28, -0.35);
@@ -944,7 +1126,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       }
       rig.upper.add(weaponMesh);
 
-      const flash = window.UrbanFPS.createEnhancedMuzzleFlash(isRpg ? 0.2 : 0.16, isRpg ? 0.66 : 0.29, isRpg ? -0.65 : isSniper ? -1.25 : -1.03);
+      const flash = window.UrbanFPS.createEnhancedMuzzleFlash(isRpg ? 0.2 : isMG ? 0.22 : 0.16, isRpg ? 0.66 : 0.29, isRpg ? -0.65 : isSniper ? -1.25 : isMG ? -1.3 : -1.03);
       rig.upper.add(flash);
 
       let scopeGlint = null;
@@ -954,22 +1136,25 @@ window.UrbanFPS = window.UrbanFPS || {};
         rig.upper.add(scopeGlint);
       }
 
-      const maxHp = isBoss ? 2600 : (isSniper ? 85 : 95) + (waveNum - 1) * 12;
+      const maxHp = isBoss ? 2600 : isMG ? 240 : (isSniper ? 85 : 95) + (waveNum - 1) * 12;
       const enemyObj = this._registerEnemy(rig, x, y, z, {
         kind: 'soldier', role, weaponMesh, flash, scopeGlint, maxHp,
         isRooftop: !!(spawnInfo && spawnInfo.isRooftop),
         roofBounds: (spawnInfo && spawnInfo.bounds) || null,
-        mag: isRpg ? 1 : isSniper ? 10 : isBoss ? 100 : 30,
-        magMax: isRpg ? 1 : isSniper ? 10 : isBoss ? 100 : 30,
+        mag: isRpg ? 1 : isSniper ? 10 : isBoss ? 100 : isMG ? 200 : 30,
+        magMax: isRpg ? 1 : isSniper ? 10 : isBoss ? 100 : isMG ? 200 : 30,
+        stationary: isMG,
+        noFlinch: isBoss || isMG,
+        leash: isMG ? 0 : undefined,
         // 보스: 긴 연사 · 높은 피해 · 피격에도 덜 휘청임
         dmgMul: isBoss ? 1.8 : 1,
         burstMax: isBoss ? 9 : 4,
-        noFlinch: isBoss,
         bodyMul: isBoss ? 0.75 : 1,
         isBoss,
         bloodColor: 0x5a0606
       });
-      if (ww2 && !isBoss) enemyObj.tag = isSniper ? '독일군 저격수' : isRpg ? '독일군 대전차병' : '독일군 소총수';
+      if (isMG) { enemyObj.tag = '독일군 MG42 사수'; enemyObj.fireCooldown = 0.6; }
+      else if (ww2 && !isBoss) enemyObj.tag = isSniper ? '독일군 저격수' : isRpg ? '독일군 대전차병' : '독일군 소총수';
       return enemyObj;
     }
 
@@ -1015,13 +1200,13 @@ window.UrbanFPS = window.UrbanFPS || {};
       rig.armR.rotation.x = 1.2;
 
       const w1 = waveNum - 1;
-      const maxHp = isBrute ? 900 + w1 * 120 : isRunner ? 70 + w1 * 7 : 110 + w1 * 11;
+      const maxHp = isBrute ? 1150 + w1 * 170 : isRunner ? 90 + w1 * 10 : 145 + w1 * 15;
       return this._registerEnemy(rig, x, y, z, {
         kind: 'zombie', role, maxHp, melee: true,
-        speed: (isBrute ? 2.3 : isRunner ? 5.9 + Math.random() * 0.8 : 1.5 + Math.random() * 0.8) + Math.min(1.0, w1 * 0.06),
-        meleeRange: isBrute ? 2.1 : 1.45,
-        meleeDmg: isBrute ? [30, 40] : isRunner ? [7, 11] : [10, 15],
-        meleeCd: isBrute ? 1.7 : isRunner ? 0.8 : 1.2,
+        speed: (isBrute ? 2.8 : isRunner ? 6.5 + Math.random() * 0.9 : 2.0 + Math.random() * 0.9) + Math.min(1.4, w1 * 0.09),
+        meleeRange: isBrute ? 2.3 : 1.6,
+        meleeDmg: isBrute ? [38, 50] : isRunner ? [10, 15] : [14, 20],
+        meleeCd: isBrute ? 1.5 : isRunner ? 0.65 : 1.0,
         limp: Math.random() < 0.4 ? 0.4 + Math.random() * 0.4 : 1,
         bodyMul: isBrute ? 0.7 : 0.85,
         noFlinch: isBrute,
@@ -1742,6 +1927,7 @@ window.UrbanFPS = window.UrbanFPS || {};
 
     // 광선 시각 효과: 흰 핵 + 색 번짐 + 나선 고리 + 명중 섬광
     _spawnRailBeam(a, b, color, big) {
+      this._checkNearMiss(a, b, big ? 1.6 : 1.2);
       if (!this.railBeams) this.railBeams = [];
       const group = new THREE.Group();
       const d = new V3().subVectors(b, a);
@@ -1921,6 +2107,27 @@ window.UrbanFPS = window.UrbanFPS || {};
       }
     }
 
+    // 연출용 포탄 착탄 (피해 없음): 바다 = 흰 물기둥 / 모래 = 누런 흙기둥
+    shellBurst(pos, water, listenerPos) {
+      this.audio.playExplosion(listenerPos ? pos.distanceTo(listenerPos) : 60, pos);
+      const mesh = new THREE.Mesh(
+        new THREE.SphereGeometry(water ? 0.7 : 1.0, 12, 10),
+        new THREE.MeshBasicMaterial({ color: water ? 0xdfe6e8 : 0xff8a2a, transparent: true, opacity: 0.9, depthWrite: false })
+      );
+      mesh.position.copy(pos);
+      this.scene.add(mesh);
+      this.blasts.push({ mesh, light: null, life: 0.4, maxLife: 0.4 });
+      const col = water ? 0xc9d2d4 : 0x8d7f63;
+      for (let k = 0; k < (water ? 12 : 9); k++) {
+        const puff = new THREE.Mesh(this.puffGeo, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: water ? 0.75 : 0.65, depthWrite: false }));
+        const h = water ? k * 0.9 : Math.random() * 2.4;
+        puff.position.copy(pos).add(new V3((Math.random() - 0.5) * (water ? 1.6 : 3), h, (Math.random() - 0.5) * (water ? 1.6 : 3)));
+        if (water) puff.scale.setScalar(1.3 - k * 0.05);
+        this.scene.add(puff);
+        this.smokePuffs.push({ mesh: puff, life: water ? 1.6 : 2.4, maxLife: water ? 1.6 : 2.4 });
+      }
+    }
+
     _explodeRocket(pos, shooterPos, playerPos, playerDowned, allies, onPlayerHit, onAllyHit, opts = {}) {
       this.audio.playExplosion(pos.distanceTo(playerPos), pos);
       const color = opts.color || 0xff7a1a;
@@ -1955,7 +2162,23 @@ window.UrbanFPS = window.UrbanFPS || {};
       }
     }
 
+    // 총알이 플레이어 옆을 스쳐 지나갔는지 (맞지 않고 0.35 ~ 2.6m 안으로 통과)
+    _checkNearMiss(a, b, power = 1) {
+      const P = this._listener;
+      if (!P || !this.onNearMiss) return;
+      const ab = new V3().subVectors(b, a);
+      const L2 = ab.lengthSq();
+      if (L2 < 1) return;
+      const t = Math.max(0, Math.min(1, new V3().subVectors(P, a).dot(ab) / L2));
+      if (t <= 0.02) return; // 플레이어 앞에서 끝난 총알(벽 등)은 제외
+      const c = a.clone().addScaledVector(ab, t);
+      const d = c.distanceTo(P);
+      if (d < 0.35 || d > 2.6) return;
+      this.onNearMiss((1 - (d - 0.35) / 2.25) * power, a);
+    }
+
     _spawnTracer(start, end, isSniper, shooter = null) {
+      this._checkNearMiss(start, end, isSniper ? 1.4 : 1);
       if (this.onFx) this.onFx({ k: 'tr', a: start, b: end, s: isSniper ? 1 : 0, e: shooter ? shooter.id : null });
       const geo = new THREE.BufferGeometry().setFromPoints([start, end]);
       const mat = new THREE.LineBasicMaterial({ color: isSniper ? 0xff6b4a : 0xffcc66, transparent: true, opacity: 0.78 });
@@ -2027,6 +2250,14 @@ window.UrbanFPS = window.UrbanFPS || {};
     // =====================================================================
     update(dt, playerPos, playerDowned, allies, throwables, onPlayerHit, onAllyHit, elapsedTime, waveNum) {
       this._listener = playerPos;
+      // 노르망디: 독일군 화력 강화 (플레이어 · 분대원이 받는 모든 피해 ×1.5)
+      if (this.map.theme === 'normandy') {
+        const k = this.nmDmgMul || 1.5;
+        const ph = onPlayerHit;
+        const ah = onAllyHit;
+        onPlayerHit = (d, ...r) => ph(Math.round(d * k), ...r);
+        onAllyHit = (a, d, ...r) => ah(a, Math.round(d * k), ...r);
+      }
       for (let i = this.tracers.length - 1; i >= 0; i--) {
         this.tracers[i].life -= dt;
         if (this.tracers[i].life <= 0) {
@@ -2093,6 +2324,7 @@ window.UrbanFPS = window.UrbanFPS || {};
 
         if (e.flying) this._updateDrone(e, ctx);
         else if (e.melee) this._updateMelee(e, ctx);
+        else if (e.stationary) this._updateMG(e, ctx);
         else this._updateShooter(e, ctx);
       }
       this._separateCrowd();
@@ -2214,7 +2446,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         arr.push(e);
       }
       for (const e of this.enemies) {
-        if (!e.alive || e.flying) continue;
+        if (!e.alive || e.flying || e.stationary) continue; // 고정 사수는 밀리지 않음
         const p = e.group.position;
         const cx = Math.floor(p.x / cell);
         const cz = Math.floor(p.z / cell);
@@ -2542,6 +2774,89 @@ window.UrbanFPS = window.UrbanFPS || {};
         e.sepZ = sz * 1.4;
       }
       return e.sepX || e.sepZ ? { x: e.sepX, z: e.sepZ } : null;
+    }
+
+    // ---------- MG42 벙커 사수: 고정 위치 · ±70° 선회 · 200발 탄띠 → 긴 재장전 · 마지막 목격 지점에 제압 사격 ----------
+    _updateMG(e, c) {
+      const { dt, targets, throwables, onPlayerHit, onAllyHit, elapsedTime, playerPos } = c;
+      const pos = e.group.position;
+      const eye = new V3(pos.x, pos.y + 1.48, pos.z);
+      const home = e.mgHome != null ? e.mgHome : Math.PI;
+      const ARC = 1.22;
+      const wrap = (a) => { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; };
+      const yawTo = (p) => Math.atan2(-(p.x - pos.x), -(p.z - pos.z));
+      const inArc = (p) => Math.abs(wrap(yawTo(p) - home)) < ARC;
+      this._animateWalk(e, false, 0, dt);
+      if (this.mgHold) { e.seeKey = null; e.lastSeen = null; return; } // 연출 중 (상륙정 램프가 내려가기 전)
+      e.losTimer -= dt;
+      if (e.losTimer <= 0) {
+        e.losTimer = 0.18 + Math.random() * 0.1;
+        let best = null;
+        let bestD = Infinity;
+        for (const t of targets) {
+          const d = eye.distanceTo(t.eye);
+          if (d < 160 && d < bestD && inArc(t.pos) && this._hasLineOfSight(eye, t.eye, throwables)) { bestD = d; best = t; }
+        }
+        const prev = e.seeKey;
+        e.seeKey = best ? (best.type === 'player' ? 'player' : best.ally) : null;
+        if (!prev && e.seeKey === 'player' && this.onMG) this.onMG('spot', e);
+      }
+      let chosen = null;
+      if (e.seeKey) {
+        chosen = targets.find((t) => (e.seeKey === 'player' ? t.type === 'player' : t.ally === e.seeKey)) || null;
+        if (!chosen) e.seeKey = null;
+      }
+      if (chosen) e.lastSeen = { p: chosen.eye.clone(), t: elapsedTime };
+      const suppress = !chosen && e.lastSeen && elapsedTime - e.lastSeen.t < 2.6;
+      const aimP = chosen ? chosen.eye : suppress ? e.lastSeen.p : null;
+      // 총구 선회 (사계 제한 · 회전 속도 제한)
+      const want = aimP ? home + Math.max(-ARC, Math.min(ARC, wrap(yawTo(aimP) - home))) : home + Math.sin(elapsedTime * 0.35) * 0.6;
+      const diff = wrap(want - e.mgYaw);
+      const maxTurn = (aimP ? 2.2 : 0.5) * dt;
+      e.mgYaw = wrap(e.mgYaw + Math.max(-maxTurn, Math.min(maxTurn, diff)));
+      e.group.rotation.y = e.mgYaw;
+
+      if (e.reloadTimer > 0) {
+        e.reloadTimer -= dt;
+        if (e.reloadTimer <= 0) { e.mag = e.magMax; if (this.onMG) this.onMG('ready', e); }
+        return;
+      }
+      e.fireCooldown -= dt;
+      if (!aimP || e.fireCooldown > 0 || Math.abs(diff) > 0.12) return;
+      if (e.burstRemaining <= 0) e.burstRemaining = 9 + Math.floor(Math.random() * 14);
+      e.mag -= 1;
+      e.burstRemaining -= 1;
+      e.lastFiredTime = elapsedTime;
+      e.flash.visible = true;
+      e.flash.rotation.z = Math.random() * Math.PI;
+      e.flashTimer = 0.04;
+      const distToPlayer = pos.distanceTo(playerPos);
+      this.audio.playShot('mg42', distToPlayer, pos);
+      e.group.updateMatrixWorld(true);
+      const muzzleWorld = new V3(0.12, 1.12, -1.3).applyMatrix4(e.group.matrixWorld);
+      const dist = eye.distanceTo(aimP);
+      let tracerEnd;
+      // 멀수록 흩어짐 (100m ≈ 12%, 50m ≈ 23%, 20m ≈ 30%) · 제압 사격은 맞히지 못함
+      const acc = chosen ? Math.min(0.45, Math.max(0.05, (0.34 - dist * 0.0022) * this.diff.acc)) : 0;
+      if (chosen && Math.random() < acc) {
+        tracerEnd = chosen.eye.clone().add(new V3((Math.random() - 0.5) * 0.3, -0.2 - Math.random() * 0.5, (Math.random() - 0.5) * 0.3));
+        const dmg = Math.round(9 + Math.random() * 4);
+        if (chosen.type === 'player') onPlayerHit(dmg, pos);
+        else onAllyHit(chosen.ally, dmg);
+      } else {
+        const sp = 1.2 + dist * 0.03;
+        tracerEnd = aimP.clone().add(new V3((Math.random() - 0.5) * sp * 2, -1.3 - Math.random() * 0.6 + Math.random() * 1.2, (Math.random() - 0.5) * sp * 2));
+        tracerEnd.y = Math.max((this.map.terrainY ? this.map.terrainY(tracerEnd.x, tracerEnd.z) : 0) + 0.02, tracerEnd.y);
+        if (this.onMG && Math.random() < 0.5) this.onMG('impact', e, tracerEnd);
+      }
+      this._spawnTracer(muzzleWorld, tracerEnd, false, e);
+      if (e.mag <= 0) {
+        e.mag = 0;
+        e.burstRemaining = 0;
+        e.reloadTimer = 7.5; // 탄띠 교체 + 총열 교환
+        if (this.onMG) this.onMG('reload', e);
+      } else if (e.burstRemaining > 0) e.fireCooldown = 0.05 + Math.random() * 0.015;
+      else e.fireCooldown = 0.55 + Math.random() * 0.9;
     }
 
     // ---------- 사격형 (병사 · 외계인 전투병 · 보스) ----------

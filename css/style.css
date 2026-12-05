@@ -2133,9 +2133,20 @@ html, body {
 /* 4) 저체력: 심장 박동에 맞춰 맥동하는 붉은 테두리 */
 #lowhp-vignette {
   position: fixed; inset: 0; pointer-events: none; z-index: 4; opacity: 0;
-  background: radial-gradient(ellipse at center, transparent 46%, rgba(110, 0, 0, 0.35) 72%, rgba(60, 0, 0, 0.85) 100%);
+  background: radial-gradient(ellipse at center, transparent 34%, rgba(110, 0, 0, 0.4) 62%, rgba(55, 0, 0, 0.88) 86%, rgba(20, 0, 0, 0.97) 100%);
   will-change: opacity;
 }
+
+/* 5) 총알이 스쳐 지나감(제압): 화면 바깥쪽이 검게 조여듦 */
+#suppress-vignette {
+  position: fixed; inset: 0; pointer-events: none; z-index: 4; opacity: 0;
+  background: radial-gradient(ellipse at center, transparent 30%, rgba(0, 0, 0, 0.45) 58%, rgba(0, 0, 0, 0.82) 80%, rgba(0, 0, 0, 0.96) 100%);
+  will-change: opacity;
+}
+/* 저체력: 체력 숫자 · 바 깜빡임 */
+#hud-hp.critical { color: #ff4d4d !important; animation: hpCrit 0.6s ease-in-out infinite; }
+.critical#hud-hp-bar, #hud-hp-bar.critical { animation: hpCrit 0.6s ease-in-out infinite; }
+@keyframes hpCrit { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 
 /* ===== 화면에 피가 튀는 효과 ===== */
 #blood-splats { position: fixed; inset: 0; pointer-events: none; z-index: 4; overflow: hidden; }
@@ -2183,3 +2194,32 @@ html, body {
 .inv-melee-card .mname { font-weight: 700; font-size: 12px; color: #fecaca; }
 .inv-melee-card .mstat { font-size: 10px; color: #94a3b8; }
 .inv-melee-card .mtag { font-size: 10px; color: #f87171; font-weight: 700; }
+
+/* =====================================================================
+   HUD: 글씨만 (패널 테두리 · 배경 상자 · 게이지 막대 없음, 그림자로 가독성 유지)
+   ===================================================================== */
+#hud .hud-box, #hud .minimap-wrapper, #hud .squad-panel, #hud .hp-panel, #hud .ammo-panel,
+#hud .slot, #hud .slot.active, #hud .throw-item, #hud #keyguide, #hud #my-kills, #hud #obj-panel,
+#hud #radio-box, #hud #boss-bar, #hud .weapon-cat-badge, #hud .firemode-badge, #hud .stance-indicator,
+#hud .nvg-tag, #hud .adren-tag, #hud #interact-prompt, #hud .squad-row, #hud #center-banner,
+#hud #killfeed > *, #hud .kg-header, #hud #range-panel {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+}
+#hud .hud-box::before, #hud .hud-box::after, #hud .hp-panel::before, #hud .hp-panel::after,
+#hud .ammo-panel::before, #hud .ammo-panel::after, #hud .squad-panel::before, #hud .squad-panel::after,
+#hud #obj-panel::before, #hud #obj-panel::after, #hud .slot::before, #hud .slot::after { display: none !important; }
+#hud, #hud * { text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95), 0 0 6px rgba(0, 0, 0, 0.75); }
+/* 체력 · 방탄 · 기력 · 분대원 체력 막대 → 숫자만 */
+#hud .hp-panel .bar-track, #hud .squad-hp-track { display: none !important; }
+#hud .stamina-row .stamina-label { display: none; }
+#hud .hp-header { margin-bottom: 0; }
+/* 선택된 무기 칸은 글자색으로 표시 */
+#hud .slot { opacity: 0.55; }
+#hud .slot.active { opacity: 1; }
+#hud .slot.active .slot-name { color: #fbbf24; }
+#hud .minimap-wrapper #minimap { background: rgba(10, 14, 20, 0.35); }
+#hud #obj-panel { padding-top: 0; }
+#hud #obj-chapter:empty { display: none; }

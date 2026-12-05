@@ -62,6 +62,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.map = new UrbanMap(this.scene);
       window.UrbanFPS.weaponEnvMap = window.UrbanFPS.createWeaponEnvMap(this.renderer);
       this.weapons = new WeaponController(this.camera, this.audio);
+      this.weapons.onCasing = (w) => this._ejectCasing(w, true); // 볼트액션: 노리쇠를 당길 때 탄피 배출
       this.throwables = new ThrowableManager(this.scene, this.map, this.audio);
       this.enemyManager = new EnemyManager(this.scene, this.map, this.audio);
       this.allyManager = new AllyManager(this.scene, this.map, this.audio);
@@ -73,8 +74,10 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.supplyManager = new SupplyManager(this.scene, this.map, this.audio);
       this.range = new RangeManager(this.scene, this.map, this.audio);
       this.campaign = new window.UrbanFPS.Campaign(this);
+      this.dday = new window.UrbanFPS.DDay(this);
       this.builder = new window.UrbanFPS.BuildManager(this);
       this.melee = new window.UrbanFPS.MeleeManager(this);
+      this.grenadeView = new window.UrbanFPS.GrenadeThrowView(this.camera);
       // 온라인 협동: 네트워크 관리자 + 동기화 고리
       this.net = new window.UrbanFPS.NetManager(this);
       this.enemyManager.onPuppetHit = (e, dmg, hit) => this.net.sendHit(e, dmg, hit);
@@ -84,6 +87,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.builder.onRemoved = (sid) => { if (this.net.inGame) this.net.broadcast({ t: 'unbuild', sid }); };
       this.builder.onDamaged = (sid, hp) => { if (this.net.inGame && this.net.isHost) this.net.broadcast({ t: 'sdmg', sid, hp: Math.round(hp) }); };
       // RPG 직격 1발 ≈ 내구도 45 (모래주머니 3발 · 바리케이드 2발 · 콘크리트 5발 · 진지 4발)
+      this.enemyManager.onNearMiss = (k, from) => this._onNearMiss(k, from);
       this.enemyManager.onStructureBlast = (pos, radius) => this.builder.applyBlast(pos, radius * 0.75, 45);
       this.playerKills = 0;
       this.playerHeadshots = 0;
@@ -123,6 +127,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.casings = [];
       this.casingGeo = new THREE.CylinderGeometry(0.0055, 0.0055, 0.028, 6);
       this.casingGeoShell = new THREE.CylinderGeometry(0.01, 0.01, 0.06, 8);
+      this.casingGeoRifle = new THREE.CylinderGeometry(0.0062, 0.0068, 0.062, 8); // 소총탄 탄피 (볼트액션)
       this.casingMat = new THREE.MeshStandardMaterial({ color: 0xc89b3c, roughness: 0.3, metalness: 0.9 });
       this.shellMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.5, metalness: 0.2 });
       this.dustGeo = new THREE.SphereGeometry(0.12, 6, 5);
@@ -144,7 +149,7 @@ window.UrbanFPS = window.UrbanFPS || {};
 
       // Player state
       const SP = window.UrbanFPS.PLAYER_SPAWN;
-      this.playerPos = new THREE.Vector3(SP.x, 1.72, SP.z);
+      this.playerPos = new THREE.Vector3(SP.x, 1.72 + (SP.y || 0), SP.z);
       this.velocityY = 0;
       this.isGrounded = true;
       this.stance = 'stand'; // 'stand' | 'crouch' | 'prone'
@@ -153,7 +158,8 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.pitch = 0;
       this.recoilOffsetPitch = 0;
       this.recoilOffsetYaw = 0;
-      this.hp = 100;
+      this.maxHp = 150; // 플레이어 최대 체력
+      this.hp = this.maxHp;
       this.armor = 25;
       this.stamina = 100;
       this.fragCount = 2;
@@ -218,6 +224,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         hitTint: document.getElementById('hit-tint'),
         hitDir: document.getElementById('hit-dir'),
         lowhpVignette: document.getElementById('lowhp-vignette'),
+        suppressVignette: document.getElementById('suppress-vignette'),
         scopeReticle: document.getElementById('scope-reticle'),
         scopeShadow: document.getElementById('scope-shadow'),
         scopeBreath: document.getElementById('scope-breath'),
@@ -371,16 +378,21 @@ window.UrbanFPS = window.UrbanFPS || {};
         if (!this.fullMapOpen) return;
         e.preventDefault();
         e.stopPropagation();
+        // 노르망디: 분대 집결 · 추종 명령 불가 (분대는 작전 지시에 따라서만 움직임)
+        if (this.map.theme === 'normandy') {
+          if (e.button === 0 || e.button === 2) this._showBanner('노르망디 — 분대는 중대장 지시에 따라 움직입니다 (분대 명령 불가)', 1.6);
+          return;
+        }
         if (e.button === 2) { this._setRally(null); return; }
         if (e.button !== 0) return;
         const rect = this.dom.fullmapCanvas.getBoundingClientRect();
         const cx = (e.clientX - rect.left) * (this.dom.fullmapCanvas.width / rect.width);
         const cy = (e.clientY - rect.top) * (this.dom.fullmapCanvas.height / rect.height);
         const T = this._fullMapTransform(this.dom.fullmapCanvas);
-        const half = this.map.mapHalfSize;
-        const wx = (cx - 18) / T.scale - half;
-        const wz = (cy - 18) / T.scale - half;
-        if (Math.abs(wx) > half || Math.abs(wz) > half) return;
+        const B = this._mapBounds();
+        const wx = T.ix(cx);
+        const wz = T.iz(cy);
+        if (wx < B.minX || wx > B.maxX || wz < B.minZ || wz > B.maxZ) return;
         this._setRally({ x: wx, z: wz });
       });
 
@@ -613,6 +625,10 @@ window.UrbanFPS = window.UrbanFPS || {};
           return;
         }
 
+        if (e.code === 'KeyN' && !wasDown && this.map.theme === 'normandy') {
+          this._showBanner('1944년 — 야간투시경 · 열상 장비가 없습니다', 1.4);
+          return;
+        }
         if (e.code === 'KeyN' && !wasDown) {
           // 끔 → 야간투시(증폭) → 열감지(백열) → 끔
           const next = this.visionMode === 'off' ? 'nvg' : this.visionMode === 'nvg' ? 'thermal' : 'off';
@@ -622,16 +638,12 @@ window.UrbanFPS = window.UrbanFPS || {};
         }
 
         if (e.code === 'KeyG' && this.fragCount > 0 && !this.mountedM2) {
-          this.fragCount -= 1;
-          const dir = new THREE.Vector3(0, 0, -1).applyEuler(this.camera.rotation).normalize();
-          this.throwables.throwGrenade('frag', this.camera.position, dir);
+          this._startGrenadeThrow('frag');
           return;
         }
 
         if (e.code === 'KeyT' && this.smokeCount > 0 && !this.mountedM2) {
-          this.smokeCount -= 1;
-          const dir = new THREE.Vector3(0, 0, -1).applyEuler(this.camera.rotation).normalize();
-          this.throwables.throwGrenade('smoke', this.camera.position, dir);
+          this._startGrenadeThrow('smoke');
           return;
         }
 
@@ -653,6 +665,8 @@ window.UrbanFPS = window.UrbanFPS || {};
         }
         // 5번: 근접무기 (다시 누르면 나이프 → 마체테 → 도끼 → 야구방망이 순환)
         if (e.code === 'Digit5' && !wasDown) {
+          // 노르망디: 근접무기 없음
+          if (window.UrbanFPS.MAP_THEME === 'normandy') { this._showBanner('노르망디 작전에는 근접무기가 없습니다', 1.4); return; }
           this.melee.toggle();
           this._updateWeaponUI();
           return;
@@ -829,7 +843,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       for (const a of this.airstrikes) if (a.marker) this.scene.remove(a.marker);
       this.airstrikes = [];
       this.toggleArmory(false);
-      this.hp = 100;
+      this.hp = this.maxHp;
       this.armor = 25;
       this.stamina = 100;
       this.fragCount = 2;
@@ -852,6 +866,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       document.getElementById('ending-screen').classList.add('hidden');
       document.getElementById('story-screen').classList.add('hidden');
       if (this.mode !== 'story') this.campaign.cleanup();
+      this.dday.cleanup();
       this.bag = createEmptyBag();
       if (isRange) {
         this.bag.airstrike = 2;
@@ -859,7 +874,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         this.bag.medkits = 5;
       } else if (this.mode === 'zombie') {
         // 단독 생존: 소생해 줄 분대원이 없으므로 기본 의료품 지급
-        this.bag.medkits = 3;
+        this.bag.medkits = 2;
         this.bag.adrenaline = 1;
       }
       this.weapons.ammoPool = this.bag.ammo;
@@ -875,7 +890,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         const rs = this.range.getSpawn();
         this.playerPos.set(rs.x, 1.72, rs.z);
       } else {
-        this.playerPos.set(window.UrbanFPS.PLAYER_SPAWN.x, 1.72, window.UrbanFPS.PLAYER_SPAWN.z);
+        this.playerPos.set(window.UrbanFPS.PLAYER_SPAWN.x, 1.72 + (window.UrbanFPS.PLAYER_SPAWN.y || 0), window.UrbanFPS.PLAYER_SPAWN.z);
       }
       this.dayNightTimer = DAY_NIGHT_PERIOD;
       this._clockSynced = false;
@@ -902,6 +917,8 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.throwables.clearAll();
       this.enemyManager.clearAll();
       this.supplyManager.reset();
+      // 노르망디: 보급 투하 없음 (현장에서 주운 탄약 · 물품으로만 싸움)
+      this.supplyManager.enabled = !isRange && this.map.theme !== 'normandy'; // 사격장: 보급 투하 없음
       if (isRange) {
         this.allyManager.clearAll();
         this.fragCount = 6;
@@ -909,6 +926,8 @@ window.UrbanFPS = window.UrbanFPS || {};
       } else {
         // 스토리 모드는 웨이브 대신 장(章)별 전개로 적이 등장
         // 온라인 참가자는 적을 직접 만들지 않고 방장의 스냅샷을 받음
+        // 노르망디: 긴 맵이라 첫 방어 병력은 해안 방어선(스토리) · 해안~숲(온라인 웨이브)에만 배치
+        this.enemyManager.spawnFilter = this.map.theme === 'normandy' ? (this.net.inGame ? (sp) => sp.z > -300 : (sp) => sp.z > -45) : null;
         if (this.mode !== 'story' && !(this.net.inGame && !this.net.isHost)) this.enemyManager.spawnWave(this.wave, this.playerPos);
         if (solo) this.allyManager.clearAll();
         else this.allyManager.spawnSquad(this.playerPos);
@@ -949,6 +968,18 @@ window.UrbanFPS = window.UrbanFPS || {};
       }
 
       this.state = 'playing';
+      // 노르망디 작전: 브리핑 → 상륙정 대기 → 4개 장 스토리 (온라인은 연출 없이 웨이브 규칙)
+      if (this.map.theme === 'normandy' && this.mode === 'ops') {
+        if (this.net.inGame) {
+          this.dday.start(true);
+          this.renderer.domElement.requestPointerLock();
+        } else {
+          this.dday.prepare();
+        }
+        return;
+      }
+      if (this.map.setLandingRamp) this.map.setLandingRamp(1);
+      if (this.map.openBarricade) this.map.openBarricade();
       this._showBanner(isRange ? `${M.start} · [Tab] 무기고 · [F] 진열대 · [Y] 기록 초기화` : `WAVE ${this.wave} // ${M.start} · 난이도 ${this.diff.name}${this.mode === 'zombie' ? ' · 단독 생존' : ''}`, 3.2);
       this.renderer.domElement.requestPointerLock();
     }
@@ -1101,6 +1132,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       document.getElementById('chat-box').classList.add('hidden');
       this.state = 'menu';
       this.campaign.cleanup();
+      this.dday.cleanup();
       document.getElementById('story-screen').classList.add('hidden');
       document.getElementById('ending-screen').classList.add('hidden');
       this.inventoryOpen = false;
@@ -1328,16 +1360,95 @@ window.UrbanFPS = window.UrbanFPS || {};
       if (this.fullMapOpen) this._drawFullMap();
     }
 
+    // 맵 경계(직사각형)를 정사각형 캔버스 가운데에 맞춤
+    _mapBounds() {
+      return this.mode === 'range' && this.range.built ? this.range.mapData().bounds : this.map.bounds;
+    }
+
     _fullMapTransform(canvas) {
-      const half = this.map.mapHalfSize;
+      const B = this._mapBounds();
       const size = canvas.width;
       const pad = 18;
-      const scale = (size - pad * 2) / (half * 2);
+      const w = B.maxX - B.minX;
+      const h = B.maxZ - B.minZ;
+      const scale = (size - pad * 2) / Math.max(w, h);
+      const offX = pad + ((size - pad * 2) - w * scale) / 2;
+      const offZ = pad + ((size - pad * 2) - h * scale) / 2;
       return {
         scale,
-        x: (wx) => pad + (wx + half) * scale,
-        z: (wz) => pad + (wz + half) * scale
+        x: (wx) => offX + (wx - B.minX) * scale,
+        z: (wz) => offZ + (wz - B.minZ) * scale,
+        ix: (px) => (px - offX) / scale + B.minX,
+        iz: (py) => (py - offZ) / scale + B.minZ
       };
+    }
+
+    // 노르망디: 위에서 내려다본 항공 사진 (전체 지도 · 레이더 배경). 처음 필요할 때 한 번만 렌더링
+    _aerialMap() {
+      const m = this.map;
+      if (!m || m.theme !== 'normandy') return null;
+      if (m._aerial !== undefined) return m._aerial;
+      m._aerial = null;
+      const R = this.renderer;
+      const scene = this.scene;
+      const hidden = [];
+      const prevFog = scene.fog;
+      const prevRT = R.getRenderTarget();
+      const prevAuto = R.shadowMap.autoUpdate;
+      try {
+        const B = m.bounds;
+        const ppm = 1.2;
+        const W = Math.round((B.maxX - B.minX) * ppm);
+        const H = Math.round((B.maxZ - B.minZ) * ppm);
+        const cx = (B.minX + B.maxX) / 2;
+        const cz = (B.minZ + B.maxZ) / 2;
+        const cam = new THREE.OrthographicCamera(-(B.maxX - B.minX) / 2, (B.maxX - B.minX) / 2, (B.maxZ - B.minZ) / 2, -(B.maxZ - B.minZ) / 2, 1, 1200);
+        cam.position.set(cx, 600, cz);
+        cam.up.set(0, 0, -1);
+        cam.lookAt(cx, 0, cz);
+        cam.updateMatrixWorld();
+        // 구름 · 비 · 폭격기 · 사람은 빼고 지형만
+        const skip = new Set(((this.dday && this.dday.atmo && this.dday.atmo.objs) || []));
+        for (const e of this.enemyManager.enemies) skip.add(e.group);
+        for (const a of this.allyManager.allies) skip.add(a.group);
+        for (const o of scene.children) {
+          if (o.visible && (skip.has(o) || o.isPoints || o.isLineSegments || o.position.y > 60)) { o.visible = false; hidden.push(o); }
+        }
+        scene.fog = null;
+        const rt = new THREE.WebGLRenderTarget(W, H);
+        R.setRenderTarget(rt);
+        R.clear();
+        R.render(scene, cam);
+        const buf = new Uint8Array(W * H * 4);
+        R.readRenderTargetPixels(rt, 0, 0, W, H, buf);
+        R.setRenderTarget(prevRT);
+        rt.dispose();
+        const c = document.createElement('canvas');
+        c.width = W;
+        c.height = H;
+        const ctx = c.getContext('2d');
+        const img = ctx.createImageData(W, H);
+        // 렌더 타깃은 아래(남쪽)부터 → 캔버스는 위(북쪽)부터
+        for (let j = 0; j < H; j++) img.data.set(buf.subarray((H - 1 - j) * W * 4, (H - j) * W * 4), j * W * 4);
+        ctx.putImageData(img, 0, 0);
+        // 흐린 날 조명이라 어두움 → 밝기 · 대비 보정한 사본
+        const out = document.createElement('canvas');
+        out.width = W;
+        out.height = H;
+        const o2 = out.getContext('2d');
+        o2.filter = 'brightness(1.6) contrast(1.15) saturate(0.95)';
+        o2.drawImage(c, 0, 0);
+        o2.filter = 'none';
+        m._aerial = { canvas: out, ppm, x0: B.minX, z0: B.minZ };
+      } catch (e) {
+        m._aerial = null;
+      } finally {
+        for (const o of hidden) o.visible = true;
+        scene.fog = prevFog;
+        R.setRenderTarget(prevRT);
+        R.shadowMap.autoUpdate = prevAuto;
+      }
+      return m._aerial;
     }
 
     _buildFullMapStatic(size) {
@@ -1346,14 +1457,16 @@ window.UrbanFPS = window.UrbanFPS || {};
       c.height = size;
       const ctx = c.getContext('2d');
       const T = this._fullMapTransform(c);
-      const half = this.map.mapHalfSize;
+      const B = this.map.bounds;
 
       ctx.fillStyle = '#1a1f26';
       ctx.fillRect(0, 0, size, size);
       const af = this.map.theme === 'iraq';
       ctx.fillStyle = af ? '#3b3226' : this.map.theme === 'normandy' ? '#323b2a' : '#262c35';
-      ctx.fillRect(T.x(-half), T.z(-half), half * 2 * T.scale, half * 2 * T.scale);
+      ctx.fillRect(T.x(B.minX), T.z(B.minZ), (B.maxX - B.minX) * T.scale, (B.maxZ - B.minZ) * T.scale);
 
+      const aer = this._aerialMap();
+      if (aer) return this._buildAerialFullMap(c, ctx, T, aer, size);
       // Static map elements (sidewalks, parks, cover, vehicles, trees)
       for (const b of this.map.buildingBlocks2D) {
         ctx.fillStyle = b.color;
@@ -1387,10 +1500,104 @@ window.UrbanFPS = window.UrbanFPS || {};
       // Grid
       ctx.strokeStyle = 'rgba(148,163,184,0.12)';
       ctx.lineWidth = 1;
-      for (let v = -half; v <= half; v += 50) {
-        ctx.beginPath(); ctx.moveTo(T.x(v), T.z(-half)); ctx.lineTo(T.x(v), T.z(half)); ctx.stroke();
-        ctx.beginPath(); ctx.moveTo(T.x(-half), T.z(v)); ctx.lineTo(T.x(half), T.z(v)); ctx.stroke();
+      const gstep = B.maxZ - B.minZ > 800 ? 100 : 50;
+      for (let v = Math.ceil(B.minX / gstep) * gstep; v <= B.maxX; v += gstep) {
+        ctx.beginPath(); ctx.moveTo(T.x(v), T.z(B.minZ)); ctx.lineTo(T.x(v), T.z(B.maxZ)); ctx.stroke();
       }
+      for (let v = Math.ceil(B.minZ / gstep) * gstep; v <= B.maxZ; v += gstep) {
+        ctx.beginPath(); ctx.moveTo(T.x(B.minX), T.z(v)); ctx.lineTo(T.x(B.maxX), T.z(v)); ctx.stroke();
+      }
+      return c;
+    }
+
+    // 사격장 지도: 레인 · 사대 · 둔덕 · 표적(거리 표시) · 무기 거치대
+    _buildRangeFullMap(size) {
+      const c = document.createElement('canvas');
+      c.width = size;
+      c.height = size;
+      const ctx = c.getContext('2d');
+      const T = this._fullMapTransform(c);
+      const D = this.range.mapData();
+      const B = D.bounds;
+      ctx.fillStyle = '#1a1f26';
+      ctx.fillRect(0, 0, size, size);
+      ctx.fillStyle = '#3d4a2f';
+      ctx.fillRect(T.x(B.minX), T.z(B.minZ), (B.maxX - B.minX) * T.scale, (B.maxZ - B.minZ) * T.scale);
+      for (const b of D.blocks.filter((q) => q.under)) { ctx.fillStyle = b.color; ctx.fillRect(T.x(b.x), T.z(b.z), b.w * T.scale, b.d * T.scale); }
+      for (const b of D.blocks.filter((q) => !q.under)) { ctx.fillStyle = b.color; ctx.fillRect(T.x(b.x), T.z(b.z), Math.max(1, b.w * T.scale), Math.max(1, b.d * T.scale)); }
+      ctx.font = `bold ${Math.max(9, Math.round(size / 90))}px "Malgun Gothic", sans-serif`;
+      ctx.textAlign = 'center';
+      const seen = new Set();
+      for (const t of D.targets) {
+        ctx.fillStyle = t.type === 'steel' ? '#93c5fd' : t.type === 'popper' ? '#fca5a5' : '#fde68a';
+        ctx.fillRect(T.x(t.x) - 2, T.z(t.z) - 2, 4, 4);
+        const k = Math.round(t.dist / 10);
+        if (t.dist && !seen.has(k)) { seen.add(k); ctx.fillStyle = '#e2e8f0'; ctx.fillText(`${Math.round(t.dist)}m`, T.x(B.minX) + 18, T.z(t.z) + 4); }
+      }
+      for (const r of D.racks) { ctx.fillStyle = '#facc15'; ctx.fillRect(T.x(r.x) - 2, T.z(r.z) - 2, 4, 4); }
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = `bold ${Math.max(11, Math.round(size / 60))}px "Malgun Gothic", sans-serif`;
+      ctx.fillText('사격장 · TRAINING RANGE', T.x((B.minX + B.maxX) / 2), T.z(B.maxZ) + 16);
+      return c;
+    }
+
+    // 항공 사진 지도 + 지명 · 격자 · 축척 · 방위
+    _buildAerialFullMap(c, ctx, T, aer, size) {
+      const B = this.map.bounds;
+      ctx.fillStyle = '#20262a';
+      ctx.fillRect(0, 0, size, size);
+      ctx.drawImage(aer.canvas, T.x(B.minX), T.z(B.minZ), (B.maxX - B.minX) * T.scale, (B.maxZ - B.minZ) * T.scale);
+      ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(T.x(B.minX), T.z(B.minZ), (B.maxX - B.minX) * T.scale, (B.maxZ - B.minZ) * T.scale);
+      // 격자 (100m) · 격자 번호
+      ctx.strokeStyle = 'rgba(255,255,255,0.13)';
+      ctx.lineWidth = 1;
+      ctx.font = `${Math.max(8, Math.round(size / 110))}px monospace`;
+      ctx.fillStyle = 'rgba(255,255,255,0.45)';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      for (let v = Math.ceil(B.minX / 100) * 100; v <= B.maxX; v += 100) { ctx.beginPath(); ctx.moveTo(T.x(v), T.z(B.minZ)); ctx.lineTo(T.x(v), T.z(B.maxZ)); ctx.stroke(); }
+      for (let v = Math.ceil(B.minZ / 100) * 100; v <= B.maxZ; v += 100) {
+        ctx.beginPath(); ctx.moveTo(T.x(B.minX), T.z(v)); ctx.lineTo(T.x(B.maxX), T.z(v)); ctx.stroke();
+        ctx.fillText(String(Math.round((B.maxZ - v) / 100)).padStart(2, '0'), T.x(B.minX) + 2, T.z(v) + 1);
+      }
+      // 지명
+      const label = (x, z, text, sz, color) => {
+        ctx.font = `bold ${sz}px "Malgun Gothic", sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+        ctx.strokeText(text, T.x(x), T.z(z));
+        ctx.fillStyle = color;
+        ctx.fillText(text, T.x(x), T.z(z));
+      };
+      const big = Math.max(10, Math.round(size / 62));
+      const mid = Math.max(9, Math.round(size / 80));
+      for (const L of this.map.nmRegionLabels || []) label(L.x, L.z, L.text, L.big ? big : mid, L.color || '#f1f5f9');
+      for (const L of this.map.nmMapLabels || []) label(L.x, L.z, L.text, mid, '#fca5a5');
+      // 방위 · 축척
+      const ax = T.x(B.maxX) + 14 > size - 20 ? size - 26 : T.x(B.maxX) + 18;
+      const ay = 30;
+      ctx.fillStyle = '#f8fafc';
+      ctx.beginPath(); ctx.moveTo(ax, ay - 14); ctx.lineTo(ax - 7, ay + 6); ctx.lineTo(ax, ay + 1); ctx.lineTo(ax + 7, ay + 6); ctx.closePath(); ctx.fill();
+      ctx.font = 'bold 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('N', ax, ay + 16);
+      const sx = T.x(B.minX);
+      const sy = size - 14;
+      const L100 = 100 * T.scale;
+      ctx.fillStyle = 'rgba(0,0,0,0.6)';
+      ctx.fillRect(sx - 2, sy - 10, L100 * 2 + 30, 16);
+      for (let k = 0; k < 2; k++) { ctx.fillStyle = k ? '#f8fafc' : '#1e293b'; ctx.fillRect(sx + k * L100, sy - 4, L100, 4); }
+      ctx.strokeStyle = '#f8fafc';
+      ctx.strokeRect(sx, sy - 4, L100 * 2, 4);
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = '9px sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText('0', sx, sy - 9);
+      ctx.fillText('200m', sx + L100 * 2 + 2, sy - 3);
       return c;
     }
 
@@ -1458,7 +1665,9 @@ window.UrbanFPS = window.UrbanFPS || {};
         canvas.height = size;
         this.fullMapStatic = null;
       }
-      if (!this.fullMapStatic) this.fullMapStatic = this._buildFullMapStatic(size);
+      const fmKey = this.mode === 'range' ? 'range' : 'map';
+      if (this._fullMapKey !== fmKey) { this._fullMapKey = fmKey; this.fullMapStatic = null; }
+      if (!this.fullMapStatic) this.fullMapStatic = fmKey === 'range' ? this._buildRangeFullMap(size) : this._buildFullMapStatic(size);
       const ctx = canvas.getContext('2d');
       ctx.drawImage(this.fullMapStatic, 0, 0);
       const T = this._fullMapTransform(canvas);
@@ -1584,10 +1793,10 @@ window.UrbanFPS = window.UrbanFPS || {};
 
     _useMedkit() {
       if (this.bag.medkits <= 0) { this._showBanner('구급상자가 없습니다', 1.0); return false; }
-      if (this.hp >= 100) { this._showBanner('체력이 가득 찼습니다', 1.0); return false; }
+      if (this.hp >= this.maxHp) { this._showBanner('체력이 가득 찼습니다', 1.0); return false; }
       if (this.healCooldown > 0) return false;
       this.bag.medkits -= 1;
-      this.hp = Math.min(100, this.hp + 50);
+      this.hp = Math.min(this.maxHp, this.hp + 50);
       this.healCooldown = 1.0;
       this.audio.playPickupChime();
       this._showBanner(`구급상자 사용! (체력 +50) · 남은 ${this.bag.medkits}개`, 1.4);
@@ -1706,7 +1915,10 @@ window.UrbanFPS = window.UrbanFPS || {};
       )).join('');
 
       // 근접무기 4종: 클릭하면 5번 칸에 장착
-      if (this.dom.invMelee && this.melee) {
+      if (this.dom.invMelee) this.dom.invMelee.style.display = window.UrbanFPS.MAP_THEME === 'normandy' ? 'none' : '';
+      const imt = document.querySelector('.inv-melee-title');
+      if (imt) imt.style.display = window.UrbanFPS.MAP_THEME === 'normandy' ? 'none' : '';
+      if (this.dom.invMelee && this.melee && window.UrbanFPS.MAP_THEME !== 'normandy') {
         this.dom.invMelee.innerHTML = window.UrbanFPS.MELEE_WEAPONS.map((m, i) => `
           <div class="inv-melee-card${i === this.melee.idx ? ' equipped' : ''}" data-act="melee" data-idx="${i}">
             <img src="${this.thumbs.meleeImage(m.id, this.melee.models[i])}" alt="${m.name}">
@@ -1744,7 +1956,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       const opStats = document.getElementById('inv-op-stats');
       if (opStats) {
         const cw = this.weapons.getCurrentWeapon();
-        opStats.innerHTML = `<div><span>체력</span><b style="color:${this.hp > 40 ? '#4ade80' : '#f87171'}">${Math.ceil(this.hp)}</b></div>
+        opStats.innerHTML = `<div><span>체력</span><b style="color:${this.hp > this.maxHp * 0.4 ? '#4ade80' : '#f87171'}">${Math.ceil(this.hp)}</b></div>
           <div><span>방탄</span><b style="color:#60a5fa">${Math.ceil(this.armor)}</b></div>
           <div><span>스태미나</span><b>${Math.ceil(this.stamina)}${this.exhausted ? ' (탈진)' : ''}</b></div>
           <div><span>손에 든 총</span><b>${cw.shortName}</b></div>
@@ -1867,6 +2079,7 @@ window.UrbanFPS = window.UrbanFPS || {};
 
     triggerGameOver(win = false) {
       this.state = 'gameover';
+      this.dday.cleanup();
       this.playerDead = false;
       this.deathCam = null;
       this.inventoryOpen = false;
@@ -2282,6 +2495,11 @@ window.UrbanFPS = window.UrbanFPS || {};
         this.justPressedLeft = false;
         return;
       }
+      // 수류탄 투척 동작 중에는 사격 불가
+      if (this.grenadeView.active) {
+        this.justPressedLeft = false;
+        return;
+      }
       // 근접무기: 누르고 있으면 계속 휘두름
       if (this.melee.active) {
         if (this.mouseDownLeft) this.melee.attack();
@@ -2304,6 +2522,68 @@ window.UrbanFPS = window.UrbanFPS || {};
 
     // ---------------- 폭발하는 빨간 드럼통 ----------------
     // 피해 누적: 내구도 0 → 즉시 폭발, 약한 피해는 구멍에서 불이 붙어 잠시 후 폭발
+    // 저체력 정도: 0 (체력 35% 이상) ~ 1 (빈사)
+    _lowHpK() {
+      if (this.state !== 'playing' || this.playerDead) return 0;
+      const th = this.maxHp * 0.35;
+      return Math.max(0, Math.min(1, (th - this.hp) / th));
+    }
+
+    // 총알이 옆을 스치고 지나감 → 화면 바깥쪽이 순간 어두워지고 귀 옆에서 '딱/쉬익'
+    _onNearMiss(k, from) {
+      if (this.state !== 'playing' || this.playerDead || this.playerDowned || this.mode === 'range') return;
+      k = Math.max(0.15, Math.min(1.5, k));
+      this.suppress = Math.min(1, (this.suppress || 0) + 0.28 + k * 0.32);
+      this.shake = Math.max(this.shake || 0, 0.05 * k);
+      const now = this.elapsedTime || 0;
+      if (!this._lastWhiz || now - this._lastWhiz > 0.05) {
+        this._lastWhiz = now;
+        const rx = Math.cos(this.yaw), rz = -Math.sin(this.yaw); // 카메라 오른쪽
+        const dx = from.x - this.playerPos.x, dz = from.z - this.playerPos.z;
+        const dl = Math.hypot(dx, dz) || 1;
+        this.audio.playBulletWhiz && this.audio.playBulletWhiz(k, -(dx * rx + dz * rz) / dl * 0.8);
+      }
+    }
+
+    // ---------------- 수류탄/연막탄 투척 ----------------
+    // 꺼내기 → 왼손으로 안전핀 뽑기(핀 소리) → 뒤로 젖혔다가 던짐(스푼 튕기는 소리)
+    _startGrenadeThrow(type) {
+      if (this.grenadeView.active || this.builder.active || this.playerDowned) return;
+      if (this.weapons.reloading) return;
+      if (type === 'frag') this.fragCount -= 1; else this.smokeCount -= 1;
+      this.weapons.isAds = false;
+      this._grenadeMeleeHidden = this.melee.active && this.melee.root.visible;
+      if (this._grenadeMeleeHidden) this.melee.root.visible = false;
+      this.grenadeView.start(type, () => {
+        const dir = new THREE.Vector3(0, 0, -1).applyEuler(this.camera.rotation).normalize();
+        const right = new THREE.Vector3(-dir.z, 0, dir.x).normalize();
+        const origin = this.camera.position.clone().addScaledVector(right, 0.12);
+        this.throwables.throwGrenade(type, origin, dir);
+        this.throwables.spawnSpoon(type, this.camera.position, dir);
+        this.audio.playSpoonRelease && this.audio.playSpoonRelease();
+      }, () => {
+        this.audio.playPinPull && this.audio.playPinPull();
+      });
+    }
+
+    _updateGrenadeThrow(dt) {
+      if (!this.grenadeView.active) return;
+      if (this.playerDowned || this.mountedM2 || this.playerDead) {
+        // 핀을 뽑기 전이면 수류탄을 다시 넣음 (뽑았으면 발밑에 떨어뜨림)
+        const t = this.grenadeView.type;
+        const pinned = this.grenadeView.cancel();
+        if (pinned) this.throwables.throwGrenade(t, this.camera.position, new THREE.Vector3(0, -1, 0), { fuse: t === 'frag' ? 2.0 : 1.0 });
+        else if (t === 'frag') this.fragCount += 1; else this.smokeCount += 1;
+      } else {
+        this.grenadeView.update(dt);
+        this.weapons.weaponRoot.visible = false;
+      }
+      if (!this.grenadeView.active && this._grenadeMeleeHidden) {
+        if (this.melee.active) this.melee.root.visible = true;
+        this._grenadeMeleeHidden = false;
+      }
+    }
+
     _damageDrum(d, dmg, byPlayer) {
       if (!d.alive || d.exploding) return;
       d.hp -= dmg;
@@ -2426,7 +2706,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       if (weapon.damage >= 80) this.shake = Math.max(this.shake, 0.18);
 
       if (this.mode === 'range') this.range.stats.shots += 1;
-      this._ejectCasing(weapon);
+      if (!weapon.boltAction) this._ejectCasing(weapon);
 
       const muzzleWorld = new THREE.Vector3(
         this.weapons.adsProgress > 0.6 ? 0 : 0.18,
@@ -2472,10 +2752,11 @@ window.UrbanFPS = window.UrbanFPS || {};
     }
 
     // 탄피 배출 (물리: 중력 · 바닥 튕김 · 회전)
-    _ejectCasing(weapon) {
+    _ejectCasing(weapon, bolt = false) {
       if (weapon.rpm > 1500 && (this.weapons.shotCounter % 2)) return;
       const isShell = weapon.ammoType === '12ga';
-      const m = new THREE.Mesh(isShell ? this.casingGeoShell : this.casingGeo, isShell ? this.shellMat : this.casingMat);
+      const geo = isShell ? this.casingGeoShell : bolt ? this.casingGeoRifle : this.casingGeo;
+      const m = new THREE.Mesh(geo, isShell ? this.shellMat : this.casingMat);
       const ads = this.weapons.adsProgress;
       const local = new THREE.Vector3(0.1 - ads * 0.05, -0.08 + ads * 0.02, -0.32);
       m.position.copy(local.applyMatrix4(this.camera.matrixWorld));
@@ -2602,7 +2883,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         case 'vest':
           return { color: '#38bdf8', tag: '방호', name: '방탄조끼 교체', sub: '즉시 아머 100으로 회복', note: this.armor >= 100 ? '아머 최대' : `현재 아머 ${Math.ceil(this.armor)}`, ok: this.armor < 100 };
         case 'heal':
-          return { color: '#4ade80', tag: '의료', name: '야전 응급처치 키트', sub: '즉시 체력 100으로 회복', note: this.hp >= 100 ? '체력 최대' : `현재 체력 ${Math.ceil(this.hp)}`, ok: this.hp < 100 };
+          return { color: '#4ade80', tag: '의료', name: '야전 응급처치 키트', sub: `즉시 체력 ${this.maxHp}으로 회복`, note: this.hp >= this.maxHp ? '체력 최대' : `현재 체력 ${Math.ceil(this.hp)}`, ok: this.hp < this.maxHp };
         case 'ammo': {
           const room = BAG_LIMITS.ammoPerType - (b.ammo[item.type] || 0);
           const usable = this.weapons.weapons.some((w) => w.ammoType === item.type);
@@ -2685,7 +2966,7 @@ window.UrbanFPS = window.UrbanFPS || {};
           break;
         }
         case 'vest': this.armor = 100; break;
-        case 'heal': this.hp = 100; break;
+        case 'heal': this.hp = this.maxHp; break;
         case 'ammo': {
           const take = Math.min(item.rounds, BAG_LIMITS.ammoPerType - (this.bag.ammo[item.type] || 0));
           this.bag.ammo[item.type] = (this.bag.ammo[item.type] || 0) + take;
@@ -2865,7 +3146,7 @@ window.UrbanFPS = window.UrbanFPS || {};
     }
 
     _groundAt(x, z, feetY) {
-      return this.mode === 'range' ? 0 : this.map.getGroundHeightAt(x, z, feetY);
+      return this.mode === 'range' ? this.range.groundAt(x, z, feetY) : this.map.getGroundHeightAt(x, z, feetY);
     }
 
     _collide(pos, radius, height, feetY) {
@@ -3188,6 +3469,11 @@ window.UrbanFPS = window.UrbanFPS || {};
         this.justPressedAllySwap = false;
         return;
       }
+      // 노르망디 스토리 (방갈로르 폭약 · 해안포대 폭약)
+      if (this.dday.active && !this.mountedM2 && this.dday.handleInteraction(dt)) {
+        this.justPressedAllySwap = false;
+        return;
+      }
       // Check M2 dismount first
       if (this.mountedM2) {
         this.dom.interactPrompt.classList.remove('hidden');
@@ -3321,7 +3607,7 @@ window.UrbanFPS = window.UrbanFPS || {};
             this.dom.interactText.textContent = full ? '구급상자 즉시 사용 (가방 가득 · HP +50)' : `구급상자 → 가방 (${this.bag.medkits}/${BAG_LIMITS.medkits}) · [H] 사용`;
             if (this.justPressedInteract) {
               if (full) {
-                this.hp = Math.min(100, this.hp + 50);
+                this.hp = Math.min(this.maxHp, this.hp + 50);
                 this._showBanner('구급상자 사용! (체력 +50)', 1.5);
               } else {
                 this.bag.medkits += 1;
@@ -3460,6 +3746,9 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.dom.slotSupplyOptic.textContent = this.builder.unlimited ? '건설 · 무한' : `건설 · 자재 ${this.builder.materials}`;
       this.dom.slotSupply.style.borderLeftColor = '#fbbf24';
       // 5번 칸: 근접무기
+      const noMelee = window.UrbanFPS.MAP_THEME === 'normandy';
+      if (this.dom.slots[4]) this.dom.slots[4].style.display = noMelee ? 'none' : '';
+      if (this.melee && noMelee && this.melee.active) this.melee.exit();
       if (this.melee) {
         const mn = document.getElementById('slot-melee-name');
         const mo = document.getElementById('slot-melee-optic');
@@ -3478,12 +3767,12 @@ window.UrbanFPS = window.UrbanFPS || {};
       if (this.net.inGame) {
         const rows = [...this.net.players.values()].map((p) => {
           const me = p.id === this.net.myId;
-          const st = me ? { hp: Math.ceil(this.hp), dn: this.playerDowned } : (p.state || { hp: 100, dn: 0 });
-          const hp = Math.max(0, Math.min(100, st.hp || 0));
+          const st = me ? { hp: Math.ceil(this.hp), dn: this.playerDowned } : (p.state || { hp: this.maxHp, dn: 0 });
+          const hp = Math.max(0, Math.min(this.maxHp, st.hp || 0));
           return `<div class="squad-row">
             <div class="squad-row-top"><span class="squad-name" style="color:${p.color}">${p.name.replace(/[<>&]/g, '')}${me ? '<span class="squad-wpn">나</span>' : ''}${p.id === 'H' ? '<span class="squad-wpn">방장</span>' : ''}</span>
             <span class="${st.dn ? 'squad-status downed' : 'squad-status'}">${st.dn ? 'DOWN [F]' : hp}</span></div>
-            <div class="squad-hp-track"><div class="squad-hp-fill" style="width:${st.dn ? 0 : hp}%;background:${p.color}"></div></div></div>`;
+            <div class="squad-hp-track"><div class="squad-hp-fill" style="width:${st.dn ? 0 : (hp / this.maxHp) * 100}%;background:${p.color}"></div></div></div>`;
         }).join('');
         this.dom.squadList.innerHTML = rows;
         const title = document.querySelector('.squad-title');
@@ -3491,7 +3780,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         return;
       }
       const t0 = document.querySelector('.squad-title');
-      const sqTitle = (window.UrbanFPS.MAP_THEME === 'normandy' ? 'US ARMY 1944 SQUAD' : 'US SF SQUAD') + ' (4) // [V] 무기교환';
+      const sqTitle = (window.UrbanFPS.MAP_THEME === 'normandy' ? 'US ARMY 1944 SQUAD' : 'US SF SQUAD') + ` (${this.allyManager.allies.length}) // [V] 무기교환`;
       if (t0 && t0.textContent !== sqTitle) t0.textContent = sqTitle;
       this.dom.squadList.innerHTML = this.allyManager.allies.map((a) => {
         const wCfg = WEAPON_CATALOG[a.weaponId] || WEAPON_CATALOG.m4a1;
@@ -3551,9 +3840,9 @@ window.UrbanFPS = window.UrbanFPS || {};
 
       this.dom.hp.textContent = Math.ceil(this.hp);
       this.dom.armor.textContent = `+${Math.ceil(this.armor)}`;
-      this.dom.hpBar.style.width = `${this.hp}%`;
+      this.dom.hpBar.style.width = `${(this.hp / this.maxHp) * 100}%`;
       this.dom.armorBar.style.width = `${this.armor}%`;
-      this.dom.hpBar.style.background = this.hp > 40 ? 'linear-gradient(90deg, #16a34a, #4ade80)' : 'linear-gradient(90deg, #dc2626, #f87171)';
+      this.dom.hpBar.style.background = this.hp > this.maxHp * 0.4 ? 'linear-gradient(90deg, #16a34a, #4ade80)' : 'linear-gradient(90deg, #dc2626, #f87171)';
       this.dom.staminaBar.style.width = `${this.stamina}%`;
 
       const leanLabel = this.leanValue < -0.25 ? ' · LEAN L' : this.leanValue > 0.25 ? ' · LEAN R' : '';
@@ -3569,8 +3858,9 @@ window.UrbanFPS = window.UrbanFPS || {};
       const aliveEnemies = this.enemyManager.aliveCount();
       this.dom.timeOfDay.textContent = this.map.getTimeLabel();
       const dnSec = Math.max(0, Math.ceil(this.dayNightTimer));
-      this.dom.dayCycle.textContent = `${this.map.isNight ? '주간' : '야간'} 전환까지 ${String(Math.floor(dnSec / 60)).padStart(2, '0')}:${String(dnSec % 60).padStart(2, '0')}`;
-      this.dom.wave.textContent = (this.mode === 'ops' || this.mode === 'alien') ? `WAVE ${this.wave} / ${window.UrbanFPS.FINAL_WAVE || 10}` : `WAVE ${this.wave}`;
+      const ddStory = this.dday && this.dday.active && this.dday.story;
+      this.dom.dayCycle.textContent = ddStory ? '1944. 6. 6. 노르망디' : `${this.map.isNight ? '주간' : '야간'} 전환까지 ${String(Math.floor(dnSec / 60)).padStart(2, '0')}:${String(dnSec % 60).padStart(2, '0')}`;
+      this.dom.wave.textContent = ddStory ? 'D-DAY' : (this.mode === 'ops' || this.mode === 'alien') ? `WAVE ${this.wave} / ${window.UrbanFPS.FINAL_WAVE || 10}` : `WAVE ${this.wave}`;
       this.dom.enemies.textContent = aliveEnemies;
       this.dom.score.textContent = this.score;
       // 오른쪽 위: 내 처치 수 (분대원 처치 제외)
@@ -3611,7 +3901,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       const supSec = Math.max(0, Math.ceil(this.supplyManager.timer));
       const mm = String(Math.floor(supSec / 60)).padStart(2, '0');
       const ss = String(supSec % 60).padStart(2, '0');
-      this.dom.supplyTimer.textContent = `${mm}:${ss}`;
+      this.dom.supplyTimer.textContent = this.supplyManager.enabled ? `${mm}:${ss}` : '없음';
 
       // Smoke vignette when inside smoke cloud
       this.dom.smokeVignette.style.opacity = this.throwables.isPointInSmoke(this.playerPos) ? '1' : '0';
@@ -3702,23 +3992,48 @@ window.UrbanFPS = window.UrbanFPS || {};
       // 저체력: 심장 박동 리듬으로 맥동 (체력이 낮을수록 빠르고 진하게)
       if (this.dom.lowhpVignette) {
         const alive = this.state === 'playing' && !this.playerDowned && this.hp > 0;
-        const low = alive ? Math.max(0, (35 - this.hp) / 35) : 0;
+        const low = alive ? this._lowHpK() : 0;
         let op = 0;
         if (low > 0) {
-          const bpm = 70 + low * 60;
+          // 체력이 낮을수록 심장이 빨라지고(75→160bpm) 크게 울림
+          const bpm = 75 + low * 85;
           this.heartPhase = (this.heartPhase || 0) + dt * bpm / 60;
           if (this.heartPhase >= 1) {
             this.heartPhase -= 1;
-            this.audio.playHeartbeat?.(0.5 + low * 0.6);
+            this.audio.playHeartbeat?.(0.6 + low * 0.9);
           }
           const p = this.heartPhase;
           const beat = Math.exp(-Math.pow((p - 0.05) / 0.06, 2)) + 0.7 * Math.exp(-Math.pow((p - 0.24) / 0.06, 2));
-          op = low * (0.45 + 0.55 * beat);
+          op = Math.min(1, (0.25 + low * 0.75) * (0.5 + 0.5 * beat));
+          // 거친 숨소리
+          if (low > 0.2 && !this.holdingBreath) {
+            this.lowBreathT = (this.lowBreathT || 0) + dt;
+            const per = 2.4 - low * 1.1;
+            if (this.lowBreathT >= per) {
+              this.lowBreathT = 0;
+              this.lowBreathIn = !this.lowBreathIn;
+              this.audio.playBreath?.(this.lowBreathIn ? 'in' : 'out');
+            }
+          }
         } else {
           this.heartPhase = 0;
         }
         const ov = op.toFixed(3);
         if (this._lastLowHp !== ov) { this.dom.lowhpVignette.style.opacity = ov; this._lastLowHp = ov; }
+        // 체력 숫자 · 바 깜빡임
+        const crit = low > 0.45;
+        if (this._hpCrit !== crit) {
+          this._hpCrit = crit;
+          this.dom.hp.classList.toggle('critical', crit);
+          this.dom.hpBar.classList.toggle('critical', crit);
+        }
+        // 스침(제압): 화면 가장자리가 어두워졌다 서서히 풀림
+        if (this.suppress > 0) this.suppress = Math.max(0, this.suppress - dt * (0.45 + this.suppress * 0.5));
+        if (this.dom.suppressVignette) {
+          const sv = this.suppress > 0.005 ? Math.min(1, Math.pow(this.suppress, 0.8)).toFixed(3) : '0';
+          if (this._lastSup !== sv) { this.dom.suppressVignette.style.opacity = sv; this._lastSup = sv; }
+        }
+        this.audio.setMuffle && this.audio.setMuffle(Math.max(low * 0.55, (this.suppress || 0) * 0.3));
       }
       if (this.bannerTimer > 0) {
         this.bannerTimer -= dt;
@@ -3744,7 +4059,15 @@ window.UrbanFPS = window.UrbanFPS || {};
       ctx.translate(half, half);
       ctx.rotate(this.yaw);
 
-      for (const b of this.map.buildingBlocks2D) {
+      const aer = this.mode === 'range' ? null : this._aerialMap();
+      if (aer) {
+        const r = 175;
+        const sx = (this.playerPos.x - r - aer.x0) * aer.ppm;
+        const sy = (this.playerPos.z - r - aer.z0) * aer.ppm;
+        ctx.drawImage(aer.canvas, sx, sy, r * 2 * aer.ppm, r * 2 * aer.ppm, -r * scale, -r * scale, r * 2 * scale, r * 2 * scale);
+      }
+      const blocks2D = this.mode === 'range' && this.range.built ? this.range.mapData().blocks : this.map.buildingBlocks2D;
+      if (!aer) for (const b of blocks2D) {
         if (Math.abs(b.x - this.playerPos.x) > 190 || Math.abs(b.z - this.playerPos.z) > 190) continue;
         const bx = (b.x - this.playerPos.x) * scale;
         const bz = (b.z - this.playerPos.z) * scale;
@@ -3880,6 +4203,7 @@ window.UrbanFPS = window.UrbanFPS || {};
 
     _checkWaveProgression(dt) {
       if (this.mode === 'range' || this.mode === 'story' || this.playerDead) return;
+      if (this.dday.active && this.dday.story) return; // 노르망디 스토리: 장(章) 전개로 진행
       if (this.net.inGame && !this.net.isHost) return; // 웨이브는 방장이 관리
       // NO automatic HP heal or ammo refill between waves!
       const aliveCount = this.enemyManager.aliveCount();
@@ -3893,10 +4217,11 @@ window.UrbanFPS = window.UrbanFPS || {};
       }
       if (aliveCount === 0 && this.wavePauseTimer <= 0) {
         // 웨이브 사이 10초 휴식 (보급·치료·재장전·건설 정비)
-        this.wavePauseTimer = 10;
+        // 좀비 모드는 쉬는 시간이 짧음 (6초)
+        this.wavePauseTimer = this.mode === 'zombie' ? 6 : 10;
         this._breakSec = -1;
         this.score += 250 * this.wave;
-        this._showBanner(`WAVE ${this.wave} CLEAR! — 10초 휴식 (구급상자·탄약 확보, 재정비)`, 2.6);
+        this._showBanner(`WAVE ${this.wave} CLEAR! — ${Math.round(this.wavePauseTimer)}초 휴식 (구급상자·탄약 확보, 재정비)`, 2.6);
         this.net.sendWave(this.wave, `WAVE ${this.wave} CLEAR! — 10초 휴식`);
       } else if (this.wavePauseTimer > 0) {
         this.wavePauseTimer -= dt;
@@ -3913,7 +4238,7 @@ window.UrbanFPS = window.UrbanFPS || {};
           this.enemyManager.spawnWave(this.wave, this.playerPos);
           const count = this.enemyManager.aliveCount();
           const desc = this.mode === 'zombie'
-            ? `감염자 ${count}명 접근${this.wave >= 3 ? ' · 거대 좀비 포함' : ''}`
+            ? `감염자 ${count}명 접근${this.wave >= 2 ? ' · 거대 좀비 포함' : ''}`
             : this.mode === 'alien'
               ? `외계인 ${count}명 강하${this.wave === FINAL ? ' · ⚠ 최종 웨이브 — 외계 지휘관(보스) 출현!' : ''}`
               : this.wave === FINAL
@@ -3937,13 +4262,13 @@ window.UrbanFPS = window.UrbanFPS || {};
           if (this.adrenalineHeal > 0 && !this.playerDowned) {
             const h = Math.min(this.adrenalineHeal, dt * 6);
             this.adrenalineHeal -= h;
-            this.hp = Math.min(100, this.hp + h);
+            this.hp = Math.min(this.maxHp, this.hp + h);
           }
         }
         if (this.mode === 'range') {
           // 사격장: 예비탄 무한 (재장전은 직접)
           for (const wpn of this.weapons.weapons) wpn.reserve = wpn.reserveMax;
-          this.hp = Math.min(100, this.hp + dt * 10);
+          this.hp = Math.min(this.maxHp, this.hp + dt * 10);
         }
         this.hitPulse = Math.max(0, this.hitPulse - dt * 2.5);
         const { weaponVis, isMoving, isSprinting } = this._updatePlayer(dt);
@@ -4036,8 +4361,10 @@ window.UrbanFPS = window.UrbanFPS || {};
         this.builder.animate(dt);
         if (this.melee.active && (this.playerDowned || this.mountedM2 || this.builder.active)) { this.melee.exit(); this._updateWeaponUI(); }
         this.melee.update(dt);
-        if (this.mode !== 'range' && this.mode !== 'story') this._updateDayNightCycle(dt);
+        this._updateGrenadeThrow(dt);
+        if (this.mode !== 'range' && this.mode !== 'story' && !(this.dday.active && this.dday.story)) this._updateDayNightCycle(dt);
         if (this.mode === 'story') this.campaign.update(dt);
+        else if (this.dday.active) this.dday.update(dt);
         if (this.supplyCrate && (this.supplyCrate.collected || Math.hypot(this.supplyCrate.x - this.playerPos.x, this.supplyCrate.z - this.playerPos.z) > 5)) this.closeSupply(true);
         this.map.updateAtmosphere(dt);
         if (this.fullMapOpen) this._drawFullMap();
@@ -4049,7 +4376,8 @@ window.UrbanFPS = window.UrbanFPS || {};
 
       const deathT = this.deathCam ? Math.min(1, this.deathCam.t / this.deathCam.dur) : (this.state === 'gameover' ? 1 : 0);
       this.postfx.render(dt, {
-        lowHp: this.state === 'playing' && !this.playerDead ? Math.max(0, (35 - this.hp) / 35) : 0,
+        lowHp: this._lowHpK(),
+        suppress: this.suppress || 0,
         death: this.playerDowned && !this.playerDead ? 0.25 : deathT,
         hitPulse: this.hitPulse
       });

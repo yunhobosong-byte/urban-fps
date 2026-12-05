@@ -23,9 +23,25 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.hitMeshes = [];
       this.colliders = [];
       this.racks = [];
+      this.platforms = [];
       this.holes = [];
       this.stats = { shots: 0, hits: 0, heads: 0, last: '' };
       this.origin = { x: RX, z: RZ };
+    }
+
+    // 지도용 2D 자료: 사격장 범위 · 벽/둔덕/사대(회색) · 표적 · 무기 거치대
+    mapData() {
+      if (!this._mapData) {
+        const blocks = this.colliders.map((c) => ({ x: c.minX, z: c.minZ, w: c.maxX - c.minX, d: c.maxZ - c.minZ, color: c.maxY > 2 ? '#6b5f45' : '#8a8f98' }));
+        blocks.push({ x: RX - 31, z: RZ - 330, w: 62, d: 330, color: '#4a5a36', under: true });
+        this._mapData = {
+          bounds: { minX: RX - 42, maxX: RX + 42, minZ: RZ - 342, maxZ: RZ + 26 },
+          blocks,
+          targets: this.targets.filter((t) => t.x != null).map((t) => ({ x: t.x, z: t.z, dist: t.dist, type: t.type })),
+          racks: this.racks.map((r) => ({ x: r.x, z: r.z }))
+        };
+      }
+      return this._mapData;
     }
 
     getSpawn() {
@@ -117,6 +133,8 @@ window.UrbanFPS = window.UrbanFPS || {};
       const wood = new THREE.MeshStandardMaterial({ color: 0x7a5a3a, roughness: 0.8 });
       const darkWood = new THREE.MeshStandardMaterial({ color: 0x4a3626, roughness: 0.85 });
       const metal = new THREE.MeshStandardMaterial({ color: 0x5a616b, roughness: 0.45, metalness: 0.7 });
+      const mat = new THREE.MeshStandardMaterial({ color: 0x2f3a2c, roughness: 0.95 }); // 사격 매트
+      const sand = new THREE.MeshStandardMaterial({ color: 0x9c8a62, roughness: 1 });
       const roofMat = new THREE.MeshStandardMaterial({ color: 0x8a939e, roughness: 0.7, metalness: 0.2 });
       const concrete = new THREE.MeshStandardMaterial({ color: 0x6e6c66, roughness: 0.92 });
 
@@ -161,6 +179,19 @@ window.UrbanFPS = window.UrbanFPS || {};
         this._box(0.08, 0.9, 0.08, metal, lx - 0.8, 0.45, RZ - 0.7);
         this._box(0.08, 0.9, 0.08, metal, lx + 0.8, 0.45, RZ - 0.7);
         this._addCollider(lx, RZ - 1.0, 1.8, 0.8, 0.96);
+        // 엎드려 쏴 사로: 테이블 옆의 높은 나무 단 (고무 매트 · 뒤쪽 디딤단)
+        {
+          const px = lx + 1.45;
+          const top = 0.6;
+          const z0 = RZ - 2.3, z1 = RZ + 0.6;
+          this._box(1.0, top, z1 - z0, wood, px, top / 2, (z0 + z1) / 2, false);
+          this._box(0.9, 0.02, z1 - z0 - 0.15, mat, px, top + 0.01, (z0 + z1) / 2 - 0.05, false);
+          this._box(1.04, 0.06, 0.08, darkWood, px, top - 0.03, z0, false);
+          this._box(1.0, 0.3, 0.45, wood, px, 0.15, z1 + 0.22, false);
+          this._box(0.5, 0.1, 0.25, sand, px, top + 0.05, z0 + 0.2, false); // 앞쪽 총받침 모래주머니
+          this.platforms.push({ minX: px - 0.5, maxX: px + 0.5, minZ: z0, maxZ: z1, top });
+          this.platforms.push({ minX: px - 0.5, maxX: px + 0.5, minZ: z1, maxZ: z1 + 0.45, top: 0.3 });
+        }
         // 칸막이
         this._box(0.06, 1.8, 1.6, wood, lx - 2.1, 0.9, RZ - 0.6, true);
         // 레인 번호판: 사대 테이블 앞쪽 끝 (시야를 가리지 않도록 낮게)
@@ -178,9 +209,12 @@ window.UrbanFPS = window.UrbanFPS || {};
 
       // 지붕이 있는 사대
       this._box(60, 0.25, 7, roofMat, RX, 3.9, RZ + 0.5);
+      // 앞기둥 없이 뒤쪽 기둥 + 비스듬한 버팀대로만 받침 (사로 앞 시야 확보)
+      this._box(60, 0.3, 0.3, metal, RX, 3.7, RZ + 3.6, false);
       for (let x = -28; x <= 28; x += 8) {
-        this._box(0.2, 3.9, 0.2, metal, RX + x, 1.95, RZ - 2.6, true);
         this._box(0.2, 3.9, 0.2, metal, RX + x, 1.95, RZ + 3.6, true);
+        const brace = this._box(0.12, 0.12, 3.2, metal, RX + x, 3.35, RZ + 2.2, false);
+        brace.rotation.x = -0.28;
       }
       // 측면 방탄 둑 + 후방 피탄지(백스톱)
       this._box(6, 5, 440, berm, RX - 34, 2.5, RZ - 170, true);
@@ -370,6 +404,15 @@ window.UrbanFPS = window.UrbanFPS || {};
     // =====================================================================
     // 물리 (사격장 전용 충돌 / 지면)
     // =====================================================================
+    // 높은 사로 위에 서거나 엎드리면 그 높이가 바닥
+    groundAt(x, z, feetY = 0) {
+      let y = 0;
+      for (const p of this.platforms) {
+        if (x >= p.minX && x <= p.maxX && z >= p.minZ && z <= p.maxZ && p.top <= feetY + 0.85 && p.top > y) y = p.top;
+      }
+      return y;
+    }
+
     resolveCollision(pos, radius) {
       for (const c of this.colliders) {
         const cx = Math.max(c.minX, Math.min(pos.x, c.maxX));

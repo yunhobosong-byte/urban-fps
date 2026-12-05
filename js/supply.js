@@ -169,13 +169,14 @@ window.UrbanFPS.SupplyManager = class SupplyManager {
   _generateLoot(type) {
     const pick = (arr, n) => [...arr].sort(() => Math.random() - 0.5).slice(0, n);
     const cat = window.UrbanFPS.WEAPON_CATALOG;
-    const boxRounds = { '5.56mm': 90, '7.62x51mm': 60, '7.62x39mm': 90, '9mm': 96, '.45ACP': 75, '9x39mm': 60, '.408': 21, '12ga': 28, '.50AE': 28, '.50BMG': 20, '7.62x54R': 100 };
+    const boxRounds = { '5.56mm': 90, '7.62x51mm': 60, '7.62x39mm': 90, '9mm': 96, '.45ACP': 75, '9x39mm': 60, '.408': 21, '12ga': 28, '.50AE': 28, '.50BMG': 20, '7.62x54R': 100, '.30-06': 64, '.30Carbine': 75, '7.92x57mm': 75, '7.92x33mm': 90 };
+    const ww2 = window.UrbanFPS.MAP_THEME === 'normandy';
     const loot = [];
 
     if (type === 'heavy') {
-      const mgs = ['pkm', 'm240', 'm60', 'mg3', 'rpk', 'm249'];
+      const mgs = ww2 ? ['mg42', 'bar'] : ['pkm', 'm240', 'm60', 'mg3', 'rpk', 'm249'];
       const weapons = pick(mgs, 2);
-      if (Math.random() < 0.35) weapons.push('m134');
+      if (!ww2 && Math.random() < 0.35) weapons.push('m134');
       for (const id of weapons) loot.push({ kind: 'weapon', id });
       const types = [...new Set(weapons.map((id) => cat[id].ammoType))];
       for (const t of types) loot.push({ kind: 'ammo', type: t, rounds: Math.round((boxRounds[t] || 60) * 2.5) });
@@ -202,11 +203,11 @@ window.UrbanFPS.SupplyManager = class SupplyManager {
       return loot;
     }
 
-    const primaries = ['scar', 'psg1', 'm24', 'cheytac', 'vss', 'mpx', 'hk416', 'mk14', 'm82', 'benelli', 'vector', 'mp5', 'pkm', 'rpk'];
-    const pistols = ['deagle', 'm1911', 'glock19', 'p320'];
+    const primaries = ww2 ? ['garand', 'm1carbine', 'thompson', 'bar', 'm1903', 'kar98k', 'mp40', 'stg44'] : ['scar', 'psg1', 'm24', 'cheytac', 'vss', 'mpx', 'hk416', 'mk14', 'm82', 'benelli', 'vector', 'mp5', 'pkm', 'rpk'];
+    const pistols = ww2 ? ['m1911', 'luger'] : ['deagle', 'm1911', 'glock19', 'p320'];
     const weapons = [...pick(primaries, 3), pick(pistols, 1)[0]];
     for (const id of weapons) loot.push({ kind: 'weapon', id });
-    const ammoTypes = [...new Set(weapons.map((id) => cat[id].ammoType).concat(['5.56mm', '9mm']))];
+    const ammoTypes = [...new Set(weapons.map((id) => cat[id].ammoType).concat(ww2 ? ['.30-06', '.45ACP'] : ['5.56mm', '9mm']))];
     for (const t of ammoTypes.slice(0, 4)) loot.push({ kind: 'ammo', type: t, rounds: boxRounds[t] || 60 });
     loot.push(
       { kind: 'materials', n: 60 },

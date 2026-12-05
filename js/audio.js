@@ -88,7 +88,9 @@ window.UrbanFPS.AudioEngine = class AudioEngine {
       akm: 'battle', sks: 'dmr', scar: 'battle', mk14: 'dmr', rpk: 'mg',
       psg1: 'dmr', svd: 'dmr', m24: 'sniper', cheytac: 'anti', m82: 'anti',
       benelli: 'shotgun', pkm: 'mg', m240: 'mg', m60: 'mg', mg3: 'mg', m134: 'minigun',
-      m2browning: 'hmg'
+      m2browning: 'hmg',
+      garand: 'battle', m1903: 'sniper', kar98k: 'sniper', m1carbine: 'rifle', thompson: 'smg', mp40: 'smg',
+      stg44: 'battle', bar: 'mg', mg42: 'mg', luger: 'pistol'
     };
     return P[map[id]] || null;
   }
@@ -516,7 +518,9 @@ window.UrbanFPS.AudioEngine = class AudioEngine {
     const SOUND_ALIAS = {
       m82: 'cheytac', benelli: 'cheytac', deagle: 'psg1', mk14: 'scar',
       m1911: 'p320', mp5: 'mpx', vector: 'ump45', hk416: 'm4a1',
-      rpk: 'akm', pkm: 'scar', m240: 'scar', m60: 'scar', mg3: 'scar', m134: 'm4a1'
+      rpk: 'akm', pkm: 'scar', m240: 'scar', m60: 'scar', mg3: 'scar', m134: 'm4a1',
+      garand: 'scar', m1903: 'm24', kar98k: 'm24', m1carbine: 'm4a1', thompson: 'ump45', mp40: 'mpx',
+      stg44: 'akm', bar: 'scar', mg42: 'scar', luger: 'p320'
     };
     weaponId = SOUND_ALIAS[weaponId] || weaponId;
 
@@ -847,6 +851,38 @@ window.UrbanFPS.AudioEngine = class AudioEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, time + dur);
     noise.connect(filter); filter.connect(gain); gain.connect(this.masterGain);
     noise.start(time); noise.stop(time + dur + 0.01);
+  }
+
+  // M1 개런드 엔블록 클립 사출음 "핑~" (얇은 강판의 비조화 배음 + 짧은 금속 타격음)
+  playClipPing() {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime + 0.025;
+    const out = this.ctx.createGain();
+    out.gain.value = 0.55;
+    out.connect(this.masterGain);
+    [[2480, 0.16, 0.7], [3710, 0.1, 0.5], [5290, 0.07, 0.35], [6950, 0.04, 0.22]].forEach(([f, g, d]) => {
+      const o = this.ctx.createOscillator();
+      const gn = this.ctx.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(f * 1.01, now);
+      o.frequency.exponentialRampToValueAtTime(f, now + 0.05);
+      gn.gain.setValueAtTime(0.0001, now);
+      gn.gain.exponentialRampToValueAtTime(g, now + 0.003);
+      gn.gain.exponentialRampToValueAtTime(0.0005, now + d);
+      o.connect(gn); gn.connect(out);
+      o.start(now); o.stop(now + d + 0.02);
+    });
+    if (this.noiseBuffer) {
+      const n = this._noise();
+      const hp = this.ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 3500;
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.12, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.025);
+      n.connect(hp); hp.connect(ng); ng.connect(out);
+      n.start(now); n.stop(now + 0.03);
+    }
   }
 
   playEmptyClick() {

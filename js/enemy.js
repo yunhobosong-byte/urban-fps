@@ -23,6 +23,66 @@ window.UrbanFPS = window.UrbanFPS || {};
     overlord: { tag: '외계 지휘관 (보스)', color: '#ef4444' }
   };
   window.UrbanFPS.ENEMY_INFO = ENEMY_INFO;
+  // 시가전 · 이라크 전쟁 · 외계인 침공: 10웨이브에 보스 → 처치하면 작전 종료
+  const FINAL_WAVE = 10;
+  window.UrbanFPS.FINAL_WAVE = FINAL_WAVE;
+
+  // 반군 깃발 텍스처 (검은 바탕 + 흰 붓글씨 '느낌'의 추상 획 — 실제 문구는 쓰지 않음)
+  let flagTex = null;
+  window.UrbanFPS.getInsurgentFlagTex = () => {
+    if (flagTex) return flagTex;
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 160;
+    const g = c.getContext('2d');
+    g.fillStyle = '#0c0c0d';
+    g.fillRect(0, 0, 256, 160);
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    g.strokeStyle = '#f2f0ea';
+    g.lineCap = 'round';
+    g.lineJoin = 'round';
+    // 윗줄: 세로획 + 곡선 이음 (붓글씨처럼 보이는 추상 패턴)
+    let x = 222;
+    while (x > 34) {
+      g.lineWidth = 4 + rnd() * 3;
+      const base = 66 + rnd() * 6;
+      if (rnd() < 0.45) {
+        g.beginPath();
+        g.moveTo(x, base);
+        g.lineTo(x + (rnd() - 0.5) * 3, base - 24 - rnd() * 16);
+        g.stroke();
+      }
+      g.beginPath();
+      g.moveTo(x, base);
+      g.quadraticCurveTo(x - 8, base + 8 + rnd() * 6, x - 14 - rnd() * 8, base - rnd() * 6);
+      g.stroke();
+      if (rnd() < 0.3) {
+        g.beginPath();
+        g.arc(x - 6, base - 34 - rnd() * 6, 2.5, 0, Math.PI * 2);
+        g.fillStyle = '#f2f0ea';
+        g.fill();
+      }
+      x -= 16 + rnd() * 10;
+    }
+    // 아랫줄: 길게 휘어진 획
+    g.lineWidth = 6;
+    g.beginPath();
+    g.moveTo(214, 104);
+    g.bezierCurveTo(170, 126, 96, 128, 42, 100);
+    g.stroke();
+    g.lineWidth = 4;
+    for (let i = 0; i < 5; i++) {
+      const bx = 190 - i * 34;
+      g.beginPath();
+      g.moveTo(bx, 112);
+      g.quadraticCurveTo(bx - 6, 96, bx - 12, 108);
+      g.stroke();
+    }
+    flagTex = new THREE.CanvasTexture(c);
+    flagTex.anisotropy = 4;
+    return flagTex;
+  };
 
   window.UrbanFPS.EnemyManager = class EnemyManager {
     constructor(scene, map, audio) {
@@ -155,9 +215,10 @@ window.UrbanFPS = window.UrbanFPS || {};
       let count = 0;
       const dc = this.diff.count;
       if (this.mode === 'zombie') {
-        count = Math.round(Math.min(130, 30 + waveNum * 8) * dc);
+        // 좀비 모드: 웨이브가 오를수록 수 제한 없이 계속 늘어남
+        count = Math.round((30 + waveNum * 8) * dc);
         const runnerRatio = Math.min(0.4, 0.12 + waveNum * 0.025);
-        const brutes = waveNum >= 3 ? Math.min(8, 1 + Math.floor((waveNum - 1) / 2)) : 0;
+        const brutes = waveNum >= 3 ? 1 + Math.floor((waveNum - 1) / 2) : 0;
         for (let i = 0; i < count; i++) {
           const p = at(i);
           const role = i < brutes ? 'brute' : Math.random() < runnerRatio ? 'runner' : 'walker';
@@ -165,7 +226,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         }
       } else if (this.mode === 'alien') {
         count = Math.round(Math.min(80, 18 + waveNum * 5) * dc);
-        const boss = waveNum % 5 === 0;
+        const boss = waveNum === FINAL_WAVE; // 마지막(10) 웨이브에 보스
         const spreadAlien = this._spreadSpawner(groundSpawns, playerPos);
         for (let i = 0; i < count; i++) {
           const p = spreadAlien(i);
@@ -178,8 +239,14 @@ window.UrbanFPS = window.UrbanFPS || {};
       } else {
         count = Math.round(Math.min(90, 25 + waveNum * 5) * dc);
         const spread = this._spreadSpawner(groundSpawns, playerPos);
-        for (let i = 0; i < count; i++) {
-          const p = spread(i);
+        if (waveNum === FINAL_WAVE) { // 마지막(10) 웨이브: 사령관(보스) 출현
+          const p = spread(0);
+          const b = this._spawnSoldier(p.x, p.y, p.z, waveNum, p.sp, 'commander');
+          b.tag = this.map.theme === 'iraq' ? '반군 사령관 (보스)' : this.map.theme === 'normandy' ? '독일군 지휘관 (보스)' : '적 사령관 (보스)';
+          count += 1;
+        }
+        for (let i = 0; i < count - (waveNum === FINAL_WAVE ? 1 : 0); i++) {
+          const p = spread(i + 1);
           const role = (i % 6 === 5) ? 'svd' : (i % 7 === 3 && i > 0) ? 'rpg' : 'akm';
           this._spawnSoldier(p.x, p.y, p.z, waveNum, p.sp, role);
         }
@@ -353,6 +420,197 @@ window.UrbanFPS = window.UrbanFPS || {};
     //  부품을 정점 색상으로 하나의 지오메트리에 병합 → 적 1명당 얼굴 드로우콜 1개
     //  머리 박스: 0.24×0.26×0.24, 중심 y=0.14, 앞면 z=-0.12 (headGroup 기준)
     // =====================================================================
+    // ---------- 1944년 독일군 복장 (철모 · Y자 가죽 멜빵 · 탄입대 · 방독면 통 · 긴 군화) ----------
+    _dressGerman(rig, cloth, isBoss) {
+      const M = (key, c, r = 0.8, m = 0) => {
+        this._ww2Mats = this._ww2Mats || {};
+        if (!this._ww2Mats[key]) this._ww2Mats[key] = new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m });
+        return this._ww2Mats[key];
+      };
+      const add = (parent, geo, mat, x, y, z) => {
+        const m = new THREE.Mesh(geo, mat);
+        m.position.set(x, y, z);
+        m.castShadow = true;
+        parent.add(m);
+        return m;
+      };
+      const hg = rig.headGroup;
+      const leather = M('leather', 0x161412, 0.5);
+      let cap;
+      if (isBoss) {
+        // 장교 정모: 회녹색 모자 · 검은 챙 · 어두운 띠
+        cap = add(hg, new THREE.CylinderGeometry(0.155, 0.13, 0.07, 14), M('capTop', 0x5a6152, 0.85), 0, 0.31, 0.005);
+        cap.scale.z = 1.1;
+        add(hg, new THREE.CylinderGeometry(0.133, 0.133, 0.045, 14), M('capBand', 0x26302a, 0.8), 0, 0.27, 0.005);
+        add(hg, this._box(0.2, 0.014, 0.08), leather, 0, 0.255, -0.15);
+        // 긴 외투 자락 · 권총집
+        add(rig.hips, this._box(0.5, 0.42, 0.3), M('coat', cloth, 0.9), 0, -0.24, 0.005);
+        add(rig.upper, this._box(0.08, 0.12, 0.05), leather, 0.2, -0.04, -0.08);
+      } else {
+        // M35 철모: 둥근 돔 + 아래로 벌어진 테 + 뒤로 내려온 목 보호부
+        const steel = M('stahlhelm', 0x4a5044, 0.55, 0.25);
+        cap = add(hg, new THREE.SphereGeometry(0.158, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), steel, 0, 0.205, 0.01);
+        cap.scale.set(1, 0.82, 1.08);
+        const rim = add(hg, new THREE.CylinderGeometry(0.162, 0.188, 0.07, 16, 1, true), steel, 0, 0.18, 0.015);
+        rim.scale.z = 1.08;
+        rim.material.side = THREE.DoubleSide;
+        add(hg, this._box(0.3, 0.07, 0.05), steel, 0, 0.15, 0.165);
+        for (const sx of [-1, 1]) add(hg, this._box(0.05, 0.07, 0.16), steel, sx * 0.163, 0.155, 0.08);
+        add(hg, this._box(0.005, 0.03, 0.02), leather, 0.125, 0.09, -0.02); // 턱끈
+      }
+      rig.helmet = cap;
+      // 어두운 녹색 깃
+      add(rig.upper, this._box(0.26, 0.05, 0.2), M('collar', 0x2c3a2c, 0.85), 0, 0.53, 0);
+      // 허리띠 · Y자 멜빵 · 소총 탄입대 (앞 좌우 3개씩)
+      add(rig.upper, this._box(0.48, 0.05, 0.28), leather, 0, -0.04, 0);
+      for (const sx of [-1, 1]) {
+        const strap = add(rig.upper, this._box(0.035, 0.6, 0.012), leather, sx * 0.09, 0.25, -0.137);
+        strap.rotation.z = sx * 0.12;
+        add(rig.upper, this._box(0.035, 0.5, 0.012), leather, sx * 0.06, 0.28, 0.137);
+        for (let k = 0; k < 3; k++) add(rig.upper, this._box(0.05, 0.075, 0.045), leather, sx * (0.06 + k * 0.055), 0.0, -0.155);
+      }
+      if (!isBoss) {
+        // 빵 주머니 · 방독면 통(뒤) · 야전삽
+        add(rig.upper, this._box(0.18, 0.15, 0.08), M('bread', 0x6b6a55, 0.95), -0.2, -0.1, 0.1);
+        const can = add(rig.upper, new THREE.CylinderGeometry(0.05, 0.05, 0.27, 10), M('gasmask', 0x4c5444, 0.6, 0.3), 0.1, 0.04, 0.17);
+        can.rotation.z = 0.25;
+        add(rig.upper, this._box(0.11, 0.2, 0.03), leather, 0.2, -0.12, 0.1);
+      }
+      // 긴 군화 (정강이 덮개)
+      const bootMat = M('jackboot', 0x121110, 0.4);
+      for (const knee of [rig.kneeL, rig.kneeR]) add(knee, this._box(0.175, 0.26, 0.19), bootMat, 0, -0.25, 0);
+    }
+
+    // Kar98k 볼트액션 소총 (적 손에 들린 모습 — 총구가 -z)
+    _kar98Mesh(scoped) {
+      if (!this._kar98) {
+        this._kar98 = {
+          wood: new THREE.MeshStandardMaterial({ color: 0x5a3b22, roughness: 0.6 }),
+          steel: new THREE.MeshStandardMaterial({ color: 0x1d1d1f, roughness: 0.4, metalness: 0.7 }),
+          barrel: new THREE.CylinderGeometry(0.011, 0.012, 1, 8).rotateX(Math.PI / 2)
+        };
+      }
+      const K = this._kar98;
+      const g = new THREE.Group();
+      const box = (w, h, d, mat, x, y, z) => {
+        const m = new THREE.Mesh(this._box(w, h, d), mat);
+        m.position.set(x, y, z);
+        g.add(m);
+        return m;
+      };
+      box(0.05, 0.06, 0.62, K.wood, 0, -0.01, -0.12);       // 앞 개머리 (총열 덮개)
+      const butt = box(0.045, 0.12, 0.28, K.wood, 0, -0.045, 0.3); // 개머리판
+      butt.rotation.x = -0.12;
+      box(0.04, 0.07, 0.08, K.wood, 0, -0.06, 0.12);         // 손잡이 목
+      box(0.035, 0.035, 0.2, K.steel, 0, 0.03, 0.02);        // 기관부
+      const bolt = box(0.012, 0.012, 0.06, K.steel, 0.04, 0.03, 0.06);
+      bolt.rotation.y = 1.2;
+      const bar = new THREE.Mesh(K.barrel, K.steel);
+      bar.scale.z = 0.38;
+      bar.position.set(0, 0.015, -0.6);
+      g.add(bar);
+      box(0.03, 0.02, 0.025, K.steel, 0, 0.025, -0.43);       // 앞 고리
+      box(0.006, 0.03, 0.01, K.steel, 0, 0.038, -0.76);       // 가늠쇠
+      if (scoped) {
+        const sc = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.26, 10).rotateX(Math.PI / 2), K.steel);
+        sc.position.set(0, 0.075, -0.02);
+        g.add(sc);
+      }
+      return g;
+    }
+
+    // ---------- 반군 복장 (복면 · 쉬마그 · 긴 상의 · 탄창 조끼 · 수염) ----------
+    _dressInsurgent(rig, look, cloth, isBoss) {
+      const hg = rig.headGroup;
+      const add = (parent, w, h, d, x, y, z, mat) => {
+        const m = new THREE.Mesh(this._box(w, h, d), mat);
+        m.position.set(x, y, z);
+        m.castShadow = true;
+        parent.add(m);
+        return m;
+      };
+      if (!this._shemaghTex) {
+        const mk = (a, b) => {
+          const c = document.createElement('canvas');
+          c.width = c.height = 32;
+          const g = c.getContext('2d');
+          g.fillStyle = a;
+          g.fillRect(0, 0, 32, 32);
+          g.fillStyle = b;
+          for (let i = 0; i < 32; i += 8) { g.fillRect(i, 0, 3, 32); g.fillRect(0, i, 32, 3); }
+          const t = new THREE.CanvasTexture(c);
+          t.wrapS = t.wrapT = THREE.RepeatWrapping;
+          t.repeat.set(2, 2);
+          t.magFilter = THREE.NearestFilter;
+          return t;
+        };
+        this._shemaghTex = [mk('#e8e2d4', '#8c1c1c'), mk('#e6e1d6', '#1c1c1c'), mk('#d9cfb8', '#5a4a35')];
+        this._wrapMats = {};
+      }
+      const wrapMat = (key) => {
+        if (!this._wrapMats[key]) {
+          this._wrapMats[key] = typeof key === 'number'
+            ? new THREE.MeshStandardMaterial({ color: key, roughness: 0.95 })
+            : new THREE.MeshStandardMaterial({ map: this._shemaghTex[key[1] | 0], roughness: 0.95 });
+        }
+        return this._wrapMats[key];
+      };
+      const beard = Math.random() < 0.8;
+      const beardMat = wrapMat(Math.random() < 0.7 ? 0x16120e : 0x2e2218);
+      let cap;
+      if (look === 'black') {
+        const m = wrapMat(0x111113);
+        if (isBoss) {
+          // 지휘관: 검은 터번 + 수염 (얼굴 드러냄)
+          cap = add(hg, 0.29, 0.13, 0.29, 0, 0.26, 0.005, m);
+          add(hg, 0.25, 0.05, 0.25, 0, 0.345, 0.01, m);
+          add(hg, 0.12, 0.26, 0.03, 0.04, 0.05, 0.14, m); // 뒤로 늘어진 천
+          add(hg, 0.21, 0.09, 0.035, 0, 0.04, -0.124, beardMat);
+          for (const sx of [-1, 1]) add(hg, 0.03, 0.1, 0.12, sx * 0.112, 0.08, -0.06, beardMat);
+        } else {
+          // 복면 (눈만 드러남)
+          cap = add(hg, 0.262, 0.11, 0.262, 0, 0.226, 0, m);
+          add(hg, 0.262, 0.14, 0.262, 0, 0.075, 0, m);
+          add(hg, 0.262, 0.04, 0.19, 0, 0.163, 0.036, m);
+          if (Math.random() < 0.35) add(hg, 0.27, 0.035, 0.27, 0, 0.21, 0, wrapMat(0x0a0a0a)); // 머리띠
+        }
+      } else {
+        // 쉬마그 두건: 머리에 감고 일부는 얼굴 아래까지 가림
+        const sm = wrapMat('s' + (Math.random() < 0.45 ? 0 : Math.random() < 0.6 ? 1 : 2));
+        const plain = Math.random() < 0.3;
+        const m = plain ? wrapMat(Math.random() < 0.5 ? 0x2a2a2a : 0xd9d2c0) : sm;
+        cap = add(hg, 0.28, 0.12, 0.28, 0, 0.235, 0.004, m);
+        add(hg, 0.2, 0.05, 0.2, 0, 0.31, 0.01, m);
+        add(hg, 0.22, 0.22, 0.03, 0, 0.11, 0.135, m); // 뒷목으로 늘어진 끝자락
+        if (Math.random() < 0.45) {
+          add(hg, 0.268, 0.135, 0.268, 0, 0.073, -0.002, m); // 얼굴 가림
+        } else if (beard) {
+          add(hg, 0.2, 0.08, 0.035, 0, 0.042, -0.124, beardMat);
+          add(hg, 0.08, 0.016, 0.01, 0, 0.078, -0.124, beardMat);
+          for (const sx of [-1, 1]) add(hg, 0.03, 0.09, 0.11, sx * 0.112, 0.07, -0.06, beardMat);
+        }
+        // 긴 상의(카미즈) 자락: 허벅지 중간까지
+        const skirt = add(rig.hips, 0.44, 0.3, 0.27, 0, -0.2, 0, wrapMat(cloth));
+        skirt.castShadow = true;
+      }
+      rig.helmet = cap;
+      // 왼팔 윗부분 바깥쪽에 작은 깃발 패치
+      if (!this._flagPatchMat) {
+        this._flagPatchMat = new THREE.MeshStandardMaterial({ map: window.UrbanFPS.getInsurgentFlagTex(), roughness: 0.9 });
+        this._flagPatchGeo = new THREE.PlaneGeometry(0.1, 0.0625);
+      }
+      const patch = new THREE.Mesh(this._flagPatchGeo, this._flagPatchMat);
+      patch.rotation.y = -Math.PI / 2;
+      patch.position.set(-0.071, -0.09, 0);
+      rig.armL.add(patch);
+      // 가슴 탄창 조끼 주머니 (AK 탄창 3~4개)
+      const pm = wrapMat(look === 'black' ? 0x24241e : 0x4a4a32);
+      const n = Math.random() < 0.5 ? 3 : 4;
+      for (let i = 0; i < n; i++) add(rig.upper, 0.085, 0.13, 0.05, (i - (n - 1) / 2) * 0.095, 0.2, -0.175, pm);
+      add(rig.upper, 0.05, 0.6, 0.02, -0.12, 0.3, -0.155, pm); // 어깨 끈
+      add(rig.upper, 0.05, 0.6, 0.02, 0.12, 0.3, -0.155, pm);
+    }
+
     _addFace(headGroup, s) {
       const style = s.face || (s.eyes ? 'zombie' : 'human');
       const skin = s.skinHex != null ? s.skinHex : 0xc29b7c;
@@ -615,24 +873,38 @@ window.UrbanFPS = window.UrbanFPS || {};
       const isRpg = role === 'rpg';
       const tones = [0xc29b7c, 0xd8b08f, 0xb08562, 0x8f6447, 0xe2c1a2, 0x6f4a35];
       const skinTone = tones[Math.floor(Math.random() * tones.length)];
+      // 반군 복장: 'black' = 검은 전투복 + 복면 / 'tunic' = 헐렁한 긴 상의(카미즈) + 쉬마그 두건
+      const pick = (a) => a[Math.floor(Math.random() * a.length)];
+      // 노르망디: 1944년 독일군 (회녹색 군복 · 철모)
+      const ww2 = this.map.theme === 'normandy';
+      const look = ww2 ? 'german' : isBoss ? 'black' : isSniper ? 'tunic' : Math.random() < 0.5 ? 'black' : 'tunic';
+      const cloth = ww2 ? (isBoss ? 0x4f5548 : pick([0x5d6352, 0x596050, 0x62685a]))
+        : look === 'black' ? pick([0x141416, 0x18181b, 0x1c1c1f]) : pick([0x8a8068, 0x6e6a5c, 0x6b5a45, 0x4b4d40, 0x9a8f78, 0x56504a]);
+      const pantsCol = ww2 ? cloth
+        : look === 'black'
+          ? (Math.random() < 0.3 ? pick([0x7d7158, 0x5c5f48]) : 0x17171a) // 일부는 사막 / 녹색 바지
+          : (Math.random() < 0.6 ? cloth : pick([0x7d7158, 0x4b4d40, 0x2b2b2d]));
       const rig = this._buildHumanoid({
-        top: new THREE.MeshStandardMaterial({ color: isBoss ? 0x1b1d22 : isSniper ? 0x3c4036 : 0x434a3b, roughness: 0.85 }),
-        sleeve: this._mat(isBoss ? 0x22252b : isSniper ? 0x3c4036 : 0x434a3b, 0.85),
-        vest: this._mat(isBoss ? 0x101114 : 0x26292e, isBoss ? 0.5 : 0.78, isBoss ? 0.4 : 0),
-        pants: this._mat(isBoss ? 0x1d1f24 : isSniper ? 0x3a3e33 : 0x40473a, 0.88),
-        boots: this._mat(0x1c1a17, 0.7),
+        top: new THREE.MeshStandardMaterial({ color: cloth, roughness: 0.92 }),
+        sleeve: this._mat(cloth, 0.92),
+        vest: ww2 ? null : this._mat(isBoss ? 0x101114 : look === 'black' ? 0x26261f : pick([0x4a4a32, 0x5a5440, 0x2f3128]), isBoss ? 0.5 : 0.85, isBoss ? 0.4 : 0),
+        pants: this._mat(pantsCol, 0.92),
+        boots: this._mat(ww2 ? 0x141210 : look === 'tunic' && Math.random() < 0.4 ? 0x4a3524 : 0x1c1a17, ww2 ? 0.45 : 0.75),
         skin: this._mat(skinTone, 0.75),
         skinHex: skinTone,
-        hands: this._mat(0x2a2a26, 0.8),
-        helmet: isBoss ? null : this._mat(isSniper ? 0x3b4432 : 0x2c3028, 0.7),
-        hair: isBoss ? this._mat(0x7a1414, 0.9) : null, // 보스: 붉은 베레모
+        hands: this._mat(look === 'black' ? 0x151517 : skinTone, 0.8),
+        legW: ww2 ? 0.18 : undefined,
+        helmet: null,
+        hair: null,
         face: 'human',
         handStyle: 'grip',
         armLen: 0.6,
         torsoW: isBoss ? 0.54 : undefined,
         torsoD: isBoss ? 0.32 : undefined
       });
-      if (isBoss) {
+      if (ww2) { this._dressGerman(rig, cloth, isBoss); if (isBoss) rig.group.scale.setScalar(1.1); }
+      else this._dressInsurgent(rig, look, cloth, isBoss);
+      if (isBoss && !ww2) {
         // 중장갑 판 + 어깨 보호대 + 붉은 견장
         const plate = new THREE.Mesh(this._box(0.5, 0.36, 0.06), this._mat(0x2b2e35, 0.35, 0.7));
         plate.position.set(0, 0.32, -0.18);
@@ -664,7 +936,7 @@ window.UrbanFPS = window.UrbanFPS || {};
           rig.upper.add(spare);
         }
       } else {
-        weaponMesh = isSniper ? window.UrbanFPS.createSVDMesh() : window.UrbanFPS.createAKMMesh();
+        weaponMesh = ww2 ? this._kar98Mesh(isSniper) : isSniper ? window.UrbanFPS.createSVDMesh() : window.UrbanFPS.createAKMMesh();
         weaponMesh.position.set(0.12, 0.28, -0.35);
         // 오른손: 권총 손잡이 / 왼손: 총열 덮개 아래 (IK로 실제 파지 위치에 손을 맞춤)
         this._reachArm(rig, 1, new V3(0.12, 0.2, -0.25), new V3(0.35, -1, 0.2));
@@ -683,7 +955,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       }
 
       const maxHp = isBoss ? 2600 : (isSniper ? 85 : 95) + (waveNum - 1) * 12;
-      return this._registerEnemy(rig, x, y, z, {
+      const enemyObj = this._registerEnemy(rig, x, y, z, {
         kind: 'soldier', role, weaponMesh, flash, scopeGlint, maxHp,
         isRooftop: !!(spawnInfo && spawnInfo.isRooftop),
         roofBounds: (spawnInfo && spawnInfo.bounds) || null,
@@ -697,6 +969,8 @@ window.UrbanFPS = window.UrbanFPS || {};
         isBoss,
         bloodColor: 0x5a0606
       });
+      if (ww2 && !isBoss) enemyObj.tag = isSniper ? '독일군 저격수' : isRpg ? '독일군 대전차병' : '독일군 소총수';
+      return enemyObj;
     }
 
     // ---------- 좀비 ----------
@@ -2556,7 +2830,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         e.flash.visible = true;
         e.flash.rotation.z = Math.random() * Math.PI;
         e.flashTimer = 0.05;
-        this.audio.playShot('akm', distToPlayer, pos);
+        this.audio.playShot(this.map.theme === 'normandy' ? 'kar98k' : 'akm', distToPlayer, pos);
         const muzzleWorld = new V3(0.16, 1.15, -1.03).applyMatrix4(e.group.matrixWorld);
         // AK 소총수: 가까이서는 위협적이지만 멀리서는 잘 못 맞힘 (30m 이후 급격히 감소, 90m 이상은 거의 빗나감)
         const farMul = distToTarget > 30 ? Math.max(0.12, 1 - (distToTarget - 30) / 65) : 1;

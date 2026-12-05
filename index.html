@@ -436,12 +436,22 @@
         <button class="mode-card online" data-mode="online" style="--mc:#22c55e">
           <span class="mode-tag">ONLINE · 최대 8명</span>
           <strong>온라인 협동</strong>
-          <span>방 코드로 친구들과 같은 방에 모여 채팅하며 시가전·좀비·외계인 모드를 함께 플레이.</span>
+          <span>방 코드로 친구들과 같은 방에 모여 채팅하며 시가전·이라크 전쟁·노르망디·좀비·외계인 모드를 함께 플레이.</span>
         </button>
         <button class="mode-card selected" data-mode="ops" style="--mc:#f59e0b">
           <span class="mode-tag">CAMPAIGN</span>
           <strong>시가전 작전</strong>
-          <span>AKM 소총수 · SVD 저격수 · RPG 대전차병 웨이브. 분대원 4명과 함께 생존.</span>
+          <span>AKM 소총수 · SVD 저격수 · RPG 대전차병 웨이브. 10웨이브 적 사령관(보스)을 처치하면 승리.</span>
+        </button>
+        <button class="mode-card" data-mode="iraq" style="--mc:#c2884a">
+          <span class="mode-tag">CAMPAIGN · IRAQ</span>
+          <strong>이라크 전쟁</strong>
+          <span>사막 도시 · 수크 거리 · 모스크 · 옛 정부 청사 · 미군 전진기지. 반군 웨이브 · 10웨이브 반군 사령관(보스)을 처치하면 승리.</span>
+        </button>
+        <button class="mode-card" data-mode="normandy" style="--mc:#7c8a5a">
+          <span class="mode-tag">CAMPAIGN · D-DAY 1944</span>
+          <strong>노르망디 상륙작전</strong>
+          <span>상륙정에서 내려 해변 장애물 · 방파제 · 벙커 · 참호를 돌파하고 생울타리 들판과 노르망디 마을로 진격. 2차대전 총기만 사용(개런드 · 톰슨 · BAR · Kar98k · MP40 · StG44 · MG42 등). 10웨이브 독일군 지휘관 처치 시 승리.</span>
         </button>
         <button class="mode-card" data-mode="zombie" style="--mc:#84cc16">
           <span class="mode-tag">SURVIVAL</span>
@@ -451,7 +461,7 @@
         <button class="mode-card" data-mode="alien" style="--mc:#22d3ee">
           <span class="mode-tag">INVASION</span>
           <strong>외계인 침공</strong>
-          <span>모함에서 강하하는 플라즈마 전투병 · 위장 추적자 · 비행 드론. 5웨이브마다 보스.</span>
+          <span>모함에서 강하하는 플라즈마 전투병 · 위장 추적자 · 비행 드론. 10웨이브에 외계 지휘관(보스) — 처치하면 승리.</span>
         </button>
         <button class="mode-card" data-mode="range" style="--mc:#38bdf8">
           <span class="mode-tag">TRAINING</span>
@@ -574,7 +584,7 @@
             <h3>참가자</h3>
             <div id="lobby-players"></div>
             <label class="lobby-field"><span>모드</span>
-              <select id="lobby-mode"><option value="ops">시가전 작전</option><option value="zombie" selected>좀비 아포칼립스</option><option value="alien">외계인 침공</option></select></label>
+              <select id="lobby-mode"><option value="ops">시가전 작전</option><option value="iraq">이라크 전쟁</option><option value="normandy">노르망디 상륙작전</option><option value="zombie" selected>좀비 아포칼립스</option><option value="alien">외계인 침공</option></select></label>
             <label class="lobby-field"><span>난이도</span>
               <select id="lobby-diff"><option value="easy">쉬움</option><option value="normal" selected>보통</option><option value="hard">어려움</option><option value="real">현실</option></select></label>
           </div>

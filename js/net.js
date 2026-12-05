@@ -36,6 +36,59 @@ window.UrbanFPS = window.UrbanFPS || {};
         'lobby-mode', 'lobby-diff', 'lobby-chat-log', 'lobby-chat-input', 'btn-lobby-start', 'lobby-wait', 'chat-box', 'chat-log', 'chat-input'
       ].forEach((id) => { this.dom[id] = document.getElementById(id); });
       try { this.dom['lobby-name'].value = localStorage.getItem('urbanops-name') || ''; } catch (e) { /* 무시 */ }
+      // 모드마다 필요한 맵: 이라크 전쟁 = 이라크 맵, 나머지 = 도시 맵
+      this.mapTheme = window.UrbanFPS.MAP_THEME || 'city';
+      if (this.mapTheme !== 'city') this.lobby.mode = this.mapTheme;
+    }
+
+    _mapFor(mode) { return mode === 'iraq' || mode === 'normandy' ? mode : 'city'; }
+
+    // 맵을 바꾸려면 새로고침이 필요 → 방장은 같은 코드로 방을 다시 열고, 참가자는 자동 재참가
+    _remap(map, lobby) {
+      const code = this.code;
+      this.broadcast({ t: 'remap', map });
+      try {
+        localStorage.setItem('urbanops-map', map);
+        localStorage.setItem('urbanops-mode', 'online');
+        localStorage.setItem('urbanops-autohost', JSON.stringify({ code, mode: lobby.mode, difficulty: lobby.difficulty }));
+      } catch (e) { /* 무시 */ }
+      this._sys(`${({ iraq: '이라크', normandy: '노르망디' })[map] || '도시'} 맵을 불러오는 중… 잠시 후 같은 방 코드로 다시 모입니다.`);
+      setTimeout(() => location.reload(), 600);
+    }
+
+    _rejoinAfterReload(map) {
+      const code = this.code;
+      this.leave(true);
+      try {
+        localStorage.setItem('urbanops-map', map);
+        localStorage.setItem('urbanops-mode', 'online');
+        localStorage.setItem('urbanops-autojoin', code);
+      } catch (e) { /* 무시 */ }
+      this._status(`${({ iraq: '이라크', normandy: '노르망디' })[map] || '도시'} 맵을 불러오는 중… 곧 같은 방에 다시 참가합니다.`);
+      setTimeout(() => location.reload(), 400);
+    }
+
+    // 맵 전환 새로고침 후: 방장은 방을 다시 열고, 참가자는 다시 참가
+    resumeAutoJoin() {
+      let hostInfo = null;
+      let code = null;
+      try {
+        hostInfo = JSON.parse(localStorage.getItem('urbanops-autohost') || 'null');
+        code = localStorage.getItem('urbanops-autojoin');
+        localStorage.removeItem('urbanops-autohost');
+        localStorage.removeItem('urbanops-autojoin');
+      } catch (e) { /* 무시 */ }
+      if (hostInfo && hostInfo.code) {
+        this.openLobby();
+        this.lobby = { mode: hostInfo.mode, difficulty: hostInfo.difficulty };
+        this._hostRetries = 10;
+        this.host(hostInfo.code);
+      } else if (code) {
+        this.openLobby();
+        this.dom['lobby-code-input'].value = code;
+        this._joinRetries = 12; // 방장이 방을 다시 여는 동안 몇 번 재시도
+        this.join(code);
+      }
     }
 
     get online() { return !!this.role; }
@@ -77,7 +130,13 @@ window.UrbanFPS = window.UrbanFPS || {};
       });
       peer.on('connection', (conn) => this._onHostConnection(conn));
       peer.on('error', (err) => {
-        if (err.type === 'unavailable-id') { this.peer.destroy(); this.host(); return; } // 코드 중복 → 새 코드
+        if (err.type === 'unavailable-id') {
+          this.peer.destroy();
+          // 맵 전환 직후: 이전 연결이 정리될 때까지 같은 코드로 재시도
+          if (forcedCode && this._hostRetries > 0) { this._hostRetries--; setTimeout(() => this.host(forcedCode), 1500); return; }
+          this.host(); // 코드 중복 → 새 코드
+          return;
+        }
         this._status(`연결 오류: ${err.type || err.message}`, true);
       });
       peer.on('disconnected', () => { if (this.peer && !this.peer.destroyed) this.peer.reconnect(); });
@@ -103,7 +162,11 @@ window.UrbanFPS = window.UrbanFPS || {};
         conn.on('error', () => this._onHostLost());
       });
       peer.on('error', (err) => {
-        if (err.type === 'peer-unavailable') this._status('방을 찾을 수 없습니다. 코드를 확인하세요.', true);
+        if (err.type === 'peer-unavailable' && this._joinRetries > 0) {
+          this._joinRetries--;
+          this._status(`방장이 방을 다시 여는 중… (${code})`);
+          setTimeout(() => this.join(code), 2000);
+        } else if (err.type === 'peer-unavailable') this._status('방을 찾을 수 없습니다. 코드를 확인하세요.', true);
         else this._status(`연결 오류: ${err.type || err.message}`, true);
       });
       this.code = code;
@@ -198,6 +261,8 @@ window.UrbanFPS = window.UrbanFPS || {};
       }
       switch (m.t) {
         case 'welcome':
+          if (m.map && m.map !== this.mapTheme) { this._rejoinAfterReload(m.map); break; } // 방장과 맵이 다름
+          this._joinRetries = 0;
           this.role = 'client';
           this.myId = m.id;
           this.players.clear();
@@ -224,11 +289,17 @@ window.UrbanFPS = window.UrbanFPS || {};
           this._chatLine(p ? p.name : '?', m.text, p ? p.color : '#e2e8f0');
           break;
         }
+        case 'remap':
+          this._rejoinAfterReload(m.map);
+          break;
         case 'lobby':
           this.lobby = m.lobby;
           this._renderLobby();
           break;
         case 'start':
+          if (m.map && m.map !== (window.UrbanFPS.MAP_THEME || 'city')) {
+            this._sys(`⚠ 방장은 ${({ iraq: '이라크', normandy: '노르망디' })[m.map] || '도시'} 맵을 사용 중입니다. 시작 화면에서 같은 맵을 고른 뒤 다시 참가하세요.`);
+          }
           this._startGame(m.mode, m.difficulty);
           break;
         case 'ps': {
@@ -292,7 +363,7 @@ window.UrbanFPS = window.UrbanFPS || {};
           if (!this.isHost && this.inGame) { g.wave = m.n; g._showBanner(m.text, 2.8); }
           break;
         case 'over':
-          if (this.inGame && !this.isHost) g.triggerGameOver();
+          if (this.inGame && !this.isHost) g.triggerGameOver(!!m.win);
           break;
         case 'build':
           if (this.inGame) g.builder.placeRemote(m.sid, m.ti, m.pl);
@@ -320,13 +391,13 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.conns.set(id, conn);
       const p = { id, name: String(m.name || '대원').slice(0, 14), color: COLORS[n % COLORS.length] };
       this.players.set(id, { ...p, state: null });
-      conn.send({ t: 'welcome', id, players: [...this.players.values()].map((q) => ({ id: q.id, name: q.name, color: q.color })), lobby: this.lobby });
+      conn.send({ t: 'welcome', id, players: [...this.players.values()].map((q) => ({ id: q.id, name: q.name, color: q.color })), lobby: this.lobby, map: this.mapTheme });
       this.broadcast({ t: 'pjoin', p }, id);
       this._sys(`${p.name} 님이 들어왔습니다.`);
       this._renderPlayers();
       if (this.inGame) {
         // 게임 중 입장: 같은 모드로 바로 합류
-        conn.send({ t: 'start', mode: this.game.mode, difficulty: this.game.difficulty });
+        conn.send({ t: 'start', mode: this.game.mode, difficulty: this.game.difficulty, map: window.UrbanFPS.MAP_THEME || 'city' });
         conn.send(this._clockMsg()); // 들어오자마자 방의 현재 시간으로 맞춤
         this._ensureAvatar(this.players.get(id));
       }
@@ -384,6 +455,7 @@ window.UrbanFPS = window.UrbanFPS || {};
     setLobby(mode, difficulty) {
       if (!this.isHost) return;
       this.lobby = { mode, difficulty };
+      if (this._mapFor(mode) !== this.mapTheme) { this._remap(this._mapFor(mode), this.lobby); return; }
       this.broadcast({ t: 'lobby', lobby: this.lobby });
     }
 
@@ -431,7 +503,7 @@ window.UrbanFPS = window.UrbanFPS || {};
     requestStart() {
       if (!this.isHost) return;
       const { mode, difficulty } = this.lobby;
-      this.broadcast({ t: 'start', mode, difficulty });
+      this.broadcast({ t: 'start', mode, difficulty, map: window.UrbanFPS.MAP_THEME || 'city' });
       this._startGame(mode, difficulty);
     }
 
@@ -449,7 +521,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       g.playerPos.z += Math.floor(idx / 4) * 2.2;
       for (const p of this.players.values()) if (p.id !== this.myId) this._ensureAvatar(p);
       this.dom['chat-box'].classList.remove('hidden');
-      this._sys(`작전 시작 — ${({ ops: '시가전', zombie: '좀비', alien: '외계인' })[mode] || mode} · [Enter] 채팅`);
+      this._sys(`작전 시작 — ${({ ops: ({ iraq: '이라크 전쟁', normandy: '노르망디 상륙작전' })[this.mapTheme] || '시가전', iraq: '이라크 전쟁', normandy: '노르망디 상륙작전', zombie: '좀비', alien: '외계인' })[mode] || mode} · [Enter] 채팅`);
     }
 
     // 매 프레임 (게임 루프에서 호출)

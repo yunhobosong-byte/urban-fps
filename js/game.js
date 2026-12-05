@@ -18,6 +18,9 @@ window.UrbanFPS = window.UrbanFPS || {};
   const MODES = {
     story: { name: '스토리 작전: 잿빛 새벽', hostiles: 'OBSIDIAN PMC (흑요석)', start: '작전명: 잿빛 새벽', loadout: ['m4a1', 'ar15', 'p320'] },
     ops: { name: '시가전 작전', hostiles: 'HOSTILES (AKM/SVD/RPG)', start: '시가전 작전 개시', loadout: ['m4a1', 'ar15', 'p320'] },
+    // 이라크 전쟁: 게임 규칙은 시가전 작전(ops)과 같고 맵만 이라크 사막 도시
+    normandy: { name: '노르망디 상륙작전', hostiles: 'WEHRMACHT (독일군)', start: 'D-DAY 1944.6.6 — 해안 상륙 개시! 방어선을 돌파하라', loadout: ['garand', 'thompson', 'm1911'], map: 'normandy', play: 'ops' },
+    iraq: { name: '이라크 전쟁', hostiles: 'INSURGENTS (AKM/SVD/RPG)', start: '이라크 전쟁 — 작전 개시', loadout: ['m4a1', 'ar15', 'p320'], map: 'iraq', play: 'ops' },
     zombie: { name: '좀비 아포칼립스', hostiles: 'INFECTED (좀비)', start: '감염자 무리 접근 중 — 머리를 노려라', loadout: ['m4a1', 'benelli', 'p320'] },
     alien: { name: '외계인 침공', hostiles: 'INVADERS (외계인)', start: '외계 함대 강하 — 지구를 지켜라', loadout: ['scar', 'ar15', 'p320'] },
     range: { name: '사격장', hostiles: 'TARGETS', start: '사격장 — 모든 총기 시험 사격', loadout: ['m4a1', 'm240', 'p320'] }
@@ -317,21 +320,41 @@ window.UrbanFPS = window.UrbanFPS || {};
       // 모드 선택 카드
       const modeCards = Array.from(document.querySelectorAll('.mode-card'));
       const startBtn = document.getElementById('btn-start');
+      const isOnline = (m) => m === 'online';
       const selectMode = (m) => {
         this.selectedMode = m;
         modeCards.forEach((c) => c.classList.toggle('selected', c.dataset.mode === m));
-        startBtn.textContent = m === 'online' ? '온라인 방 만들기 / 참가' : `${MODES[m].name} 시작 (CLICK TO DEPLOY)`;
+        startBtn.textContent = isOnline(m) ? '온라인 방 만들기 / 참가' : `${MODES[m].name} 시작 (CLICK TO DEPLOY)`;
+      };
+      // 맵은 모드가 정함: '이라크 전쟁'만 이라크 맵, 나머지 모드는 모두 도시 맵.
+      // 맵은 페이지를 열 때 한 번 생성되므로, 다른 맵이 필요한 모드를 고르면 저장 후 새로고침
+      const curMap = window.UrbanFPS.MAP_THEME || 'city';
+      // 온라인은 로비에서 고른 모드가 맵을 정함 (지금 맵 그대로 로비 열기)
+      const needMap = (m) => (m === 'online' ? curMap : (MODES[m] && MODES[m].map) || 'city');
+      const switchTo = (m) => {
+        if (needMap(m) === curMap) return false;
+        try {
+          localStorage.setItem('urbanops-map', needMap(m));
+          localStorage.setItem('urbanops-mode', m);
+        } catch (e) { /* 무시 */ }
+        document.getElementById('btn-start').textContent = '맵 불러오는 중…';
+        location.reload();
+        return true;
       };
       modeCards.forEach((c) => {
-        c.addEventListener('click', () => selectMode(c.dataset.mode));
+        c.addEventListener('click', () => { selectMode(c.dataset.mode); switchTo(c.dataset.mode); });
         c.addEventListener('dblclick', () => {
           selectMode(c.dataset.mode);
+          if (switchTo(c.dataset.mode)) return;
           this.audio.init();
-          if (c.dataset.mode === 'online') this.net.openLobby();
+          if (isOnline(c.dataset.mode)) this.net.openLobby();
           else this.startNewGame();
         });
       });
-      selectMode('ops');
+      let savedMode = 'ops';
+      try { const m = localStorage.getItem('urbanops-mode'); if (m && (MODES[m] || m === 'online')) savedMode = m; } catch (e) { /* 무시 */ }
+      if (needMap(savedMode) !== curMap) savedMode = curMap === 'city' ? 'ops' : curMap;
+      selectMode(savedMode);
 
       // 난이도 선택
       const diffBtns = Array.from(document.querySelectorAll('.diff-btn'));
@@ -363,7 +386,8 @@ window.UrbanFPS = window.UrbanFPS || {};
 
       startBtn.addEventListener('click', () => {
         this.audio.init();
-        if (this.selectedMode === 'online') { this.net.openLobby(); return; }
+        if (switchTo(this.selectedMode)) return;
+        if (isOnline(this.selectedMode)) { this.net.openLobby(); return; }
         this.startNewGame();
       });
 
@@ -384,6 +408,8 @@ window.UrbanFPS = window.UrbanFPS || {};
       });
       const syncLobby = () => this.net.setLobby($('lobby-mode').value, $('lobby-diff').value);
       $('lobby-mode').addEventListener('change', syncLobby);
+      // 방장 맵이 달라 새로고침했으면 자동으로 다시 참가
+      setTimeout(() => this.net.resumeAutoJoin(), 300);
       $('lobby-diff').addEventListener('change', syncLobby);
       $('lobby-chat-input').addEventListener('keydown', (e) => {
         e.stopPropagation();
@@ -493,12 +519,41 @@ window.UrbanFPS = window.UrbanFPS || {};
           this._openChat();
           return;
         }
+        // 일시정지 화면에서 Esc 한 번 더 = 닫고 게임으로 복귀
+        //  (일시정지를 연 Esc 와 겹치지 않도록 잠깐 뒤부터)
+        if (e.code === 'Escape' && !e.repeat && (this.state === 'paused' || this.onlinePause)
+          && performance.now() - (this._pausedAt || 0) > 350) {
+          e.preventDefault();
+          this.resumeGame();
+          this._relockHint();
+          return;
+        }
         if (this.onlinePause) return;
         if (e.code === 'Tab') e.preventDefault();
         if (e.code === 'KeyF' && !this.keys['KeyF']) this.justPressedInteract = true;
         if (e.code === 'KeyV' && !this.keys['KeyV']) this.justPressedAllySwap = true;
         const wasDown = this.keys[e.code];
         this.keys[e.code] = true;
+        // 지도 · 인벤토리: Esc = 닫기 / 지도 보다가 Tab·I = 인벤토리로 / 인벤토리 보다가 M = 지도로
+        if (this.state === 'playing' && !wasDown && (this.fullMapOpen || this.inventoryOpen)) {
+          if (e.code === 'Escape') {
+            e.preventDefault();
+            if (this.fullMapOpen) this.toggleFullMap(false);
+            if (this.inventoryOpen) this.toggleInventory(false);
+            this._relockHint();
+            return;
+          }
+          if (this.fullMapOpen && (e.code === 'Tab' || e.code === 'KeyI') && this.mode !== 'range' && !this.playerDowned) {
+            this.toggleInventory(true);
+            this.toggleFullMap(false);
+            return;
+          }
+          if (this.inventoryOpen && e.code === 'KeyM') {
+            this.toggleFullMap(true);
+            this.toggleInventory(false);
+            return;
+          }
+        }
         if (e.code === 'KeyP' && !wasDown && this.state === 'playing') {
           this.dom.keyguide.classList.toggle('collapsed');
           return;
@@ -735,7 +790,11 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.audio.init();
       if (this.melee) this.melee.exit();
       this.mode = mode || this.selectedMode || 'ops';
-      const M = MODES[this.mode];
+      // 이라크 맵에서는 '이라크 전쟁' (규칙은 시가전 작전과 같음 — 재시작 시에도 유지)
+      // 이라크 전쟁 · 노르망디 상륙작전 = 시가전 작전 규칙 + 전용 맵 (재시작 시에도 맵 이름 유지)
+      if (this.mode === 'iraq' || this.mode === 'normandy') this.mode = 'ops';
+      const themeMode = { iraq: 'iraq', normandy: 'normandy' }[window.UrbanFPS.MAP_THEME];
+      const M = themeMode && this.mode === 'ops' ? MODES[themeMode] : MODES[this.mode];
       const isRange = this.mode === 'range';
       // 좀비 모드는 분대 없이 혼자 생존
       // 좀비 모드는 분대 없이 혼자 생존 · 온라인에서는 친구들이 분대 (AI 분대원 없음)
@@ -832,7 +891,8 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.recoilOffsetYaw = 0;
 
       // 모드별 시작 무장
-      this.weapons.weapons = M.loadout.map((id) => this.weapons.instantiateWeapon(id));
+      const loadoutIds = window.UrbanFPS.MAP_THEME === 'normandy' ? MODES.normandy.loadout : M.loadout;
+      this.weapons.weapons = loadoutIds.map((id) => this.weapons.instantiateWeapon(id));
       this.weapons.currentIndex = 0;
       this.weapons.isAds = false;
       this.weapons.adsProgress = 0;
@@ -1179,6 +1239,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       if (this.net.inGame) {
         if (this.chatOpen || this.onlinePause) return;
         this.onlinePause = true;
+        this._pausedAt = performance.now();
         this.keys = {};
         this.mouseDownLeft = false;
         this.weapons.isAds = false;
@@ -1186,6 +1247,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         return;
       }
       this.state = 'paused';
+      this._pausedAt = performance.now();
       this.mouseDownLeft = false;
       this.mouseDownMiddle = false;
       this.weapons.isAds = false;
@@ -1204,6 +1266,15 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.dom.pauseScreen.classList.add('hidden');
       this.state = 'playing';
       this.renderer.domElement.requestPointerLock();
+    }
+
+    // Esc 로 창을 닫으면 브라우저가 마우스 재잠금을 막을 수 있음 → 클릭 안내
+    _relockHint() {
+      setTimeout(() => {
+        if (this.state === 'playing' && !this._uiOpen() && document.pointerLockElement !== this.renderer.domElement) {
+          this._showBanner('화면을 클릭하면 계속합니다', 1.6);
+        }
+      }, 250);
     }
 
     // =====================================================================
@@ -1279,7 +1350,8 @@ window.UrbanFPS = window.UrbanFPS || {};
 
       ctx.fillStyle = '#1a1f26';
       ctx.fillRect(0, 0, size, size);
-      ctx.fillStyle = '#262c35';
+      const af = this.map.theme === 'iraq';
+      ctx.fillStyle = af ? '#3b3226' : this.map.theme === 'normandy' ? '#323b2a' : '#262c35';
       ctx.fillRect(T.x(-half), T.z(-half), half * 2 * T.scale, half * 2 * T.scale);
 
       // Static map elements (sidewalks, parks, cover, vehicles, trees)
@@ -1290,8 +1362,10 @@ window.UrbanFPS = window.UrbanFPS || {};
       // Buildings shaded by height
       for (const b of this.map.buildings) {
         const t = Math.min(1, b.floors / 25);
-        const base = b.name ? null : `rgb(${Math.round(70 + t * 80)},${Math.round(82 + t * 82)},${Math.round(100 + t * 80)})`;
-        ctx.fillStyle = base || ({ school: '#a16207', mart: '#0369a1', mall: '#6d28d9', warehouse: '#78716c' }[b.kind] || '#475569');
+        const base = b.mapColor || (b.name ? null : af
+          ? `rgb(${Math.round(140 + t * 160)},${Math.round(112 + t * 130)},${Math.round(78 + t * 100)})`
+          : `rgb(${Math.round(70 + t * 80)},${Math.round(82 + t * 82)},${Math.round(100 + t * 80)})`);
+        ctx.fillStyle = base || ({ school: '#a16207', mart: '#0369a1', mall: '#6d28d9', warehouse: '#78716c', mosque: '#0f766e', fort: '#7c5a35', fob: '#4d5b3a' }[b.kind] || '#475569');
         ctx.fillRect(T.x(b.cx - b.w / 2), T.z(b.cz - b.d / 2), b.w * T.scale, b.d * T.scale);
         ctx.strokeStyle = 'rgba(0,0,0,0.45)';
         ctx.strokeRect(T.x(b.cx - b.w / 2), T.z(b.cz - b.d / 2), b.w * T.scale, b.d * T.scale);
@@ -1489,7 +1563,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         if (document.pointerLockElement) document.exitPointerLock();
       } else {
         this.dom.inventory.classList.add('hidden');
-        if (this.state === 'playing') this.renderer.domElement.requestPointerLock();
+        if (this.state === 'playing' && !this.fullMapOpen) this.renderer.domElement.requestPointerLock();
       }
     }
 
@@ -1791,7 +1865,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       if (d.t >= d.dur) this.triggerGameOver();
     }
 
-    triggerGameOver() {
+    triggerGameOver(win = false) {
       this.state = 'gameover';
       this.playerDead = false;
       this.deathCam = null;
@@ -1819,6 +1893,15 @@ window.UrbanFPS = window.UrbanFPS || {};
         ? (this.net.isHost ? '방 전체 다시 출격' : '방장이 다시 시작하길 기다리는 중…')
         : '다시 출격하기';
       if (this.net.inGame && this.dom.gameoverTitle) this.dom.gameoverTitle.textContent = '팀 전멸 — 작전 실패';
+      // 10웨이브 보스 처치 = 작전 성공 화면
+      const badge = this.dom.gameoverScreen.querySelector('.badge');
+      badge.textContent = win ? 'MISSION COMPLETE // 작전 성공' : 'SQUAD WIPED // 작전 실패';
+      badge.classList.toggle('danger', !win);
+      if (win && this.dom.gameoverTitle) {
+        this.dom.gameoverTitle.textContent = this.mode === 'alien' ? '외계 침공 저지 성공 — 지휘관 격파'
+          : this.map.theme === 'iraq' ? '이라크 전쟁 승리 — 반군 사령관 제거'
+            : this.map.theme === 'normandy' ? '노르망디 상륙 성공 — 해안 방어선 돌파 · 독일군 지휘관 제거' : '시가전 승리 — 적 사령관 제거';
+      }
       const cpBtn = document.getElementById('btn-checkpoint');
       const reason = document.getElementById('go-reason');
       const canRetry = this.mode === 'story' && !this.storyFailReason;
@@ -2311,7 +2394,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.sprayCount = Math.min(30, this.sprayCount + 1);
       this.sprayTimer = 0.18;
       // 연사할수록 탄 퍼짐 증가
-      const heat = Math.min(1, this.sprayCount / 12);
+      const heat = Math.min(1, this.sprayCount / 12) * (weapon.heatMul || 1);
       // 숨 참기 중이면 탄 퍼짐 절반, 헐떡이는 중이면 증가
       const breathFactor = this.holdingBreath ? 0.45 : this.breathState === 'gasp' ? 1.5 : 1;
       // 저격총이 아닌 총은 먼 곳을 쏠수록 탄이 퍼짐 (조준점이 가리키는 거리 기준)
@@ -3408,7 +3491,8 @@ window.UrbanFPS = window.UrbanFPS || {};
         return;
       }
       const t0 = document.querySelector('.squad-title');
-      if (t0 && t0.textContent.startsWith('ONLINE')) t0.textContent = 'US SF SQUAD (4) // [V] 무기교환';
+      const sqTitle = (window.UrbanFPS.MAP_THEME === 'normandy' ? 'US ARMY 1944 SQUAD' : 'US SF SQUAD') + ' (4) // [V] 무기교환';
+      if (t0 && t0.textContent !== sqTitle) t0.textContent = sqTitle;
       this.dom.squadList.innerHTML = this.allyManager.allies.map((a) => {
         const wCfg = WEAPON_CATALOG[a.weaponId] || WEAPON_CATALOG.m4a1;
         const statusCls = a.downed ? 'squad-status downed' : 'squad-status';
@@ -3486,7 +3570,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.dom.timeOfDay.textContent = this.map.getTimeLabel();
       const dnSec = Math.max(0, Math.ceil(this.dayNightTimer));
       this.dom.dayCycle.textContent = `${this.map.isNight ? '주간' : '야간'} 전환까지 ${String(Math.floor(dnSec / 60)).padStart(2, '0')}:${String(dnSec % 60).padStart(2, '0')}`;
-      this.dom.wave.textContent = `WAVE ${this.wave}`;
+      this.dom.wave.textContent = (this.mode === 'ops' || this.mode === 'alien') ? `WAVE ${this.wave} / ${window.UrbanFPS.FINAL_WAVE || 10}` : `WAVE ${this.wave}`;
       this.dom.enemies.textContent = aliveEnemies;
       this.dom.score.textContent = this.score;
       // 오른쪽 위: 내 처치 수 (분대원 처치 제외)
@@ -3799,6 +3883,14 @@ window.UrbanFPS = window.UrbanFPS || {};
       if (this.net.inGame && !this.net.isHost) return; // 웨이브는 방장이 관리
       // NO automatic HP heal or ammo refill between waves!
       const aliveCount = this.enemyManager.aliveCount();
+      const FINAL = window.UrbanFPS.FINAL_WAVE || 10;
+      if (aliveCount === 0 && this.wavePauseTimer <= 0 && this.mode !== 'zombie' && this.wave >= FINAL) {
+        // 마지막 웨이브(보스 포함) 전멸 → 작전 성공
+        this.score += 5000;
+        if (this.net.inGame) this.net.broadcast({ t: 'over', win: true });
+        this.triggerGameOver(true);
+        return;
+      }
       if (aliveCount === 0 && this.wavePauseTimer <= 0) {
         // 웨이브 사이 10초 휴식 (보급·치료·재장전·건설 정비)
         this.wavePauseTimer = 10;
@@ -3823,8 +3915,10 @@ window.UrbanFPS = window.UrbanFPS || {};
           const desc = this.mode === 'zombie'
             ? `감염자 ${count}명 접근${this.wave >= 3 ? ' · 거대 좀비 포함' : ''}`
             : this.mode === 'alien'
-              ? `외계인 ${count}명 강하${this.wave % 5 === 0 ? ' · ⚠ 외계 지휘관(보스) 출현!' : ''}`
-              : `적 ${count}명 출현 (AKM & SVD 저격수)`;
+              ? `외계인 ${count}명 강하${this.wave === FINAL ? ' · ⚠ 최종 웨이브 — 외계 지휘관(보스) 출현!' : ''}`
+              : this.wave === FINAL
+                ? `⚠ 최종 웨이브 — ${({ iraq: '반군 사령관', normandy: '독일군 지휘관' })[this.map.theme] || '적 사령관'}(보스) 출현! 적 ${count}명`
+                : this.map.theme === 'normandy' ? `독일군 ${count}명 반격 (소총수 · 저격수 · 대전차병)` : `적 ${count}명 출현 (AKM & SVD 저격수)`;
           this._showBanner(`WAVE ${this.wave} // ${desc}`, 2.8);
           this.net.sendWave(this.wave, `WAVE ${this.wave} // ${desc}`);
         }

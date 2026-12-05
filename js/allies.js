@@ -130,7 +130,12 @@ window.UrbanFPS.AllyManager = class AllyManager {
 
   spawnSquad(playerPos) {
     this.clearAll();
-    const squadPresets = [
+    const squadPresets = window.UrbanFPS.MAP_THEME === 'normandy' ? [
+      { name: 'ALPHA-1', weapons: ['garand', 'm1911'] },
+      { name: 'BRAVO-2', weapons: ['thompson', 'm1911'] },
+      { name: 'CHARLIE-3', weapons: ['m1carbine', 'm1911'] },
+      { name: 'DELTA-4', weapons: ['bar', 'm1911'] }
+    ] : [
       { name: 'ALPHA-1', weapons: ['m4a1', 'p320'] },
       { name: 'BRAVO-2', weapons: ['scar', 'glock19'] },
       { name: 'CHARLIE-3', weapons: ['hk416', 'm1911'] },
@@ -152,17 +157,18 @@ window.UrbanFPS.AllyManager = class AllyManager {
     const group = new THREE.Group();
     group.position.set(x, 0, z);
 
-    // 미 특수부대 검은 전술 복장
-    const blackUniform = new THREE.MeshStandardMaterial({ color: 0x16181d, roughness: 0.78 });
-    const blackVest = new THREE.MeshStandardMaterial({ color: 0x0f1115, roughness: 0.68, metalness: 0.15 });
-    const helmetMat = new THREE.MeshStandardMaterial({ color: 0x181b20, roughness: 0.6 });
+    // 미 특수부대 검은 전술 복장 (노르망디: 1944년 미군 국방색 군복 · M1 철모)
+    const ww2 = window.UrbanFPS.MAP_THEME === 'normandy';
+    const blackUniform = new THREE.MeshStandardMaterial({ color: ww2 ? 0x5c5a40 : 0x16181d, roughness: ww2 ? 0.92 : 0.78 });
+    const blackVest = new THREE.MeshStandardMaterial({ color: ww2 ? 0x6e6b4c : 0x0f1115, roughness: ww2 ? 0.9 : 0.68, metalness: ww2 ? 0 : 0.15 });
+    const helmetMat = new THREE.MeshStandardMaterial({ color: ww2 ? 0x4b4e36 : 0x181b20, roughness: 0.6 });
     const skinTones = [0xc29b7c, 0xd8b08f, 0x8f6447, 0xe2c1a2];
     const skinHex = skinTones[slotIdx % skinTones.length];
     const skinMat = new THREE.MeshStandardMaterial({ color: skinHex, roughness: 0.75 });
     const nvgMountMat = new THREE.MeshStandardMaterial({ color: 0x2b3038, metalness: 0.7, roughness: 0.4 });
     const iffMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
-    const bootMat = new THREE.MeshStandardMaterial({ color: 0x0a0b0d, roughness: 0.9 });
-    const pouchMat = new THREE.MeshStandardMaterial({ color: 0x0c0e11, roughness: 0.85 });
+    const bootMat = new THREE.MeshStandardMaterial({ color: ww2 ? 0x3a2a1c : 0x0a0b0d, roughness: 0.9 });
+    const pouchMat = new THREE.MeshStandardMaterial({ color: ww2 ? 0x8a8462 : 0x0c0e11, roughness: 0.85 });
 
     // 다리 (부츠 포함)
     const legGeo = new THREE.BoxGeometry(0.19, 0.76, 0.21);
@@ -206,12 +212,21 @@ window.UrbanFPS.AllyManager = class AllyManager {
     group.add(faceGroup);
     if (this.faceBuilder) this.faceBuilder._addFace(faceGroup, { face: 'human', skinHex: skinHex });
 
-    // 헬멧 (OPS-CORE 스타일) — 눈썹이 보이도록 약간 높게
-    const helmet = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.15, 0.3), helmetMat);
-    helmet.position.set(0, 1.735, 0);
+    // 헬멧 (OPS-CORE 스타일) — 눈썹이 보이도록 약간 높게 / 노르망디: 둥근 M1 철모 + 챙
+    const helmet = ww2
+      ? new THREE.Mesh(new THREE.SphereGeometry(0.168, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), helmetMat)
+      : new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.15, 0.3), helmetMat);
+    helmet.position.set(0, ww2 ? 1.66 : 1.735, 0);
+    if (ww2) {
+      helmet.scale.set(1, 0.85, 1.05);
+      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.014, 18), helmetMat);
+      brim.position.set(0, 1.665, 0);
+      brim.scale.z = 1.06;
+      group.add(brim);
+    }
     group.add(helmet);
     // 헬멧 측면 레일 + 헤드셋
-    for (const sx of [-0.145, 0.145]) {
+    for (const sx of ww2 ? [] : [-0.145, 0.145]) {
       const railSide = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.03, 0.16), nvgMountMat);
       railSide.position.set(sx, 1.7, -0.01);
       const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.04, 12).rotateZ(Math.PI / 2), pouchMat);
@@ -223,11 +238,12 @@ window.UrbanFPS.AllyManager = class AllyManager {
     const nvg = window.UrbanFPS.buildQuadNVG();
     nvg.group.position.set(0, 1.705, -0.158);
     group.add(nvg.group);
+    if (ww2) nvg.group.visible = false;
     nvg.pivot.rotation.x = 1.35;
     for (const ep of nvg.eyepieces) ep.visible = false;
     const battery = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.055, 0.04), nvgMountMat);
     battery.position.set(0, 1.72, 0.165);
-    group.add(battery);
+    if (!ww2) group.add(battery);
 
     // IFF 태그 (식별용)
     const iffTag = new THREE.Mesh(new THREE.OctahedronGeometry(0.1), iffMat);
@@ -697,7 +713,7 @@ window.UrbanFPS.AllyManager = class AllyManager {
         a.fireCooldown -= dt;
         if (a.fireCooldown <= 0) {
           const baseDelay = Math.max(0.08, 60 / wCfg.rpm);
-          a.fireCooldown = baseDelay + Math.random() * 0.12;
+          a.fireCooldown = baseDelay + Math.random() * 0.16;
           if (a.weaponMeshData) {
             a.weaponMeshData.muzzleFlash.visible = true;
             a.weaponMeshData.muzzleFlash.rotation.z = Math.random() * Math.PI;
@@ -710,9 +726,9 @@ window.UrbanFPS.AllyManager = class AllyManager {
           this._spawnTracer(muzzleWorld, ePos);
 
           // 명중률: 거리에 따라 감소
-          const hitChance = Math.max(0.2, 0.55 - bestDist * 0.004);
+          const hitChance = Math.max(0.16, 0.45 - bestDist * 0.004);
           if (Math.random() < hitChance) {
-            const killed = enemyManager.damageEnemy(targetEnemy, Math.round(wCfg.damage * 0.72));
+            const killed = enemyManager.damageEnemy(targetEnemy, Math.round(wCfg.damage * 0.66));
             if (killed && onAllyKillEnemy) onAllyKillEnemy(a, targetEnemy);
           }
         }

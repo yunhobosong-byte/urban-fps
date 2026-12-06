@@ -1,6 +1,6 @@
 # URBAN OPS : 시가전
 
-Three.js(r128)로 만든 브라우저 1인칭 슈팅 게임입니다. 빌드 과정 없이 `index.html`을 브라우저로 열면 바로 실행됩니다.
+Three.js(r128)로 만든 브라우저 1인칭 슈팅 게임입니다. https://urban-fps-online.netlify.app/
 
 ## 실행
 

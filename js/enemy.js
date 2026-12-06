@@ -143,6 +143,12 @@ window.UrbanFPS = window.UrbanFPS || {};
       }
     }
 
+    // 보이지 않는 판정 상자 재질 (그려지지 않지만 레이캐스트에는 걸림)
+    _hitProxyMat() {
+      if (!this._proxyMat) { this._proxyMat = new THREE.MeshStandardMaterial({ color: 0xffffff }); this._proxyMat.visible = false; }
+      return this._proxyMat;
+    }
+
     // 난이도 배율 (체력 · 명중률 · 수 · 속도). 피해 배율은 game.js에서 적용
     setDifficulty(diff) {
       this.diff = diff;
@@ -982,6 +988,26 @@ window.UrbanFPS = window.UrbanFPS || {};
       reg(rig.torso, 'torso');
       for (const m of rig.legMeshes || []) reg(m, 'limb');
       for (const m of rig.armMeshes || []) reg(m, 'limb');
+      // 노르망디: 보이지 않는 큰 판정 상자를 덧붙여 맞히기 쉽게 (머리 1.45배 · 몸통 1.4배 · 팔다리 1.3배)
+      if (window.UrbanFPS.MAP_THEME === 'normandy' && enemy.kind !== 'zombie' && enemy.kind !== 'alien') {
+        const proxy = (m, zone, k) => {
+          if (!m || !m.geometry) return;
+          if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+          const bb = m.geometry.boundingBox;
+          const sz = new THREE.Vector3(); bb.getSize(sz);
+          const c = new THREE.Vector3(); bb.getCenter(c);
+          const p = new THREE.Mesh(new THREE.BoxGeometry(Math.max(0.05, sz.x) * k, Math.max(0.05, sz.y) * k, Math.max(0.05, sz.z) * k), this._hitProxyMat());
+          p.position.copy(c);
+          p.castShadow = false;
+          m.add(p);
+          reg(p, zone);
+          p.userData.hitProxy = true;
+        };
+        proxy(rig.head, 'head', 1.45);
+        proxy(rig.torso, 'torso', 1.4);
+        for (const m of rig.legMeshes || []) proxy(m, 'limb', 1.3);
+        for (const m of rig.armMeshes || []) proxy(m, 'limb', 1.3);
+      }
       rig.group.position.set(x, y, z);
       this.scene.add(rig.group);
       this.enemies.push(enemy);

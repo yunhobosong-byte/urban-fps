@@ -155,7 +155,7 @@
         <div class="minimap-label">RADAR 340m</div>
       </div>
       <div class="squad-panel" id="squad-panel">
-        <div class="squad-title">US SF SQUAD (4) // [V] 무기교환</div>
+        <div class="squad-title">US SF SQUAD (4)</div>
         <div id="squad-list"></div>
       </div>
     </div>
@@ -183,7 +183,6 @@
           <div><b>Tab · I</b> 가방 (인벤토리)</div>
           <div><b>M</b> 전체 지도 (클릭: 분대 이동 명령)</div>
           <div><b>F</b> 줍기 · 보급상자 · M2 · 엘리베이터 · 부활 · 팀원 치료</div>
-          <div><b>V</b> 팀원과 무기 교환</div>
           <div><b>N</b> 야간투시 → 열감지 → 끄기 · <b>Esc</b> 일시정지</div>
         </div>
       </div>
@@ -453,7 +452,7 @@
         <button class="mode-card" data-mode="normandy" style="--mc:#7c8a5a">
           <span class="mode-tag">CAMPAIGN · D-DAY 1944</span>
           <strong>노르망디 상륙작전</strong>
-          <span>상륙정에서 내려 해변 장애물 · 방파제 · 벙커 · 참호를 돌파하고 생울타리 들판과 노르망디 마을로 진격. 2차대전 총기만 사용(개런드 · 톰슨 · BAR · Kar98k · MP40 · StG44 · MG42 등). 10웨이브 독일군 지휘관 처치 시 승리.</span>
+          <span>1944년 6월 6일 오마하 해변 스토리 작전. 병과(소총수 · 돌격병 · 자동소총수 · 기관총 사수 · 저격수)를 골라 12명 분대와 상륙정에서 내린 뒤, MG42 벙커와 철조망을 뚫고 해변 → 숲 → 생트 마리 → 다리 → 연료 보급창 → 레이더 기지 → 포병 진지 → 샤토까지 진격. 보급 투하 없이 현장에서 주운 탄약과 막대형 수류탄으로 싸우며, 샤토에 깃발을 올리면 승리.</span>
         </button>
         <button class="mode-card" data-mode="zombie" style="--mc:#84cc16">
           <span class="mode-tag">SURVIVAL</span>
@@ -493,8 +492,8 @@
         </div>
         <div class="loadout-item">
           <div class="slot-tag">특수부대 분대 (4인)</div>
-          <h3>무기 교환 & 상호 소생</h3>
-          <p>검은색 전투복의 미군 특수부대 팀원이 같은 총기로 교전하며 <code>V</code>키로 팀원과 무기를 교환할 수 있습니다. 팀원 사망 시 <code>F</code> 7초 부활, 플레이어 사망 시 팀원이 <strong>7초 후 체력 30</strong>으로 소생합니다. 다친 팀원은 체력이 낮아지면 <strong>스스로 구급상자로 치료</strong>합니다.</p>
+          <h3>상호 소생 & 치료</h3>
+          <p>검은색 전투복의 미군 특수부대 팀원이 같은 총기로 함께 교전합니다. 팀원 사망 시 <code>F</code> 7초 부활, 플레이어 사망 시 팀원이 <strong>7초 후 체력 30</strong>으로 소생합니다. 다친 팀원은 체력이 낮아지면 <strong>스스로 구급상자로 치료</strong>합니다.</p>
         </div>
       </div>
 
@@ -633,6 +632,8 @@
       <div id="dday-intro" class="story-intro"></div>
       <ol class="story-steps" id="dday-steps"></ol>
       <p class="hint-text" id="dday-diff"></p>
+      <div class="nm-class-title">병과 선택 // CHOOSE YOUR ROLE</div>
+      <div id="dday-class" class="nm-class-grid"></div>
       <button id="btn-dday-go" class="primary-btn">상륙 개시 (CLICK TO LAND)</button>
       <p class="hint-text">[F] 길게 눌러 폭약 설치 · 쓰러지면 작전을 처음부터 다시 시작합니다.</p>
     </div>

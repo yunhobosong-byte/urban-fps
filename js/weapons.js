@@ -327,7 +327,7 @@ window.UrbanFPS.WEAPON_CATALOG = {
     id: 'garand', name: 'M1 GARAND', shortName: 'M1 개런드', ammoType: '.30-06', ww2: true,
     opticName: 'Iron Sight (기계식) · 8발 클립', opticType: 'ironsight',
     fireModes: ['SEMI'], defaultFireMode: 'SEMI',
-    rpm: 300, damage: 66, headMultiplier: 2.5, magSize: 8, reserveMax: 80,
+    rpm: 300, damage: 66, headMultiplier: 2.5, magSize: 8, reserveMax: 240,
     reloadTime: 2.1, adsFov: 52, hipSpread: 0.011, adsSpread: 0.00012, heatMul: 0.25,
     recoilPitch: 0.034, recoilYaw: 0.007, drawTime: 0.42,
     hipPos: { x: 0.25, y: -0.23, z: -0.47 }, adsPos: { x: 0, y: -0.0456, z: -0.3 }, muzzleZ: -0.72
@@ -336,7 +336,7 @@ window.UrbanFPS.WEAPON_CATALOG = {
     id: 'm1carbine', name: 'M1 CARBINE', shortName: 'M1 카빈', ammoType: '.30Carbine', ww2: true,
     opticName: 'Iron Sight (기계식) · 15발 탄창', opticType: 'ironsight',
     fireModes: ['SEMI'], defaultFireMode: 'SEMI',
-    rpm: 450, damage: 34, headMultiplier: 2.2, magSize: 15, reserveMax: 120,
+    rpm: 450, damage: 34, headMultiplier: 2.2, magSize: 15, reserveMax: 300,
     reloadTime: 1.8, adsFov: 54, hipSpread: 0.013, adsSpread: 0.0007,
     recoilPitch: 0.026, recoilYaw: 0.009, drawTime: 0.34,
     hipPos: { x: 0.24, y: -0.22, z: -0.45 }, adsPos: { x: 0, y: -0.042, z: -0.3 }, muzzleZ: -0.46
@@ -354,7 +354,7 @@ window.UrbanFPS.WEAPON_CATALOG = {
     id: 'bar', name: 'BAR M1918A2', shortName: 'BAR', ammoType: '.30-06', ww2: true,
     opticName: 'Iron Sight · 20발 탄창 · 양각대', opticType: 'ironsight',
     fireModes: ['AUTO'], defaultFireMode: 'AUTO',
-    rpm: 550, damage: 52, headMultiplier: 2.3, magSize: 20, reserveMax: 200,
+    rpm: 550, damage: 52, headMultiplier: 2.3, magSize: 20, reserveMax: 400,
     reloadTime: 2.8, adsFov: 54, hipSpread: 0.03, adsSpread: 0.0028,
     recoilPitch: 0.032, recoilYaw: 0.018, drawTime: 0.6, moveMul: 0.86,
     hipPos: { x: 0.25, y: -0.24, z: -0.5 }, adsPos: { x: 0, y: -0.046, z: -0.31 }, muzzleZ: -0.82
@@ -364,7 +364,7 @@ window.UrbanFPS.WEAPON_CATALOG = {
     opticName: '2.5x Weaver M73B1 Scope', opticType: 'scope',
     defaultZoom: 2.5, minZoom: 2.5, maxZoom: 2.5, zoomAdjustable: false,
     fireModes: ['SEMI'], defaultFireMode: 'SEMI',
-    rpm: 52, damage: 100, headMultiplier: 2.8, magSize: 5, reserveMax: 50,
+    rpm: 52, damage: 100, headMultiplier: 2.8, magSize: 5, reserveMax: 100,
     reloadTime: 2.5, adsFov: 26, hipSpread: 0.034, adsSpread: 0.0003,
     recoilPitch: 0.06, recoilYaw: 0.012, drawTime: 0.46,
     hipPos: { x: 0.25, y: -0.23, z: -0.48 }, adsPos: { x: 0, y: -0.074, z: -0.28 }, muzzleZ: -0.706
@@ -374,7 +374,7 @@ window.UrbanFPS.WEAPON_CATALOG = {
     opticName: '2.5x Scope (M1903과 동일)', opticType: 'scope',
     defaultZoom: 2.5, minZoom: 2.5, maxZoom: 2.5, zoomAdjustable: false,
     fireModes: ['SEMI'], defaultFireMode: 'SEMI',
-    rpm: 55, damage: 96, headMultiplier: 2.8, magSize: 5, reserveMax: 50,
+    rpm: 55, damage: 96, headMultiplier: 2.8, magSize: 5, reserveMax: 100,
     reloadTime: 2.4, adsFov: 26, hipSpread: 0.032, adsSpread: 0.0006,
     recoilPitch: 0.06, recoilYaw: 0.012, drawTime: 0.44,
     hipPos: { x: 0.25, y: -0.23, z: -0.48 }, adsPos: { x: 0, y: -0.074, z: -0.28 }, muzzleZ: -0.716
@@ -383,7 +383,7 @@ window.UrbanFPS.WEAPON_CATALOG = {
     id: 'mp40', name: 'MP40', shortName: 'MP40', ammoType: '9mm', ww2: true,
     opticName: 'Iron Sight (기계식) · 32발 탄창', opticType: 'ironsight',
     fireModes: ['AUTO'], defaultFireMode: 'AUTO',
-    rpm: 520, damage: 27, headMultiplier: 2.0, magSize: 32, reserveMax: 192,
+    rpm: 520, damage: 27, headMultiplier: 2.0, magSize: 32, reserveMax: 384,
     reloadTime: 2.1, adsFov: 58, hipSpread: 0.018, adsSpread: 0.0028,
     recoilPitch: 0.018, recoilYaw: 0.01, drawTime: 0.32,
     hipPos: { x: 0.23, y: -0.22, z: -0.42 }, adsPos: { x: 0, y: -0.038, z: -0.3 }, muzzleZ: -0.362
@@ -392,7 +392,7 @@ window.UrbanFPS.WEAPON_CATALOG = {
     id: 'stg44', name: 'StG 44', shortName: 'StG44', ammoType: '7.92x33mm', ww2: true,
     opticName: 'Iron Sight (기계식) · 30발 탄창', opticType: 'ironsight',
     fireModes: ['AUTO', 'SEMI'], defaultFireMode: 'AUTO',
-    rpm: 560, damage: 36, headMultiplier: 2.2, magSize: 30, reserveMax: 180,
+    rpm: 560, damage: 36, headMultiplier: 2.2, magSize: 30, reserveMax: 390,
     reloadTime: 2.3, adsFov: 56, hipSpread: 0.02, adsSpread: 0.002,
     recoilPitch: 0.026, recoilYaw: 0.014, drawTime: 0.38,
     hipPos: { x: 0.24, y: -0.22, z: -0.46 }, adsPos: { x: 0, y: -0.084, z: -0.3 }, muzzleZ: -0.483
@@ -401,7 +401,7 @@ window.UrbanFPS.WEAPON_CATALOG = {
     id: 'mg42', name: 'MG42 기관총', shortName: 'MG42', ammoType: '7.92x57mm', ww2: true,
     opticName: 'Iron Sight · 1200RPM · 50발 벨트', opticType: 'ironsight',
     fireModes: ['AUTO'], defaultFireMode: 'AUTO',
-    rpm: 1200, damage: 44, headMultiplier: 2.25, magSize: 50, reserveMax: 250,
+    rpm: 1200, damage: 44, headMultiplier: 2.25, magSize: 50, reserveMax: 500,
     reloadTime: 4.2, adsFov: 56, hipSpread: 0.036, adsSpread: 0.0036,
     recoilPitch: 0.022, recoilYaw: 0.021, drawTime: 0.72, moveMul: 0.78,
     hipPos: { x: 0.25, y: -0.25, z: -0.5 }, adsPos: { x: 0, y: -0.088, z: -0.33 }, muzzleZ: -0.862

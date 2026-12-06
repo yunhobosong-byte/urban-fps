@@ -45,13 +45,25 @@ window.UrbanFPS = window.UrbanFPS || {};
   const BRIEF = [
     '1944년 6월 6일 새벽, 연합군은 프랑스 노르망디 해안에 사상 최대의 상륙작전을 개시한다.',
     '당신의 분대가 맡은 곳은 오마하 해변의 한 구역. 밤새 몰아친 폭풍으로 바다는 거칠고, 사전 폭격은 해안 방어선을 거의 부수지 못했다.',
-    '방파제를 따라 늘어선 MG42 벙커들, 출구를 막은 철조망, 절벽 위 해안포대가 상륙 부대를 기다리고 있다. 분대원 8명은 2명씩 네 척의 상륙정에 나눠 타고 넓게 흩어져 상륙한다.',
+    '방파제를 따라 늘어선 MG42 벙커들, 출구를 막은 철조망, 절벽 위 해안포대가 상륙 부대를 기다리고 있다. 분대원 12명은 3명씩 네 척의 상륙정에 나눠 타고 넓게 흩어져 상륙한다.',
     '해변을 건너 출구를 열고 포대를 침묵시켜라. 그 뒤엔 해안 뒤 숲을 뚫고 내륙 마을 생트 마리를 확보한다.',
     '마을 북쪽 강 위의 돌다리는 독일군 기갑부대가 해안으로 내려오는 유일한 길이자, 우리가 내륙으로 들어갈 유일한 길이다. 적이 다리를 날리기 전에 확보하라.',
     '강 건너 보카주 지대에는 독일군 기지들이 흩어져 있다. 전차에 기름을 대는 연료 보급창, 해안을 감시하는 레이더 기지, 그리고 해변을 계속 포격하는 포병 진지. 현지 레지스탕스가 길을 안내할 것이다.',
     '최종 목표는 가장 깊숙한 곳의 샤토에 자리 잡은 독일군 지역 사령부. 사령관을 제거하고 샤토를 점령하면 이 구역의 방어 지휘 체계가 무너진다.',
     '보급은 없다. 야간투시경도 없다. 가진 탄약과 분대만 믿고 끝까지 침투하라.'
   ];
+  // 상륙 전 병과 선택 (주무기 · 보조무기 · 권총 + 추가 장비)
+  const NM_CLASSES = [
+    { id: 'rifle', gear: 'M1941 야전 상의 · 클립 탄띠', name: '소총수', en: 'RIFLEMAN', loadout: ['garand', 'thompson', 'm1911'], desc: 'M1 개런드 + 톰슨 기관단총. 어느 거리에서나 무난한 기본 병과.', frag: 2, smoke: 2 },
+    { id: 'assault', gear: '톰슨 탄창 주머니 · 수류탄 4개 멜빵', name: '돌격병', en: 'ASSAULT', loadout: ['thompson', 'm1carbine', 'm1911'], desc: '톰슨 + M1 카빈. 참호 · 마을 근접전용.', frag: 2, smoke: 2 },
+    { id: 'auto', gear: 'BAR 탄띠 (20발 탄창 6칸)', name: '자동소총수', en: 'AUTOMATIC RIFLE', loadout: ['bar', 'm1carbine', 'm1911'], desc: 'BAR 자동소총(양각대). 분대 화력 지원 · 엎드려 쏘면 안정적.', frag: 2, smoke: 2 },
+    { id: 'mg', gear: 'MG42 탄띠를 X자로 두름 · 탄약통', name: '기관총 사수', en: 'MACHINE GUNNER', loadout: ['mg42', 'm1carbine', 'm1911'], desc: '노획한 MG42 기관총. 엄청난 연사력으로 제압 · 재장전이 길다.', frag: 2, smoke: 3 },
+    { id: 'sniper', gear: '삼베 길리슈트 · 두건', name: '저격수', en: 'SNIPER', loadout: ['m1903', 'm1carbine', 'm1911'], desc: 'M1903A4 저격소총(2.5배 조준경) + 카빈. 벙커 사수 · 기관총좌 원거리 제거.', frag: 2, smoke: 3 }
+  ];
+  window.UrbanFPS.NM_CLASSES = NM_CLASSES;
+  window.UrbanFPS.nmClassId = (() => { try { return localStorage.getItem('urbanops-nmclass') || 'rifle'; } catch (e) { return 'rifle'; } })();
+  window.UrbanFPS.nmClass = () => NM_CLASSES.find((c) => c.id === window.UrbanFPS.nmClassId) || NM_CLASSES[0];
+
   const STEPS = ['상륙 — MG42 벙커 제압', '방갈로르 폭약으로 해변 출구 개방 · 참호 소탕', '해안포대 2곳 폭파',
     '숲 속 기관총 진지 3곳 제압 · 참호선 돌파', '생트 마리 소탕 · 광장 사수', '다리 폭약 해체 (제한 시간)',
     '연료 보급창 — 연료 탱크 3기 폭파', '레이더 기지 — 발전기 폭파 · 암호 문서 확보', '포병 진지 — 곡사포 4문 폭파',
@@ -103,14 +115,130 @@ window.UrbanFPS = window.UrbanFPS || {};
       const diff = document.getElementById('dday-diff');
       if (g.map.resetGate) g.map.resetGate();
       if (diff) diff.textContent = `난이도: ${g.diff.name} · ${STEPS.length}단계 작전 · 예상 플레이 60~90분 · 보급 없음`;
+      this._renderClassPicker();
       if (this.dom.brief) this.dom.brief.classList.remove('hidden');
       g.dom.hud.classList.add('hidden');
       g.state = 'briefing';
       if (document.pointerLockElement) document.exitPointerLock();
     }
 
+    // 병과 선택 카드
+    _renderClassPicker() {
+      const box = document.getElementById('dday-class');
+      if (!box) return;
+      const cur = window.UrbanFPS.nmClassId;
+      const W = window.UrbanFPS.WEAPON_CATALOG;
+      box.innerHTML = NM_CLASSES.map((c) => `
+        <button class="nm-class${c.id === cur ? ' selected' : ''}" data-cls="${c.id}">
+          <span class="nm-class-en">${c.en}</span>
+          <strong>${c.name}</strong>
+          <span class="nm-class-guns">${[...new Set(c.loadout)].map((id) => (W[id] && W[id].shortName) || id).join(' · ')}</span>
+          <span class="nm-class-desc">${c.desc}</span>
+          <span class="nm-class-gear">복장: ${c.gear}</span>
+        </button>`).join('');
+      this._classPreview(box, cur);
+      box.querySelectorAll('.nm-class').forEach((b) => b.addEventListener('click', () => {
+        window.UrbanFPS.nmClassId = b.dataset.cls;
+        try { localStorage.setItem('urbanops-nmclass', b.dataset.cls); } catch (e) { /* 무시 */ }
+        this._renderClassPicker();
+      }));
+    }
+
+    // 브리핑 화면: 고른 병과 복장을 입은 병사 3D 미리보기 (천천히 회전)
+    _classPreview(box, cls) {
+      const g = this.game;
+      if (!g.allyManager || !g.allyManager.buildSoldier) return;
+      let wrap = document.getElementById('dday-class-pv');
+      if (!wrap) {
+        wrap = document.createElement('div');
+        wrap.id = 'dday-class-pv';
+        wrap.className = 'nm-class-pv';
+        wrap.innerHTML = '<canvas width="300" height="330"></canvas><div class="nm-class-pv-cap"></div>';
+        box.parentNode.insertBefore(wrap, box.nextSibling);
+      }
+      const c = NM_CLASSES.find((k) => k.id === cls) || NM_CLASSES[0];
+      wrap.querySelector('.nm-class-pv-cap').innerHTML = `<b>${c.name}</b> · ${c.gear}`;
+      if (!this._pv) {
+        const cv = wrap.querySelector('canvas');
+        let renderer;
+        try { renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true }); } catch (e) { return; }
+        renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+        renderer.setSize(300, 330, false);
+        const scene = new THREE.Scene();
+        scene.add(new THREE.HemisphereLight(0xdfe6ee, 0x3a3326, 0.9));
+        const sun = new THREE.DirectionalLight(0xfff0d8, 1.1);
+        sun.position.set(2, 4, -3);
+        scene.add(sun);
+        const ground = new THREE.Mesh(new THREE.CircleGeometry(0.9, 32), new THREE.MeshStandardMaterial({ color: 0x3b3a2c, roughness: 1 }));
+        ground.rotation.x = -Math.PI / 2;
+        scene.add(ground);
+        const cam = new THREE.PerspectiveCamera(30, 300 / 330, 0.1, 50);
+        cam.position.set(0, 1.25, -4.3);
+        cam.lookAt(0, 1.0, 0);
+        const holder = new THREE.Group();
+        holder.rotation.y = 0.5;
+        scene.add(holder);
+        this._pv = { renderer, scene, cam, holder, cls: null };
+        const loop = () => {
+          const pv = this._pv;
+          if (!pv) return;
+          const brief = this.dom.brief;
+          if (!brief || brief.classList.contains('hidden')) { this._disposePreview(); return; }
+          pv.holder.rotation.y += 0.008;
+          pv.renderer.render(pv.scene, pv.cam);
+          pv.raf = requestAnimationFrame(loop);
+        };
+        this._pv.raf = requestAnimationFrame(loop);
+      }
+      const pv = this._pv;
+      if (pv.cls === cls) return;
+      pv.cls = cls;
+      while (pv.holder.children.length) pv.holder.remove(pv.holder.children[0]);
+      const b = g.allyManager.buildSoldier(2, cls);
+      b.iffTag.visible = false;
+      b.healCross.visible = false;
+      try {
+        const w = window.UrbanFPS.buildWeaponMesh(c.loadout[0]);
+        w.group.scale.setScalar(1.05);
+        if (w.muzzleFlash) w.muzzleFlash.visible = false;
+        b.weaponMount.add(w.group);
+      } catch (e) { /* 무시 */ }
+      pv.holder.add(b.group);
+    }
+
+    _disposePreview() {
+      const pv = this._pv;
+      if (!pv) return;
+      this._pv = null;
+      cancelAnimationFrame(pv.raf);
+      try { pv.renderer.dispose(); pv.renderer.forceContextLoss(); } catch (e) { /* 무시 */ }
+      const wrap = document.getElementById('dday-class-pv');
+      if (wrap) wrap.remove();
+    }
+
+    // 고른 병과의 무장 지급
+    _applyClass() {
+      const g = this.game;
+      const c = window.UrbanFPS.nmClass();
+      const W = g.weapons;
+      W.weapons = c.loadout.map((id) => W.instantiateWeapon(id));
+      W.currentIndex = 0;
+      W.isAds = false;
+      W.adsProgress = 0;
+      W.reloading = false;
+      W._attachCurrentMesh();
+      // 시작 물품: 모든 병과 수류탄 2 · 구급상자 2
+      g.fragCount = 2;
+      g.smokeCount = c.smoke;
+      if (g.bag) g.bag.medkits = 2;
+      // 병과별 복장 (내려다보면 보이는 몸 · 수류탄 던질 때 소매)
+      if (g._setSelfBody) g._setSelfBody(c.id);
+      g._updateWeaponUI();
+    }
+
     begin() {
       const g = this.game;
+      this._applyClass();
       if (this.dom.brief) this.dom.brief.classList.add('hidden');
       g.dom.hud.classList.remove('hidden');
       g.state = 'playing';
@@ -431,33 +559,15 @@ window.UrbanFPS = window.UrbanFPS || {};
         return;
       }
       if (!this.story) return;
-      if (!this.mgSaid) this.mgSaid = new Set();
+      // 전투 중 분대원 외침(MG42다 · 지금 뛰어 · 엎드려 등)은 하지 않음 — 목표 · 배너만
       if (type === 'spot') {
-        if (e === this.mg) {
-          if (this.chapter === 0 && !this.mgSpotted) {
-            this.mgSpotted = true;
-            this._urgent('중대장', 'MG42다! 왼쪽 벙커에서 해변을 쓸고 있다! 장애물 뒤로 붙어!', 4.0);
-            this._mgObjective();
-          }
-        } else if (!this.mgSaid.has(e)) {
-          this.mgSaid.add(e);
-          if (this.t - this.mgSpotT < 15) return;
-          this.mgSpotT = this.t;
-          if (e === this.bridgeMG) this._urgent('CHARLIE-3', '다리 건너편 벙커에 기관총! 다리 위는 사격장이다, 난간 뒤로 붙어서 가!', 4.0);
-          else if (this.chapter <= 2) this.radio([['DELTA-4', '방파제 따라 벙커마다 MG42다! 엄폐물에서 엄폐물로 뛰어!', 3.4]]);
-          else if (this.chapter === 3) this._urgent('BRAVO-2', '숲 속 기관총 진지! 나무 뒤로! 정면으로 가지 말고 옆으로 돌아!', 3.8);
-          else if (this.chapter === 4) this._urgent('ECHO-5', '골목 끝 모래주머니에 기관총! 건물 사이로 우회해!', 3.4);
-          else if (this.chapter >= 6 && this.chapter <= 8) this._urgent('ALPHA-1', '정문 옆 기관총 진지! 정문으로 곧장 가지 마, 울타리 개구멍으로 돌아!', 3.8);
-          else this._urgent('ALPHA-1', '안뜰에 기관총 둘! 정문 앞에 멈춰 서지 마!', 3.4);
+        if (e === this.mg && this.chapter === 0 && !this.mgSpotted) {
+          this.mgSpotted = true;
+          this._mgObjective();
         }
       } else if (type === 'reload' && this.t - this.mgReloadSaid > 12) {
         this.mgReloadSaid = this.t;
-        const who = ['ALPHA-1', 'CHARLIE-3', 'BRAVO-2'][Math.floor(Math.random() * 3)];
-        this._urgent(who, '기관총 탄띠 갈고 있다! 지금 뛰어!', 3.0);
         g._showBanner('MG42 재장전 중 — 전진하라!', 2.2);
-      } else if (type === 'ready' && this.t - this.mgReadySaid > 14) {
-        this.mgReadySaid = this.t;
-        this.radio([['DELTA-4', '다시 쏜다! 엎드려!', 2.0]]);
       }
     }
 
@@ -550,7 +660,6 @@ window.UrbanFPS = window.UrbanFPS || {};
       this._clearCharges();
       this.stage = 'trench';
       this._urgent('중대장', '출구 개방! 전원 돌파! 참호선이 몇 겹이다, 하나씩 정리해!', 3.6);
-      this.radio([['BRAVO-2', '참호다! 수류탄 던져 넣어!', 2.4]]);
       this.trenchGroup = this._spawn(0, 24, 10, { minD: 2, maxD: 24, hold: true, avoidDist: 16, roles: ['akm', 'akm', 'akm', 'rpg', 'akm', 'svd', 'akm', 'akm', 'rpg', 'akm'] });
       this._rally(0, 46, 'trench', 24);
       this._setObjective('참호의 독일군 소탕', { x: 0, y: 0, z: 30 });
@@ -1011,7 +1120,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         const d = Math.hypot(t.x - g.playerPos.x, t.z - g.playerPos.z);
         g.shake = Math.max(g.shake || 0, Math.max(0.1, 0.6 - d / 300));
         if (g.audio.playExplosion) g.audio.playExplosion(Math.max(60, d), muzzle);
-        if (!this.flags.artyFire) { this.flags.artyFire = true; this.radio([['DELTA-4', '또 쐈다! 저게 해변에 떨어지는 거예요!', 2.6]]); }
+        if (!this.flags.artyFire) this.flags.artyFire = true;
       }
       if (!this.artyCounter && alive.length <= 2) {
         this.artyCounter = true;
@@ -1019,7 +1128,6 @@ window.UrbanFPS = window.UrbanFPS || {};
         const grp = this._spawn(B.x, B.z - B.hd - 30, 6, { minD: 0, maxD: 16, avoidDist: 40, roles: ['akm', 'akm', 'rpg', 'akm', 'svd', 'akm'] });
         for (const e of grp) { e.hunting = true; e.leash = Infinity; }
         this._urgent('독일군 무전', 'Verstärkung zur Batterie! (포대에 증원 보내!)', 3.0);
-        this.radio([['BRAVO-2', '북쪽에서 증원이다! 포좌 모래주머니 뒤로!', 3.0]]);
       }
     }
 

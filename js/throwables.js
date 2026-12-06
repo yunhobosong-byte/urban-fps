@@ -29,8 +29,9 @@ window.UrbanFPS.ThrowableManager = class ThrowableManager {
     model.pin.parent.remove(model.pin);
     model.spoon.parent.remove(model.spoon);
     if (model.clip) model.clip.parent.remove(model.clip);
+    if (model.cap) model.cap.parent.remove(model.cap);
     const mesh = model.group;
-    mesh.scale.setScalar(1.25);
+    mesh.scale.setScalar(model.stick ? 1.1 : 1.25);
     mesh.position.copy(origin).addScaledVector(forwardDir, 0.6);
     mesh.rotation.set(Math.random() * 6, Math.random() * 6, 0);
     this.scene.add(mesh);
@@ -42,13 +43,17 @@ window.UrbanFPS.ThrowableManager = class ThrowableManager {
       type,
       mesh,
       vel,
-      spin: new THREE.Vector3(7 + Math.random() * 4, (Math.random() - 0.5) * 4, (Math.random() - 0.5) * 6),
+      stick: !!model.stick,
+      spin: model.stick
+        ? new THREE.Vector3(9 + Math.random() * 3, (Math.random() - 0.5) * 1.5, (Math.random() - 0.5) * 1.5) // 막대는 앞으로 빙글빙글
+        : new THREE.Vector3(7 + Math.random() * 4, (Math.random() - 0.5) * 4, (Math.random() - 0.5) * 6),
       fuse: opts.fuse != null ? opts.fuse : (type === 'frag' ? 2.4 : 1.5)
     });
   }
 
   // 손에서 놓는 순간 튕겨 나가는 안전손잡이(스푼)
   spawnSpoon(type, origin, forwardDir) {
+    if (window.UrbanFPS.isStickGrenade(type)) return; // 막대 수류탄은 스푼이 없음
     const model = window.UrbanFPS.buildGrenadeModel(type);
     const sp = model.spoon;
     sp.parent.remove(sp);
@@ -181,6 +186,20 @@ window.UrbanFPS.ThrowableManager = class ThrowableManager {
         p.vel.x *= 0.65;
         p.vel.z *= 0.65;
         if (p.spin) p.spin.multiplyScalar(0.6);
+        // 막대 수류탄은 바닥에서 옆으로 눕는다
+        if (p.stick && p.vel.lengthSq() < 4) {
+          p.spin.set(0, p.spin.y * 0.5, 0);
+          p.mesh.rotation.x = Math.PI / 2; p.mesh.rotation.z = 0;
+          p.mesh.position.y = floorY + 0.04;
+        }
+      }
+      // 타고 있는 시한 신관: 손잡이 끝에서 가는 연기
+      if (p.stick && Math.random() < dt * 14) {
+        const tail = new THREE.Vector3(0, -0.15, 0).applyQuaternion(p.mesh.quaternion).add(p.mesh.position);
+        const puff = new THREE.Mesh(new THREE.SphereGeometry(0.035, 6, 5), new THREE.MeshBasicMaterial({ color: 0xbdbab2, transparent: true, opacity: 0.35, depthWrite: false }));
+        puff.position.copy(tail);
+        this.scene.add(puff);
+        this.explosions.push({ mesh: puff, life: 0.9, maxLife: 0.9, smoke: true, wisp: true });
       }
 
       if (p.fuse <= 0) {
@@ -236,14 +255,14 @@ window.UrbanFPS.ThrowableManager = class ThrowableManager {
       if (ex.smoke) {
         ex.mesh.scale.setScalar(1 + t * 2.5);
         ex.mesh.position.y += dt * 1.2;
-        ex.mesh.material.opacity = Math.max(0, 0.55 * (1 - t));
+        ex.mesh.material.opacity = Math.max(0, (ex.wisp ? 0.35 : 0.55) * (1 - t));
       } else {
         ex.mesh.scale.setScalar(1 + t * 8);
         ex.mesh.material.opacity = Math.max(0, 0.9 * (1 - t));
       }
       if (ex.life <= 0) {
         this.scene.remove(ex.mesh);
-        if (ex.smoke) ex.mesh.material.dispose();
+        if (ex.smoke) { ex.mesh.material.dispose(); if (ex.wisp) ex.mesh.geometry.dispose(); }
         this.explosions.splice(i, 1);
       }
     }
@@ -294,7 +313,111 @@ window.UrbanFPS.ThrowableManager = class ThrowableManager {
     return m;
   }
 
+  // 나뭇결 텍스처 (막대 수류탄 손잡이)
+  function woodTex() {
+    if (texCache.wood) return texCache.wood;
+    const c = document.createElement('canvas');
+    c.width = 64; c.height = 256;
+    const x = c.getContext('2d');
+    x.fillStyle = '#7a4529'; x.fillRect(0, 0, 64, 256);
+    for (let i = 0; i < 26; i++) {
+      x.strokeStyle = `rgba(${Math.random() < 0.5 ? '60,28,14' : '150,90,55'},${0.18 + Math.random() * 0.22})`;
+      x.lineWidth = 1 + Math.random() * 2;
+      const x0 = Math.random() * 64;
+      x.beginPath(); x.moveTo(x0, 0);
+      for (let y = 0; y <= 256; y += 32) x.lineTo(x0 + Math.sin(y * 0.03 + i) * 3, y);
+      x.stroke();
+    }
+    for (let i = 0; i < 500; i++) { x.fillStyle = 'rgba(40,20,10,0.08)'; x.fillRect(Math.random() * 64, Math.random() * 256, 1, 3); }
+    const t = new THREE.CanvasTexture(c);
+    texCache.wood = t;
+    return t;
+  }
+  // 막대 수류탄 머리 (회녹색 깡통 + 흰 스텐실)
+  function stickHeadTex() {
+    if (texCache.stick) return texCache.stick;
+    const c = document.createElement('canvas');
+    c.width = 256; c.height = 128;
+    const x = c.getContext('2d');
+    x.fillStyle = '#4f5444'; x.fillRect(0, 0, 256, 128);
+    for (let i = 0; i < 1200; i++) { x.fillStyle = `rgba(${Math.random() < 0.5 ? '25,28,20' : '120,125,105'},0.08)`; x.fillRect(Math.random() * 256, Math.random() * 128, 2, 2); }
+    x.fillStyle = '#e9e6da'; x.textAlign = 'center';
+    x.font = 'bold 15px Arial';
+    x.fillText('VORGEBRAUCH', 96, 34);
+    x.fillText('SPRENGKAPSEL', 96, 54);
+    x.fillText('EINSETZEN', 96, 74);
+    x.font = 'bold 10px Arial';
+    x.fillText('Stg. 24', 96, 94);
+    const t = new THREE.CanvasTexture(c);
+    texCache.stick = t;
+    return t;
+  }
+
+  // 막대형 수류탄 (Stielhandgranate 24): 원점 = 손잡이 쥐는 곳, +Y = 머리 쪽.
+  // pin = 손잡이 끝에서 늘어진 당김 끈 + 사기 구슬, cap = 손잡이 끝 마개
+  function buildStickGrenade() {
+    const g = new THREE.Group();
+    const S = (c, r, m, map) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m, map: map || null });
+    const headMat = S(0x5a5f4c, 0.6, 0.35);
+    const metal = S(0x8c8f88, 0.4, 0.8);
+    const wood = S(0xffffff, 0.7, 0.02, woodTex());
+    // 머리: 지름 70mm · 높이 100mm 깡통
+    const head = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.1, 26, 1, true), S(0xffffff, 0.6, 0.3, stickHeadTex()));
+    head.position.y = 0.187; g.add(head);
+    const top = new THREE.Mesh(new THREE.CylinderGeometry(0.031, 0.035, 0.006, 26), headMat);
+    top.position.y = 0.24; g.add(top);
+    const lip = new THREE.Mesh(new THREE.TorusGeometry(0.035, 0.0018, 6, 26), headMat);
+    lip.rotation.x = Math.PI / 2; lip.position.y = 0.237; g.add(lip);
+    // 아래쪽: 머리 → 손잡이로 좁아지는 받침 + 금속 칼라
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.022, 0.012, 26), headMat);
+    base.position.y = 0.131; g.add(base);
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.0185, 0.0185, 0.022, 18), headMat);
+    collar.position.y = 0.114; g.add(collar);
+    const collarRing = new THREE.Mesh(new THREE.TorusGeometry(0.0188, 0.0016, 6, 18), headMat);
+    collarRing.rotation.x = Math.PI / 2; collarRing.position.y = 0.106; g.add(collarRing);
+    // 나무 손잡이 (아래로 갈수록 약간 굵어짐)
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.0145, 0.0168, 0.215, 16), wood);
+    handle.position.y = -0.003; g.add(handle);
+    // 손잡이 끝 금속 고리 (나사산)
+    const ferrule = new THREE.Mesh(new THREE.CylinderGeometry(0.0178, 0.0178, 0.02, 18), metal);
+    ferrule.position.y = -0.119; g.add(ferrule);
+    for (let i = 0; i < 3; i++) {
+      const th = new THREE.Mesh(new THREE.TorusGeometry(0.0179, 0.0009, 4, 18), metal);
+      th.rotation.x = Math.PI / 2; th.position.y = -0.124 + i * 0.004; g.add(th);
+    }
+    // 끝 마개 (오톨도톨한 나사 뚜껑)
+    const cap = new THREE.Group();
+    const capBody = new THREE.Mesh(new THREE.CylinderGeometry(0.0186, 0.0186, 0.014, 18), S(0x55584a, 0.5, 0.7));
+    cap.add(capBody);
+    for (let i = 0; i < 3; i++) {
+      const r = new THREE.Mesh(new THREE.TorusGeometry(0.0188, 0.0011, 4, 18), metal);
+      r.rotation.x = Math.PI / 2; r.position.y = -0.004 + i * 0.004; cap.add(r);
+    }
+    cap.position.y = -0.135;
+    g.add(cap);
+    // 당김 끈 + 사기 구슬 (마개를 열면 늘어짐)
+    const pin = new THREE.Group();
+    pin.position.set(0, -0.129, 0);
+    const cordMat = S(0xe8e2d0, 0.9, 0);
+    const cord1 = new THREE.Mesh(new THREE.CylinderGeometry(0.0011, 0.0011, 0.03, 5), cordMat);
+    cord1.position.set(0.004, -0.015, 0); cord1.rotation.z = -0.25; pin.add(cord1);
+    const cord2 = new THREE.Mesh(new THREE.CylinderGeometry(0.0011, 0.0011, 0.026, 5), cordMat);
+    cord2.position.set(0.004, -0.04, 0); cord2.rotation.z = 0.35; pin.add(cord2);
+    const bead = new THREE.Mesh(new THREE.SphereGeometry(0.0072, 12, 10), S(0xcfe3d6, 0.25, 0.05));
+    bead.position.set(-0.0005, -0.054, 0); pin.add(bead);
+    pin.visible = false; // 마개가 닫혀 있는 동안은 손잡이 안에 들어 있음
+    g.add(pin);
+    const spoon = new THREE.Group(); // 막대 수류탄엔 안전손잡이가 없음
+    g.add(spoon);
+    g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+    return { group: g, pin, spoon, clip: null, ring: bead, cap, topY: 0.24, stick: true };
+  }
+  window.UrbanFPS.buildStickGrenade = buildStickGrenade;
+  // 노르망디에서는 세열 수류탄이 모두 막대형
+  window.UrbanFPS.isStickGrenade = (type) => type === 'frag' && window.UrbanFPS.MAP_THEME === 'normandy';
+
   window.UrbanFPS.buildGrenadeModel = function (type) {
+    if (window.UrbanFPS.isStickGrenade(type)) return buildStickGrenade();
     const g = new THREE.Group();
     const S = (c, r, m, map) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m, map: map || null });
     const fuzeMat = S(0x6b6e58, 0.45, 0.6);
@@ -394,6 +517,8 @@ window.UrbanFPS.GrenadeThrowView = class GrenadeThrowView {
     this.active = false;
     const glove = new THREE.MeshStandardMaterial({ color: 0x2a2620, roughness: 0.85, metalness: 0.05 });
     const sleeve = new THREE.MeshStandardMaterial({ color: 0x5b5a45, roughness: 0.95, metalness: 0 });
+    this.gloveMat = glove;
+    this.sleeveMat = sleeve;
     const cyl = (r, l, mat) => new THREE.Mesh(new THREE.CylinderGeometry(r, r * 0.92, l, 7), mat);
 
     // 오른손: 수류탄을 손바닥에 쥐고 손가락으로 스푼을 눌러 잡음
@@ -452,6 +577,13 @@ window.UrbanFPS.GrenadeThrowView = class GrenadeThrowView {
     this.root.traverse((o) => { o.userData.fpOnly = true; });
   }
 
+  // 노르망디 병과 복장: 맨손 + M1941 상의 소매 (저격수는 길리슈트 삼베) / null = 기본 장갑 · 전투복
+  setOutfit(cls) {
+    if (!cls) { this.gloveMat.color.setHex(0x2a2620); this.sleeveMat.color.setHex(0x5b5a45); return; }
+    this.gloveMat.color.setHex(0xc29b7c);
+    this.sleeveMat.color.setHex(cls === 'sniper' ? 0x5d5a3a : 0x8a7d58);
+  }
+
   start(type, onRelease, onPin) {
     if (this.active) return false;
     this.type = type;
@@ -464,13 +596,20 @@ window.UrbanFPS.GrenadeThrowView = class GrenadeThrowView {
     this.model = window.UrbanFPS.buildGrenadeModel(type);
     this.model.group.traverse((o) => { o.userData.fpOnly = true; o.castShadow = false; });
     this.model.group.rotation.y = 0.25;
+    if (this.model.stick) {
+      // 막대 수류탄: 머리를 위·안쪽으로 세워 손잡이를 쥐고, 끝 마개는 이미 돌려 열어 구슬이 늘어진 상태
+      this.model.group.rotation.set(-0.3, 0.2, -0.85);
+      this.model.group.position.set(0.03, 0.0, -0.01);
+      this.model.cap.visible = false;
+      this.model.pin.visible = true;
+    }
     this.rh.add(this.model.group);
     // 고리 위치(오른손 기준) → 왼손 검지 끝이 여기에 오도록
     const ring = new THREE.Vector3();
     this.model.group.updateMatrix();
     this.model.pin.updateMatrix();
     ring.copy(this.model.ring.position).applyMatrix4(this.model.pin.matrix).applyMatrix4(this.model.group.matrix);
-    const R = [0.135, -0.13, -0.34];
+    const R = this.model.stick ? [0.16, -0.08, -0.42] : [0.135, -0.13, -0.34];
     const hook = [R[0] + ring.x - 0.074, R[1] + ring.y - 0.002, R[2] + ring.z + 0.006];
     // [t, x, y, z, rx, ry, rz]
     this.rk = [

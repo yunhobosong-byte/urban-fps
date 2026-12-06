@@ -6344,10 +6344,17 @@ window.UrbanFPS = window.UrbanFPS || {};
         labelText = '방탄판';
         labelColor = '#60a5fa';
       } else if (kind === 'grenade') {
-        const body = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.09, 0.09, 0.24, 10),
-          this._mat(subtype === 'frag' ? 0x3f5236 : 0x64748b, 0.6, 0.1)
-        );
+        // 실물형 모델 (M67 / M18 · 노르망디는 막대 수류탄)
+        const model = window.UrbanFPS.buildGrenadeModel(subtype === 'frag' ? 'frag' : 'smoke');
+        const body = model.group;
+        if (model.stick) {
+          body.scale.setScalar(1.5);
+          body.rotation.z = 1.25; // 비스듬히 눕힘
+          body.position.y = 0.02;
+        } else {
+          body.scale.setScalar(subtype === 'frag' ? 2.6 : 2.3);
+          body.rotation.z = 0.15;
+        }
         spinner.add(body);
         glowColor = subtype === 'frag' ? 0xf97316 : 0x94a3b8;
         labelText = subtype === 'frag' ? '수류탄' : '연막탄';

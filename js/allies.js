@@ -1,5 +1,27 @@
 window.UrbanFPS = window.UrbanFPS || {};
 
+// 둥근 모서리 머리 (0.25 × 0.27 × 0.25, 세로 모서리 반경 0.075) — 대각선 반경 0.15 로 철모 안에 들어감
+let _allyHeadGeo = null;
+function AllyHeadGeo() {
+  if (_allyHeadGeo) return _allyHeadGeo;
+  const w = 0.125, r = 0.075;
+  const sh = new THREE.Shape();
+  sh.moveTo(-w + r, -w);
+  sh.lineTo(w - r, -w); sh.quadraticCurveTo(w, -w, w, -w + r);
+  sh.lineTo(w, w - r); sh.quadraticCurveTo(w, w, w - r, w);
+  sh.lineTo(-w + r, w); sh.quadraticCurveTo(-w, w, -w, w - r);
+  sh.lineTo(-w, -w + r); sh.quadraticCurveTo(-w, -w, -w + r, -w);
+  const g = new THREE.ExtrudeGeometry(sh, { depth: 0.27, bevelEnabled: true, bevelThickness: 0.02, bevelSize: 0.012, bevelSegments: 2, curveSegments: 4 });
+  g.rotateX(-Math.PI / 2);
+  g.computeBoundingBox();
+  const c = new THREE.Vector3(); g.boundingBox.getCenter(c);
+  g.translate(-c.x, -c.y, -c.z);
+  g.scale(1 / (1 + 0.012 / w), 0.27 / 0.31, 1 / (1 + 0.012 / w));
+  g.computeVertexNormals();
+  _allyHeadGeo = g;
+  return g;
+}
+
 // =====================================================================
 // 4안 야간투시경 (GPNVG-18 형태) — 헬멧 전면 마운트에 장착
 //  반환: { group: 헬멧 마운트 위치에 붙일 그룹, pivot: 접이 회전축, eyepieces: 접안 렌즈(발광) }
@@ -168,7 +190,12 @@ window.UrbanFPS.AllyManager = class AllyManager {
       { name: 'ECHO-5', weapons: ['garand', 'm1911'] },
       { name: 'FOXTROT-6', weapons: ['thompson', 'm1911'] },
       { name: 'GOLF-7', weapons: ['m1903', 'm1911'] },
-      { name: 'HOTEL-8', weapons: ['bar', 'm1911'] }
+      { name: 'HOTEL-8', weapons: ['bar', 'm1911'] },
+      // 노르망디 증원: 12명 (상륙정 4척에 3명씩)
+      { name: 'INDIA-9', weapons: ['garand', 'm1911'] },
+      { name: 'JULIET-10', weapons: ['m1carbine', 'm1911'] },
+      { name: 'KILO-11', weapons: ['thompson', 'm1911'] },
+      { name: 'LIMA-12', weapons: ['bar', 'm1911'] }
     ] : [
       { name: 'ALPHA-1', weapons: ['m4a1', 'p320'] },
       { name: 'BRAVO-2', weapons: ['scar', 'glock19'] },
@@ -199,8 +226,8 @@ window.UrbanFPS.AllyManager = class AllyManager {
         team = idx % 4;
         const b = boats[team];
         const k = Math.floor(idx / 4);
-        x = b.x; // 배 가운데 줄에 앞뒤로 (옆벽에 걸리지 않게)
-        z = b.z + (k ? 3.2 : 0.4);
+        x = b.x + (k === 2 ? 0.7 : 0); // 배 가운데 줄에 앞뒤로 (옆벽에 걸리지 않게) · 세 번째는 가운데 옆
+        z = b.z + [0.4, 3.2, 1.8][k] ;
       } else {
         const o = offsets[idx % offsets.length];
         x = playerPos.x + o.x;
@@ -211,9 +238,9 @@ window.UrbanFPS.AllyManager = class AllyManager {
     });
   }
 
-  _spawnAlly(name, weaponIds, x, z, slotIdx) {
+  // 병사 몸체 (팀원 · 노르망디 플레이어 공용). cls: 노르망디 병과 (rifle/assault/auto/mg/sniper)
+  buildSoldier(slotIdx, cls = null) {
     const group = new THREE.Group();
-    group.position.set(x, this.map.getGroundHeightAt ? this.map.getGroundHeightAt(x, z, 0.6) : 0, z);
 
     // 미 특수부대 검은 전술 복장 (노르망디: 1944년 미군 국방색 군복 · M1 철모)
     const ww2 = window.UrbanFPS.MAP_THEME === 'normandy';
@@ -260,7 +287,8 @@ window.UrbanFPS.AllyManager = class AllyManager {
     group.add(pouch1, pouch2);
 
     // 머리
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.27, 0.25), skinMat);
+    // 머리: 세로 모서리를 둥글린 상자 (각진 모서리가 철모 옆으로 튀어나오지 않게)
+    const head = new THREE.Mesh(AllyHeadGeo(), skinMat);
     head.position.set(0, 1.59, 0);
     group.add(head);
 
@@ -273,7 +301,7 @@ window.UrbanFPS.AllyManager = class AllyManager {
 
     // 헬멧 (OPS-CORE 스타일) — 눈썹이 보이도록 약간 높게 / 노르망디: 둥근 M1 철모 + 챙
     const helmet = ww2
-      ? new THREE.Mesh(new THREE.SphereGeometry(0.168, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), helmetMat)
+      ? new THREE.Mesh(new THREE.SphereGeometry(0.172, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), helmetMat)
       : new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.15, 0.3), helmetMat);
     helmet.position.set(0, ww2 ? 1.66 : 1.735, 0);
     if (ww2) {
@@ -328,12 +356,23 @@ window.UrbanFPS.AllyManager = class AllyManager {
     leftArm.rotation.z = -0.3;
     group.add(rightArm, leftArm);
 
-    if (ww2) this._dressGI(group, { leftLeg, rightLeg, leftArm, rightArm, helmet, skinMat, slotIdx });
+    const parts = { leftLeg, rightLeg, leftArm, rightArm, helmet, head, skinMat, slotIdx, cls };
+    if (ww2) this._dressGI(group, parts);
+    if (ww2 && cls) this._dressClass(group, parts, cls);
 
     // 무기 마운트
     const weaponMount = new THREE.Group();
     weaponMount.position.set(0.16, 1.17, -0.28);
     group.add(weaponMount);
+
+    return { group, leftLeg, rightLeg, leftArm, rightArm, head, helmet, nvg, healCross, iffTag, weaponMount, faceGroup };
+  }
+
+  _spawnAlly(name, weaponIds, x, z, slotIdx) {
+    const ww2 = window.UrbanFPS.MAP_THEME === 'normandy';
+    const cls = ww2 ? ({ thompson: 'assault', bar: 'auto', m1903: 'sniper', mg42: 'mg' }[weaponIds[0]] || 'rifle') : null;
+    const { group, leftLeg, rightLeg, leftArm, rightArm, nvg, healCross, iffTag, weaponMount } = this.buildSoldier(slotIdx, cls);
+    group.position.set(x, this.map.getGroundHeightAt ? this.map.getGroundHeightAt(x, z, 0.6) : 0, z);
 
     // 쓰러진 표시 비콘
     const beacon = new THREE.Mesh(
@@ -441,13 +480,131 @@ window.UrbanFPS.AllyManager = class AllyManager {
     // 손 (팔 끝)
     for (const arm of [o.leftArm, o.rightArm]) add(arm, B(0.1, 0.1, 0.11), o.skinMat, 0, -0.28, 0);
     // 철모 그물 · 턱끈 (풀어서 늘어뜨림)
-    const net = add(group, new THREE.SphereGeometry(0.174, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), C.net, 0, 1.66, 0);
+    const net = add(group, new THREE.SphereGeometry(0.178, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), C.net, 0, 1.66, 0);
     net.scale.set(1, 0.86, 1.06);
     net.castShadow = false;
     for (const sx of [-1, 1]) add(group, B(0.012, 0.12, 0.018), C.webDark, sx * 0.16, 1.6, 0.02, 0, 0, sx * 0.15);
     // 분대원마다 조금씩 다르게: 수류탄을 멜빵에 · 탄약 띠(반도리어)
     if (o.slotIdx % 2 === 0) for (const sx of [-1, 1]) add(group, new THREE.SphereGeometry(0.035, 8, 6), C.metal, sx * 0.12, 1.24, -0.18);
     if (o.slotIdx % 3 === 1) add(group, B(0.06, 0.62, 0.02), C.webDark, 0.02, 1.15, -0.165, 0, 0, 0.62);
+  }
+
+  // 병과별 장구: 기관총 사수 = X자 탄띠 · 저격수 = 길리슈트 · 돌격병 = 탄창 주머니 · 자동소총수 = BAR 탄띠
+  _dressClass(group, o, cls) {
+    const M = this._clsMats || (this._clsMats = {
+      brass: new THREE.MeshStandardMaterial({ color: 0xb8913c, roughness: 0.35, metalness: 0.8 }),
+      link: new THREE.MeshStandardMaterial({ color: 0x3a3a34, roughness: 0.5, metalness: 0.7 }),
+      web: new THREE.MeshStandardMaterial({ color: 0x8e8560, roughness: 0.92 }),
+      webDark: new THREE.MeshStandardMaterial({ color: 0x6c6648, roughness: 0.92 }),
+      can: new THREE.MeshStandardMaterial({ color: 0x4d5236, roughness: 0.6, metalness: 0.4 }),
+      grenade: new THREE.MeshStandardMaterial({ color: 0x55574e, roughness: 0.5, metalness: 0.6 }),
+      burlap: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1 }),
+      hood: new THREE.MeshStandardMaterial({ color: 0x56553a, roughness: 1 })
+    });
+    const add = (parent, geo, mat, x, y, z, rx = 0, ry = 0, rz = 0) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      m.rotation.set(rx, ry, rz);
+      m.castShadow = true;
+      parent.add(m);
+      return m;
+    };
+    const B = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+    if (cls === 'mg') {
+      // 어깨에서 반대편 허리로 X자로 두른 MG42 탄띠 (앞 · 뒤), 탄띠마다 황동 탄 줄
+      const round = new THREE.CylinderGeometry(0.0085, 0.0085, 0.07, 6);
+      for (const side of [-1, 1]) {
+        for (const zf of [-1, 1]) {
+          const a = side * 0.66;
+          const cx = 0, cy = 1.16, cz = zf * 0.175;
+          add(group, B(0.03, 0.78, 0.022), M.link, cx, cy, cz, 0, 0, a);
+          if (zf > 0) continue; // 등 쪽은 링크만
+          // 탄: 띠를 따라 촘촘히, 띠에 수직
+          for (let k = -8; k <= 8; k++) {
+            const t = k * 0.044;
+            const px = cx - Math.sin(a) * t, py = cy + Math.cos(a) * t;
+            add(group, round, M.brass, px, py, cz - 0.016, 0, 0, a + Math.PI / 2);
+          }
+        }
+      }
+      // 허리의 탄약통 + 예비 총열 통
+      add(group, B(0.1, 0.17, 0.2), M.can, -0.3, 0.78, 0.02);
+      add(group, new THREE.CylinderGeometry(0.035, 0.035, 0.5, 10), M.webDark, 0.08, 1.15, 0.33, 0, 0, 0.5);
+    } else if (cls === 'sniper') {
+      // 길리슈트: 삼베 · 끈 조각이 온몸에 덥수룩하게 (InstancedMesh 로 가볍게)
+      const pal = [0x5d5a3a, 0x6b6440, 0x4a4a2c, 0x7a6a46, 0x3f4a2a, 0x847753, 0x2f3a22].map((h) => new THREE.Color(h));
+      const tuftGeo = new THREE.BoxGeometry(0.03, 1, 0.008);
+      tuftGeo.translate(0, -0.5, 0); // 위쪽 끝을 기준으로 늘어짐
+      const tufts = (parent, n, place) => {
+        const im = new THREE.InstancedMesh(tuftGeo, M.burlap, n);
+        const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), pos = new THREE.Vector3(), sc = new THREE.Vector3();
+        for (let i = 0; i < n; i++) {
+          const p = place(i);
+          pos.set(p[0], p[1], p[2]);
+          e.set(p[3], p[4], p[5]);
+          q.setFromEuler(e);
+          sc.set(0.7 + Math.random() * 0.9, p[6], 1);
+          m4.compose(pos, q, sc);
+          im.setMatrixAt(i, m4);
+          im.setColorAt(i, pal[Math.floor(Math.random() * pal.length)]);
+        }
+        im.castShadow = true;
+        parent.add(im);
+        return im;
+      };
+      const R = () => (Math.random() - 0.5);
+      // 몸통: 타원 둘레에 여러 층
+      tufts(group, 150, () => {
+        const a = Math.random() * Math.PI * 2;
+        const y = 0.8 + Math.random() * 0.72;
+        const rx = 0.27 + Math.random() * 0.04, rz = 0.18 + Math.random() * 0.04;
+        const x = Math.cos(a) * rx, z = Math.sin(a) * rz;
+        return [x, y, z, Math.sin(a) * 0.35 + R() * 0.5, -a + Math.PI / 2, -Math.cos(a) * 0.35 + R() * 0.5, 0.14 + Math.random() * 0.16];
+      });
+      // 두건: 철모를 덮는 삼베 + 머리 둘레로 늘어진 술 (얼굴 앞은 비움)
+      const hood = add(group, new THREE.SphereGeometry(0.19, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), M.hood, 0, 1.655, 0.005);
+      hood.scale.set(1, 0.9, 1.08);
+      const hoodTufts = tufts(group, 90, () => {
+        let a = Math.random() * Math.PI * 2;
+        // 앞쪽(-z, a≈-π/2) ±50° 는 얼굴이라 짧게
+        const front = Math.abs(((a + Math.PI / 2 + Math.PI * 3) % (Math.PI * 2)) - Math.PI) < 0.9;
+        const el = Math.random() * 0.9;
+        const r = 0.19 * Math.cos(el) + 0.005;
+        const y = 1.66 + 0.17 * Math.sin(el);
+        return [Math.cos(a) * r, y, Math.sin(a) * r * 1.08, Math.sin(a) * 0.5 + R() * 0.4, -a + Math.PI / 2, -Math.cos(a) * 0.5 + R() * 0.4, front ? 0.04 + Math.random() * 0.04 : 0.1 + Math.random() * 0.16];
+      });
+      hoodTufts.userData.headGear = true;
+      // 팔 · 다리 (함께 움직이도록 자식으로)
+      for (const arm of [o.leftArm, o.rightArm]) {
+        tufts(arm, 40, () => {
+          const a = Math.random() * Math.PI * 2;
+          return [Math.cos(a) * 0.08, -0.2 + Math.random() * 0.42, Math.sin(a) * 0.085, R() * 0.6, -a + Math.PI / 2, R() * 0.6, 0.08 + Math.random() * 0.1];
+        });
+      }
+      for (const leg of [o.leftLeg, o.rightLeg]) {
+        tufts(leg, 45, () => {
+          const a = Math.random() * Math.PI * 2;
+          return [Math.cos(a) * 0.11, -0.05 + Math.random() * 0.42, Math.sin(a) * 0.115, R() * 0.4, -a + Math.PI / 2, R() * 0.4, 0.1 + Math.random() * 0.14];
+        });
+      }
+    } else if (cls === 'assault') {
+      // 톰슨 30발 탄창 주머니 (허리 앞 양쪽) + 멜빵에 수류탄 4개
+      for (const sx of [-1, 1]) {
+        add(group, B(0.15, 0.17, 0.05), M.webDark, sx * 0.15, 0.86, -0.2);
+        for (let k = 0; k < 3; k++) add(group, B(0.045, 0.012, 0.052), M.web, sx * 0.15 - 0.05 + k * 0.05, 0.945, -0.2);
+        for (const dy of [1.32, 1.2]) add(group, new THREE.SphereGeometry(0.036, 8, 6), M.grenade, sx * 0.12, dy, -0.19);
+      }
+    } else if (cls === 'auto') {
+      // BAR 탄띠: 큰 탄창 주머니 6칸 (20발 탄창 2개씩)
+      for (let k = 0; k < 3; k++) for (const sx of [-1, 1]) {
+        add(group, B(0.085, 0.13, 0.055), M.webDark, sx * (0.06 + k * 0.09), 0.87, -0.2);
+        add(group, B(0.085, 0.03, 0.058), M.web, sx * (0.06 + k * 0.09), 0.925, -0.2);
+      }
+    } else {
+      // 소총수: 어깨에 M1 클립 탄띠 (반도리어)
+      add(group, B(0.06, 0.62, 0.02), M.webDark, 0.02, 1.15, -0.175, 0, 0, -0.62);
+      for (let k = -2; k <= 2; k++) add(group, B(0.055, 0.06, 0.03), M.web, 0.02 + Math.sin(0.62) * k * 0.1, 1.15 + Math.cos(0.62) * k * 0.1, -0.185, 0, 0, -0.62);
+    }
   }
 
   _equipAllyWeapon(ally, weaponId) {

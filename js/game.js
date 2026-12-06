@@ -817,6 +817,8 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.chatOpen = false;
       document.getElementById('chat-box').classList.toggle('hidden', !this.net.inGame);
       this.diff = DIFFICULTIES[this.difficulty] || DIFFICULTIES.normal;
+      // 노르망디: 적 피해 3/4 · 명중률 70% (모든 난이도 공통)
+      if (window.UrbanFPS.MAP_THEME === 'normandy' && !isRange) this.diff = { ...this.diff, dmg: this.diff.dmg * 0.75, acc: this.diff.acc * 0.7 };
       this.enemyManager.setDifficulty(this.diff);
       this.enemyManager.setMode(this.mode);
       if (this.rallyMarker) { this.scene.remove(this.rallyMarker); this.rallyMarker = null; }
@@ -899,6 +901,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.velocityY = 0;
       this.isGrounded = true;
       this.stance = 'stand';
+      this._setSelfBody(null); // 노르망디는 병과를 고른 뒤(dday._applyClass) 다시 입힘
       this.leanValue = 0;
       this.yaw = 0;
       this.pitch = 0;
@@ -906,7 +909,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.recoilOffsetYaw = 0;
 
       // 모드별 시작 무장
-      const loadoutIds = window.UrbanFPS.MAP_THEME === 'normandy' ? MODES.normandy.loadout : M.loadout;
+      const loadoutIds = window.UrbanFPS.MAP_THEME === 'normandy' ? (window.UrbanFPS.nmClass ? window.UrbanFPS.nmClass().loadout : MODES.normandy.loadout) : M.loadout;
       this.weapons.weapons = loadoutIds.map((id) => this.weapons.instantiateWeapon(id));
       this.weapons.currentIndex = 0;
       this.weapons.isAds = false;
@@ -1411,6 +1414,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         const skip = new Set(((this.dday && this.dday.atmo && this.dday.atmo.objs) || []));
         for (const e of this.enemyManager.enemies) skip.add(e.group);
         for (const a of this.allyManager.allies) skip.add(a.group);
+        if (this.selfBody) skip.add(this.selfBody.group);
         for (const o of scene.children) {
           if (o.visible && (skip.has(o) || o.isPoints || o.isLineSegments || o.position.y > 60)) { o.visible = false; hidden.push(o); }
         }
@@ -2545,6 +2549,43 @@ window.UrbanFPS = window.UrbanFPS || {};
       }
     }
 
+    // ---------------- 노르망디 플레이어 몸 (내려다보면 보이는 병과별 복장) ----------------
+    _setSelfBody(cls) {
+      if (this.selfBody) { this.scene.remove(this.selfBody.group); this.selfBody = null; }
+      if (this.grenadeView) this.grenadeView.setOutfit(cls);
+      if (!cls || !this.allyManager.buildSoldier) return;
+      const b = this.allyManager.buildSoldier(1, cls);
+      // 카메라 안쪽에 걸리는 머리 · 철모 · 두건 · 표식과 팔(총은 따로 그려짐)은 숨김
+      for (const c of b.group.children) if (c.position.y > 1.43 || c.userData.headGear) c.visible = false;
+      b.leftArm.visible = false;
+      b.rightArm.visible = false;
+      b.group.traverse((o) => { o.userData.selfBody = true; });
+      this.scene.add(b.group);
+      this.selfBody = b;
+      this._bodyPhase = 0;
+      this._bodyLast = this.playerPos.clone();
+    }
+
+    _updateSelfBody(dt) {
+      const b = this.selfBody;
+      if (!b) return;
+      const show = this.stance === 'stand' && this.eyeCur > 1.5 && !this.mountedM2 && !this.playerDowned;
+      b.group.visible = show;
+      if (!show) { this._bodyLast.copy(this.playerPos); return; }
+      // 카메라보다 조금 뒤에 세워 내려다볼 때 가슴 · 탄띠 · 다리가 보이게
+      const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
+      b.group.position.set(this.playerPos.x + sy * 0.17, this.playerPos.y - this.eyeCur, this.playerPos.z + cy * 0.17);
+      b.group.rotation.y = this.yaw;
+      const moved = Math.hypot(this.playerPos.x - this._bodyLast.x, this.playerPos.z - this._bodyLast.z);
+      this._bodyLast.copy(this.playerPos);
+      const spd = dt > 0 ? moved / dt : 0;
+      if (spd > 0.4) this._bodyPhase += dt * Math.min(12, 3 + spd * 1.6);
+      const amp = spd > 0.4 ? Math.min(0.55, 0.2 + spd * 0.06) : 0;
+      const sw = Math.sin(this._bodyPhase) * amp;
+      b.leftLeg.rotation.x += (sw - b.leftLeg.rotation.x) * Math.min(1, dt * 12);
+      b.rightLeg.rotation.x += (-sw - b.rightLeg.rotation.x) * Math.min(1, dt * 12);
+    }
+
     // ---------------- 수류탄/연막탄 투척 ----------------
     // 꺼내기 → 왼손으로 안전핀 뽑기(핀 소리) → 뒤로 젖혔다가 던짐(스푼 튕기는 소리)
     _startGrenadeThrow(type) {
@@ -2559,10 +2600,14 @@ window.UrbanFPS = window.UrbanFPS || {};
         const right = new THREE.Vector3(-dir.z, 0, dir.x).normalize();
         const origin = this.camera.position.clone().addScaledVector(right, 0.12);
         this.throwables.throwGrenade(type, origin, dir);
-        this.throwables.spawnSpoon(type, this.camera.position, dir);
-        this.audio.playSpoonRelease && this.audio.playSpoonRelease();
+        const stick = window.UrbanFPS.isStickGrenade(type);
+        if (!stick) {
+          this.throwables.spawnSpoon(type, this.camera.position, dir);
+          this.audio.playSpoonRelease && this.audio.playSpoonRelease();
+        }
       }, () => {
-        this.audio.playPinPull && this.audio.playPinPull();
+        if (window.UrbanFPS.isStickGrenade(type)) this.audio.playCordPull && this.audio.playCordPull();
+        else this.audio.playPinPull && this.audio.playPinPull();
       });
     }
 
@@ -3488,17 +3533,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         return;
       }
 
-      // Check V key ally weapon exchange
-      const nearAliveAlly = this.allyManager.findNearestAliveAlly(this.playerPos, 3.4);
-      if (nearAliveAlly && this.justPressedAllySwap) {
-        const myWpn = this.weapons.getCurrentWeapon();
-        const allyOldId = this.allyManager.swapWeaponWithAlly(nearAliveAlly, myWpn.id);
-        this.weapons.equipIntoSlot(this.weapons.currentIndex, allyOldId);
-        this._updateWeaponUI();
-        const allyCfg = WEAPON_CATALOG[allyOldId];
-        this._addKillfeed(`[무기교환] ${nearAliveAlly.name}와 ${myWpn.shortName} ↔ ${allyCfg.shortName} 교환`, 'ally');
-        this.justPressedAllySwap = false;
-      }
+      // 팀원과 무기 교환(V) 기능은 제거됨
       this.justPressedAllySwap = false;
 
       // Priority F interactions:
@@ -3643,9 +3678,9 @@ window.UrbanFPS = window.UrbanFPS || {};
           this.dom.interactPrompt.classList.remove('hidden');
           this.dom.interactKey.textContent = 'F';
           if (this.bag.medkits <= 0) {
-            this.dom.interactText.textContent = `${injuredAlly.name} 부상 (HP ${Math.ceil(injuredAlly.hp)}) — 구급상자가 없어 치료 불가 · [V] 무기교환`;
+            this.dom.interactText.textContent = `${injuredAlly.name} 부상 (HP ${Math.ceil(injuredAlly.hp)}) — 구급상자가 없어 치료 불가`;
           } else {
-            this.dom.interactText.textContent = `${injuredAlly.name} 치료 ([F] 길게 · 구급상자 1개 · HP ${Math.ceil(injuredAlly.hp)} → ${Math.min(injuredAlly.maxHp, Math.ceil(injuredAlly.hp + 50))}) · [V] 무기교환`;
+            this.dom.interactText.textContent = `${injuredAlly.name} 치료 ([F] 길게 · 구급상자 1개 · HP ${Math.ceil(injuredAlly.hp)} → ${Math.min(injuredAlly.maxHp, Math.ceil(injuredAlly.hp + 50))})`;
             if (this.keys['KeyF']) {
               if (this.healTarget !== injuredAlly) { this.healTarget = injuredAlly; this.healProgress = 0; }
               this.healProgress += dt;
@@ -3665,11 +3700,6 @@ window.UrbanFPS = window.UrbanFPS || {};
               this.healProgress = Math.max(0, this.healProgress - dt * 2);
             }
           }
-        } else if (nearAliveAlly) {
-          this.dom.interactPrompt.classList.remove('hidden');
-          this.dom.interactKey.textContent = 'V';
-          const allyCfg = WEAPON_CATALOG[nearAliveAlly.weaponIds[this.allyManager.swapIndexFor(nearAliveAlly, this.weapons.getCurrentWeapon().id)]];
-          this.dom.interactText.textContent = `${nearAliveAlly.name} (${allyCfg.shortName})와 무기 교환`;
         } else {
           this.dom.interactPrompt.classList.add('hidden');
         }
@@ -3780,7 +3810,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         return;
       }
       const t0 = document.querySelector('.squad-title');
-      const sqTitle = (window.UrbanFPS.MAP_THEME === 'normandy' ? 'US ARMY 1944 SQUAD' : 'US SF SQUAD') + ` (${this.allyManager.allies.length}) // [V] 무기교환`;
+      const sqTitle = (window.UrbanFPS.MAP_THEME === 'normandy' ? 'US ARMY 1944 SQUAD' : 'US SF SQUAD') + ` (${this.allyManager.allies.length})`;
       if (t0 && t0.textContent !== sqTitle) t0.textContent = sqTitle;
       this.dom.squadList.innerHTML = this.allyManager.allies.map((a) => {
         const wCfg = WEAPON_CATALOG[a.weaponId] || WEAPON_CATALOG.m4a1;
@@ -4362,6 +4392,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         if (this.melee.active && (this.playerDowned || this.mountedM2 || this.builder.active)) { this.melee.exit(); this._updateWeaponUI(); }
         this.melee.update(dt);
         this._updateGrenadeThrow(dt);
+        this._updateSelfBody(dt);
         if (this.mode !== 'range' && this.mode !== 'story' && !(this.dday.active && this.dday.story)) this._updateDayNightCycle(dt);
         if (this.mode === 'story') this.campaign.update(dt);
         else if (this.dday.active) this.dday.update(dt);

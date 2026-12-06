@@ -996,6 +996,48 @@ window.UrbanFPS.AudioEngine = class AudioEngine {
     });
   }
 
+  // 막대 수류탄 당김 끈: 마찰 점화기가 긁히는 '치익' + 시한 신관이 타는 쉬익
+  playCordPull() {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime + 0.01;
+    const out = ctx.createGain();
+    out.gain.value = 0.7;
+    out.connect(this.masterGain);
+    // 끈이 손잡이에서 빠져나오는 가벼운 스침
+    const n0 = this._noise();
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'bandpass'; lp.frequency.value = 900; lp.Q.value = 1.5;
+    const g0 = ctx.createGain();
+    g0.gain.setValueAtTime(0.0001, now);
+    g0.gain.exponentialRampToValueAtTime(0.25, now + 0.03);
+    g0.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+    n0.connect(lp); lp.connect(g0); g0.connect(out);
+    n0.start(now); n0.stop(now + 0.12);
+    // 마찰 점화: 거친 긁힘
+    const n1 = this._noise();
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass'; bp.Q.value = 3;
+    bp.frequency.setValueAtTime(2200, now + 0.07);
+    bp.frequency.exponentialRampToValueAtTime(4200, now + 0.17);
+    const g1 = ctx.createGain();
+    g1.gain.setValueAtTime(0.0001, now + 0.07);
+    g1.gain.exponentialRampToValueAtTime(0.55, now + 0.09);
+    g1.gain.exponentialRampToValueAtTime(0.002, now + 0.2);
+    n1.connect(bp); bp.connect(g1); g1.connect(out);
+    n1.start(now + 0.07); n1.stop(now + 0.22);
+    // 신관 타는 쉬익 (점점 줄어듦)
+    const n2 = this._noise();
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass'; hp.frequency.value = 5000;
+    const g2 = ctx.createGain();
+    g2.gain.setValueAtTime(0.0001, now + 0.15);
+    g2.gain.exponentialRampToValueAtTime(0.12, now + 0.22);
+    g2.gain.exponentialRampToValueAtTime(0.001, now + 0.9);
+    n2.connect(hp); hp.connect(g2); g2.connect(out);
+    n2.start(now + 0.15); n2.stop(now + 0.95);
+  }
+
   // 손을 놓는 순간 스프링에 튕겨 나가는 스푼 '핑' + 공이 때리는 딱
   playSpoonRelease() {
     if (!this.ctx) return;

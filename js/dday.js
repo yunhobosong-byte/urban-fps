@@ -56,9 +56,10 @@ window.UrbanFPS = window.UrbanFPS || {};
   const NM_CLASSES = [
     { id: 'rifle', gear: 'M1941 야전 상의 · 클립 탄띠', name: '소총수', en: 'RIFLEMAN', loadout: ['garand', 'thompson', 'm1911'], desc: 'M1 개런드 + 톰슨 기관단총. 어느 거리에서나 무난한 기본 병과.', frag: 2, smoke: 2 },
     { id: 'assault', gear: '톰슨 탄창 주머니 · 수류탄 4개 멜빵', name: '돌격병', en: 'ASSAULT', loadout: ['thompson', 'm1carbine', 'm1911'], desc: '톰슨 + M1 카빈. 참호 · 마을 근접전용.', frag: 2, smoke: 2 },
-    { id: 'auto', gear: 'BAR 탄띠 (20발 탄창 6칸)', name: '자동소총수', en: 'AUTOMATIC RIFLE', loadout: ['bar', 'm1carbine', 'm1911'], desc: 'BAR 자동소총(양각대). 분대 화력 지원 · 엎드려 쏘면 안정적.', frag: 2, smoke: 2 },
-    { id: 'mg', gear: 'MG42 탄띠를 X자로 두름 · 탄약통', name: '기관총 사수', en: 'MACHINE GUNNER', loadout: ['mg42', 'm1carbine', 'm1911'], desc: '노획한 MG42 기관총. 엄청난 연사력으로 제압 · 재장전이 길다.', frag: 2, smoke: 3 },
-    { id: 'sniper', gear: '삼베 길리슈트 · 두건', name: '저격수', en: 'SNIPER', loadout: ['m1903', 'm1carbine', 'm1911'], desc: 'M1903A4 저격소총(2.5배 조준경) + 카빈. 벙커 사수 · 기관총좌 원거리 제거.', frag: 2, smoke: 3 }
+    { id: 'auto', gear: 'StG44 탄창 주머니 (30발 6칸)', name: '자동소총수', en: 'AUTOMATIC RIFLE', loadout: ['stg44', 'm1carbine', 'm1911'], desc: '노획한 StG44 돌격소총. 연사 · 중거리 모두 무난한 화력 병과.', frag: 2, smoke: 2 },
+    { id: 'mg', gear: '탄띠를 X자로 두름 · 탄약통', name: '기관총 사수', en: 'MACHINE GUNNER', loadout: ['bar', 'm1carbine', 'm1911'], desc: 'BAR 자동소총(양각대)으로 분대 화력 지원. MG42는 전장에서 주워 쓸 수 있다.', frag: 2, smoke: 3 },
+    { id: 'sniper', gear: '삼베 길리슈트 · 두건 · 쌍안경', name: '저격수', en: 'SNIPER', loadout: ['m1903', 'm1carbine', 'm1911'], desc: 'M1903A4 저격소총(2.5배 조준경) + 카빈. [4] 쌍안경으로 적을 찾아 표시, [5] 망치. 벙커 사수 · 기관총좌 원거리 제거.', frag: 2, smoke: 3 },
+    { id: 'flame', gear: 'M2-2 연료통 2개 + 질소통 · 방독면 · 방염 장갑', name: '화염방사병', en: 'FLAMETHROWER', loadout: ['m2flame', 'm1carbine', 'm1911'], desc: 'M2-2 화염방사기(약 20m). 벙커 · 참호 · 건물 안의 적을 불태우고, 불붙은 적은 계속 피해를 입는다. 연료는 보급되지 않으니 아껴 쓸 것.', frag: 2, smoke: 2 }
   ];
   window.UrbanFPS.NM_CLASSES = NM_CLASSES;
   window.UrbanFPS.nmClassId = (() => { try { return localStorage.getItem('urbanops-nmclass') || 'rifle'; } catch (e) { return 'rifle'; } })();
@@ -197,12 +198,14 @@ window.UrbanFPS = window.UrbanFPS || {};
       const b = g.allyManager.buildSoldier(2, cls);
       b.iffTag.visible = false;
       b.healCross.visible = false;
+      const prevCamo = window.UrbanFPS.sniperCamo;
+      window.UrbanFPS.sniperCamo = cls === 'sniper';
       try {
         const w = window.UrbanFPS.buildWeaponMesh(c.loadout[0]);
-        w.group.scale.setScalar(1.05);
-        if (w.muzzleFlash) w.muzzleFlash.visible = false;
-        b.weaponMount.add(w.group);
+        w.group.traverse((o) => { if (o.userData.fpOnly) o.visible = false; });
+        g.allyManager.holdWeapon(b, w, c.loadout[0]);
       } catch (e) { /* 무시 */ }
+      window.UrbanFPS.sniperCamo = prevCamo;
       pv.holder.add(b.group);
     }
 
@@ -221,6 +224,8 @@ window.UrbanFPS = window.UrbanFPS || {};
       const g = this.game;
       const c = window.UrbanFPS.nmClass();
       const W = g.weapons;
+      // 저격수: 저격총(기본 · 주운 것 모두)에 위장 도색 + 천 감기
+      window.UrbanFPS.sniperCamo = c.id === 'sniper';
       W.weapons = c.loadout.map((id) => W.instantiateWeapon(id));
       W.currentIndex = 0;
       W.isAds = false;
@@ -243,17 +248,20 @@ window.UrbanFPS = window.UrbanFPS || {};
       g.dom.hud.classList.remove('hidden');
       g.state = 'playing';
       g.lastTime = performance.now();
-      this.start(false);
+      // 온라인: 방장이 스토리를 진행하고, 참가자는 방장의 진행을 그대로 따라감
+      const n = g.net;
+      this.start(false, !!(n && n.inGame && !n.isHost));
       g.renderer.domElement.requestPointerLock();
     }
 
     // 온라인 협동: 연출 없이 램프 · 출구가 열린 채 시작 (웨이브 규칙)
-    start(online = false) {
+    start(online = false, mirror = false) {
       const g = this.game;
       this.cleanup();
       this.ensureAtmosphere();
       this.active = true;
       this.story = !online;
+      this.mirror = !!mirror;
       this.t = 0;
       this.flags = {};
       this.objText = '';
@@ -322,6 +330,15 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.chatter = null;
       this._rallyKey = null;
       this._forestAlive = null;
+      this.mirror = false;
+      this._netCharges = {};
+      this.netIt = [];
+      this._barOpen = false;
+      this._gateOpen = false;
+      this._rampV = null;
+      this._rampSent = 0;
+      this._mirrorGuns = true;
+      this._stT = 0;
       if (g.allyManager && g.allyManager.rallyPoint) g.allyManager.setRallyPoint(null);
       if (g.enemyManager) { g.enemyManager.mgHold = false; g.enemyManager.onMG = null; }
       const campaignOn = g.campaign && g.campaign.active;
@@ -340,12 +357,14 @@ window.UrbanFPS = window.UrbanFPS || {};
 
     // 포탄 · 폭약 폭발 (y 는 지면 기준 높이)
     _burst(p, water, listener) {
+      this._emit({ e: 'burst', p: [p.x, p.y, p.z], w: !!water });
       p.y += this._ty(p.x, p.z);
       this.game.enemyManager.shellBurst(p, water, listener);
     }
 
     _fire(opts) {
       const g = this.game;
+      this._emit({ e: 'fire', o: opts });
       if (!g.vfx) return;
       opts = { ...opts, y: (opts.y || 0) + this._ty(opts.x, opts.z) };
       try { this.fires.push(g.vfx._addFire(opts)); } catch (e) { /* vfx 미지원 */ }
@@ -358,6 +377,7 @@ window.UrbanFPS = window.UrbanFPS || {};
     }
 
     radio(lines) {
+      if (this.game.net && this.game.net.inGame) return; // 온라인: 팀원 · 무전 자막 없음
       for (const l of lines) this.radioQueue.push({ who: l[0], text: l[1], dur: l[2] || Math.max(3.0, l[1].length * 0.08) });
     }
 
@@ -373,8 +393,178 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.objTarget = target || null;
     }
 
+    // ---------------------------------------------------------------
+    // 온라인 협동: 방장이 스토리를 진행하고 참가자는 같은 장면을 재현 (mirror)
+    // ---------------------------------------------------------------
+    _isHostOnline() {
+      const n = this.game.net;
+      return !!(n && n.inGame && n.isHost && this.active && this.story && !this.mirror);
+    }
+
+    _emit(ev) {
+      if (this._replaying || !this._isHostOnline()) return;
+      this.game.net.broadcast({ t: 'dd', ...ev });
+    }
+
+    _anyPlayers() {
+      const out = [this.game.playerPos];
+      const n = this.game.net;
+      if (n && n.inGame) for (const pr of n.proxies()) if (pr.group && !pr.downed) out.push(pr.group.position);
+      return out;
+    }
+
+    // 지금 [F] 로 할 수 있는 일 목록 (id 는 방장 · 참가자 공통)
+    _interactables() {
+      const g = this.game;
+      const list = [];
+      const w = g.map.nmBarricade;
+      if (this.stage === 'toWire' && w) {
+        list.push({ id: 'wire', x: w.x, z: w.z + 1.4, r: 3.2, text: '방갈로르 폭약 밀어 넣기', hold: 3, done: () => {
+          this.stage = 'fuse';
+          const pipe = this._add(new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 6, 8).rotateZ(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x4b4f3a, roughness: 0.7 })));
+          pipe.position.set(w.x, 0.25 + this._ty(w.x, w.z), w.z + 0.2);
+          this.charges.push({ mesh: this._chargeMesh(w.x + 3.1, 0.3, w.z + 0.6), t: 5, onBoom: () => this._bangaloreBlow() });
+          this._urgent('CHARLIE-3', '점화했다! 물러서! 5초!', 2.4);
+          this._setObjective('방갈로르 폭약 점화 — 물러서라!', null);
+        } });
+      } else if (this.stage === 'guns') {
+        (this.batteries || []).forEach((b, i) => { if (!b.planted) list.push({ id: 'bat' + i, x: b.plant.x, z: b.plant.z, r: 3.0, text: '해안포 포미에 폭약 설치', hold: 4, done: () => this._plantBattery(b) }); });
+      } else if (this.stage === 'bridge') {
+        (this.bridgeCharges || []).forEach((c, i) => { if (!c.defused) list.push({ id: 'brg' + i, x: c.x, z: c.z, r: 2.6, text: '다리 폭약 해체', hold: 3, done: () => this._defuse(c) }); });
+      } else if (this.stage === 'toGate') {
+        const C = g.map.nmChateau;
+        if (C) list.push({ id: 'gate', x: C.gate.x, z: C.gate.z + 1.6, r: 3.2, text: '정문에 폭약 설치', hold: 3, done: () => {
+          this.stage = 'gateFuse';
+          this.charges.push({ mesh: this._chargeMesh(C.gate.x + 0.8, 1.0, C.gate.z + 0.45), t: 5, onBoom: () => { this._clearCharges(); this._gateBlow(); } });
+          this._urgent('CHARLIE-3', '정문 폭약 설치! 5초! 벽 뒤로!', 2.4);
+          this._setObjective('정문 폭약 점화 — 물러서라!', null);
+        } });
+      } else if (this.stage === 'fuel' || this.stage === 'radar' || this.stage === 'arty') {
+        (this.targets || []).forEach((t, i) => { if (!t.planted) list.push({ id: 'tgt' + i, x: t.plant.x, z: t.plant.z, r: 3.0, text: t.verb, hold: 3, done: () => this._plantTarget(t, t.kind === 'tank' ? 10 : 8) }); });
+      } else if (this.stage === 'docs') {
+        const R = g.map.nmBases.radar;
+        list.push({ id: 'docs', x: R.docs.x, z: R.docs.z, r: 2.8, text: '암호 문서 · 작전 지도 챙기기', hold: 2.5, done: () => this._docsTaken() });
+      } else if (this.stage === 'capture') {
+        const C = g.map.nmChateau;
+        list.push({ id: 'flag', x: C.flag.x, z: C.flag.z, r: 3.2, text: '성조기 게양', hold: 5, done: () => this._raiseFlag() });
+      }
+      return list;
+    }
+
+    // 방장: 참가자에게 현재 상태 전체를 주기적으로 보냄 (늦게 들어온 사람 · 놓친 이벤트 보정)
+    _netState() {
+      const g = this.game;
+      const gunsAlive = !this.batteries || this.batteries.some((b) => !b.destroyed);
+      g.net.broadcast({
+        t: 'dd', e: 'st', ch: this.chapter, sg: this.stage, ot: this.objText, tg: this.objTarget, tt: this.t,
+        rp: this._rampV == null ? (this.stage === 'boat' ? 0 : 1) : this._rampV, bar: !!this._barOpen, gate: !!this._gateOpen, gun: gunsAlive,
+        it: this._interactables().map((q) => ({ id: q.id, x: q.x, z: q.z, r: q.r, text: q.text, hold: q.hold })),
+        ch2: Object.entries(this._netCharges || {}).map(([id, c]) => [id, c.p[0], c.p[1], c.p[2], c.abs ? 1 : 0]),
+        flag: !!this.flagAnim, boss: this.boss && this.boss.alive ? [this.boss.hp, this.boss.maxHp] : null
+      });
+    }
+
+    // 수신 (방장 · 참가자 공통 진입점)
+    onNet(m) {
+      const g = this.game;
+      if (g.net.isHost) {
+        // 참가자가 [F] 로 끝낸 상호작용
+        if (m.e === 'act' && this.active && this.story && !this.mirror) {
+          const q = this._interactables().find((k) => k.id === m.id);
+          if (q) q.done();
+        }
+        return;
+      }
+      if (!this.active || !this.mirror) return;
+      this._replaying = true;
+      try {
+        switch (m.e) {
+          case 'st': {
+            this.chapter = m.ch; this.stage = m.sg; this.t = m.tt;
+            this._setObjective(m.ot, m.tg);
+            this.netIt = m.it || [];
+            this._mirrorGuns = m.gun;
+            if (m.rp != null && m.rp !== this._rampV) { this._rampV = m.rp; g.map.setLandingRamp(m.rp); }
+            if (m.bar && !this._barOpen) { this._barOpen = true; g.map.openBarricade(true); }
+            if (m.gate && !this._gateOpen) { this._gateOpen = true; if (g.map.openGate) g.map.openGate(); }
+            // 폭약: 없는 것은 만들고, 사라진 것은 지움
+            const want = new Set();
+            for (const [id, x, y, z, abs] of m.ch2 || []) { want.add(String(id)); if (!this._netCharges[id]) this._mirrorCharge(id, x, y, z, !!abs); }
+            for (const id of Object.keys(this._netCharges)) if (!want.has(id)) this._mirrorUncharge(id);
+            if (m.flag && !this.flagAnim) this._flagVisual();
+            if (this.dom.bossBar) {
+              this.dom.bossBar.classList.toggle('hidden', !m.boss);
+              if (m.boss && this.dom.bossFill) this.dom.bossFill.style.width = `${Math.max(0, (m.boss[0] / m.boss[1]) * 100)}%`;
+            }
+            break;
+          }
+          case 'burst': {
+            const p = new V3(m.p[0], m.p[1], m.p[2]);
+            this._burst(p, m.w, g.playerPos);
+            const d = Math.hypot(p.x - g.playerPos.x, p.z - g.playerPos.z);
+            if (d < 40) g.shake = Math.max(g.shake || 0, 1.1 * (1 - d / 40));
+            break;
+          }
+          case 'fire': this._fire(m.o); break;
+          case 'card': this._showCard(m.i); break;
+          case 'flash': this._flash(new V3(m.p[0], m.p[1], m.p[2])); break;
+          case 'chg': this._mirrorCharge(m.id, m.p[0], m.p[1], m.p[2], m.abs); break;
+          case 'unchg': this._mirrorUncharge(m.id); break;
+          case 'ramp': this._rampV = m.v; g.map.setLandingRamp(m.v); break;
+          case 'bar': if (!this._barOpen) { this._barOpen = true; g.map.openBarricade(true); } break;
+          case 'gate': if (!this._gateOpen) { this._gateOpen = true; if (g.map.openGate) g.map.openGate(); } break;
+          case 'tilt': {
+            const B = g.map.nmBases && g.map.nmBases[m.base];
+            const arr = B && (m.base === 'fuel' ? B.tanks : m.base === 'arty' ? B.guns : [B.gen]);
+            const t = arr && arr[m.i];
+            if (t && t.group) { t.group.rotation.z = 0.25; t.group.rotation.x = -0.12; t.group.position.y -= 0.25; }
+            break;
+          }
+          case 'blast': {
+            const p = g.playerPos;
+            const d = Math.hypot(p.x - m.p[0], p.z - m.p[2]);
+            if (d < m.r && !g.playerDowned) g._onPlayerHit(Math.round(m.b * (1 - d / (m.r + 0.5))) + 5, new V3(m.p[0], m.p[1], m.p[2]));
+            break;
+          }
+          case 'banner': g._showBanner(m.s, m.d || 2.4); if (m.pts) g.score += m.pts; break;
+          case 'flag': if (!this.flagAnim) this._flagVisual(); break;
+          case 'over': {
+            g.triggerGameOver(!!m.win);
+            if (g.dom.gameoverTitle && m.title) g.dom.gameoverTitle.textContent = m.title;
+            const reason = document.getElementById('go-reason');
+            if (reason && m.reason) { reason.classList.remove('hidden'); reason.textContent = m.reason; }
+            break;
+          }
+          default: break;
+        }
+      } finally { this._replaying = false; }
+    }
+
+    _mirrorCharge(id, x, y, z, abs) {
+      if (this._netCharges[id]) return;
+      const mesh = this._chargeMesh(x, y, z, abs);
+      this._netCharges[id] = { mesh, p: [x, y, z], abs };
+    }
+
+    _mirrorUncharge(id) {
+      const c = this._netCharges[id];
+      if (!c) return;
+      this.game.scene.remove(c.mesh);
+      this.objects = this.objects.filter((o) => o !== c.mesh);
+      delete this._netCharges[id];
+    }
+
+    // 폭약 메시 제거 (방장: 참가자에게도 알림)
+    _removeCharge(mesh) {
+      this.game.scene.remove(mesh);
+      this.objects = this.objects.filter((o) => o !== mesh);
+      const id = mesh.userData.netId;
+      if (id != null && this._netCharges) { delete this._netCharges[id]; this._emit({ e: 'unchg', id }); }
+    }
+
     // 장 제목 카드는 표시하지 않음 (요청: 화면 위 「제N장」 문구 제거)
     _showCard(i) {
+      this._emit({ e: 'card', i });
       if (!this.showCards) return;
       const d = this.dom;
       const c = CHAPTERS[i];
@@ -565,9 +755,6 @@ window.UrbanFPS = window.UrbanFPS || {};
           this.mgSpotted = true;
           this._mgObjective();
         }
-      } else if (type === 'reload' && this.t - this.mgReloadSaid > 12) {
-        this.mgReloadSaid = this.t;
-        g._showBanner('MG42 재장전 중 — 전진하라!', 2.2);
       }
     }
 
@@ -606,6 +793,7 @@ window.UrbanFPS = window.UrbanFPS || {};
     }
 
     _scoreBanner(text, pts, dur = 2.4) {
+      this._emit({ e: 'banner', s: `${text} +${pts}`, pts, d: dur });
       const g = this.game;
       g.score += pts;
       g._showBanner(`${text} +${pts}`, dur);
@@ -657,6 +845,8 @@ window.UrbanFPS = window.UrbanFPS || {};
       g.shake = Math.max(g.shake || 0, 1.0);
       this._blastDamage(at, 7, 85);
       g.map.openBarricade(true); // 가운데 출구만 개방 (옆 출구는 계속 봉쇄)
+      this._barOpen = true;
+      this._emit({ e: 'bar' });
       this._clearCharges();
       this.stage = 'trench';
       this._urgent('중대장', '출구 개방! 전원 돌파! 참호선이 몇 겹이다, 하나씩 정리해!', 3.6);
@@ -878,7 +1068,7 @@ window.UrbanFPS = window.UrbanFPS || {};
     _defuse(c) {
       const g = this.game;
       c.defused = true;
-      g.scene.remove(c.mesh);
+      this._removeCharge(c.mesh);
       this.objects = this.objects.filter((o) => o !== c.mesh);
       g.audio.playPickupChime && g.audio.playPickupChime();
       const left = this.bridgeCharges.filter((q) => !q.defused).length;
@@ -905,7 +1095,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       for (const c of this.bridgeCharges || []) {
         if (c.defused) continue;
         g.enemyManager.shellBurst(new V3(c.x, c.y + 0.5, c.z), true, g.playerPos); // c.y 는 이미 다리 상판 높이
-        g.scene.remove(c.mesh);
+        this._removeCharge(c.mesh);
       }
       const B = g.map.nmBridge;
       for (let k = 0; k < 5; k++) setTimeout(() => this.active && this._burst(new V3(B.x + (Math.random() - 0.5) * 8, 1.5, B.z + (Math.random() - 0.5) * 20), true, g.playerPos), 150 + k * 180);
@@ -915,6 +1105,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       this._setObjective('작전 실패', null);
       setTimeout(() => {
         if (!this.active) return;
+        this._emit({ e: 'over', win: false, title: '오마하의 새벽 — 작전 실패', reason: '다리가 폭파되었습니다. 기갑부대가 강을 건널 길이 사라졌고, 내륙 진격은 며칠 동안 멈춰 섰다.' });
         g.triggerGameOver(false);
         if (g.dom.gameoverTitle) g.dom.gameoverTitle.textContent = '오마하의 새벽 — 작전 실패';
         const reason = document.getElementById('go-reason');
@@ -974,6 +1165,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       this._fire({ x: t.x, y: big ? 6.7 : 1.9, z: t.z, size: big ? 3.0 : 1.5, smoke: true, dark: true });
       if (big) this._fire({ x: t.x + 3, y: 0.2, z: t.z + 5, size: 1.6, smoke: true, dark: true, ground: true });
       if (t.group) { t.group.rotation.z = 0.25; t.group.rotation.x = -0.12; t.group.position.y -= 0.25; }
+      if (t.netRef) this._emit({ e: 'tilt', base: t.netRef[0], i: t.netRef[1] });
       const left = this.targets.filter((q) => !q.destroyed).length;
       if (left > 0) this._scoreBanner(`${t.name} 파괴! (${this.targets.length - left}/${this.targets.length})`, 800);
       this._targetsObjective();
@@ -998,7 +1190,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       this._showCard(6);
       if (!B) { this._startRadar(); return; }
       this.garrison = this._baseGarrison(B, 12, ['akm', 'akm', 'rpg', 'akm', 'svd', 'akm']);
-      this.targets = B.tanks.map((t) => ({ ...t, kind: 'tank', name: '연료 탱크', verb: '연료 탱크 밸브에 폭약 설치', planted: false, destroyed: false }));
+      this.targets = B.tanks.map((t, i) => ({ ...t, netRef: ['fuel', i], kind: 'tank', name: '연료 탱크', verb: '연료 탱크 밸브에 폭약 설치', planted: false, destroyed: false }));
       this.targetLabel = '연료 보급창 — 연료 탱크 폭파';
       this.onTargetsDone = () => {
         this.stage = 'fuelDone';
@@ -1032,7 +1224,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       if (!B) { this._startArty(); return; }
       this.garrison = this._baseGarrison(B, 12, ['akm', 'akm', 'svd', 'akm', 'rpg', 'akm']);
       this.garrison.push(...this._spawn(B.docs.x, B.docs.z, 3, { minD: 0, maxD: 3, hold: true, avoidDist: 20, roles: ['akm', 'akm', 'svd'], exact: true }));
-      this.targets = [{ ...B.gen, kind: 'gen', name: '레이더 발전기', verb: '발전기에 폭약 설치', planted: false, destroyed: false }];
+      this.targets = [{ ...B.gen, netRef: ['radar', 0], kind: 'gen', name: '레이더 발전기', verb: '발전기에 폭약 설치', planted: false, destroyed: false }];
       this.targetLabel = '레이더 기지 — 발전기 폭파';
       this.onTargetsDone = () => {
         this.stage = 'docs';
@@ -1084,7 +1276,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         gr.rotation.x = 0;
         gr.rotation.z = 0;
       }
-      this.targets = B.guns.map((t) => ({ ...t, kind: 'gun', name: '곡사포', verb: '곡사포 포미에 폭약 설치', planted: false, destroyed: false }));
+      this.targets = B.guns.map((t, i) => ({ ...t, netRef: ['arty', i], kind: 'gun', name: '곡사포', verb: '곡사포 포미에 폭약 설치', planted: false, destroyed: false }));
       this.targetLabel = '포병 진지 — 곡사포 폭파';
       this.artyT = 4;
       this.artyCounter = false;
@@ -1133,6 +1325,7 @@ window.UrbanFPS = window.UrbanFPS || {};
 
     // 짧은 섬광 (포구 화염)
     _flash(p) {
+      this._emit({ e: 'flash', p: [p.x, p.y, p.z] });
       const g = this.game;
       const l = new THREE.PointLight(0xffb060, 6, 40);
       l.position.copy(p);
@@ -1161,9 +1354,17 @@ window.UrbanFPS = window.UrbanFPS || {};
     }
 
     _raiseFlag() {
+      this.stage = 'flag';
+      this._flagVisual();
+      this._emit({ e: 'flag' });
+      this._setObjective('성조기 게양 중…', null);
+      this._urgent('ALPHA-1', '올라간다!', 2.0);
+      setTimeout(() => { if (this.active && this.stage === 'flag') this._victory(); }, 4200);
+    }
+
+    _flagVisual() {
       const g = this.game;
       const C = g.map.nmChateau;
-      this.stage = 'flag';
       const c = document.createElement('canvas');
       c.width = 190; c.height = 100;
       const x = c.getContext('2d');
@@ -1178,9 +1379,6 @@ window.UrbanFPS = window.UrbanFPS || {};
       flag.position.set(C.flag.x + 0.1, base + 1.6, C.flag.z);
       flag.castShadow = true;
       this.flagAnim = { mesh: flag, t: 0, y0: base + 1.6, y1: base + C.flag.top - 0.75, base: geo.attributes.position.array.slice() };
-      this._setObjective('성조기 게양 중…', null);
-      this._urgent('ALPHA-1', '올라간다!', 2.0);
-      setTimeout(() => { if (this.active && this.stage === 'flag') this._victory(); }, 4200);
     }
 
     _flagTick(dt) {
@@ -1254,6 +1452,8 @@ window.UrbanFPS = window.UrbanFPS || {};
       g.shake = Math.max(g.shake || 0, 1.1);
       this._blastDamage(at, 8, 90);
       if (g.map.openGate) g.map.openGate();
+      this._gateOpen = true;
+      this._emit({ e: 'gate' });
       this._fire({ x: C.gate.x + 3, y: 0.2, z: C.gate.z + 1, size: 1.0, smoke: true, dark: true, ground: true });
       this.stage = 'courtyard';
       this._urgent('중대장', '정문 개방! 들어가! 안뜰부터 쓸어버려!', 3.2);
@@ -1293,10 +1493,14 @@ window.UrbanFPS = window.UrbanFPS || {};
         g.score += 5000;
         const squad = g.allyManager.allies.filter((a) => a.alive && !a.downed).length;
         const sec = Math.floor(this.t);
+        this._emit({ e: 'over', win: true, title: '오마하의 새벽 — 샤토 점령', reason: `해변 → 숲 → 생트 마리 → 다리 → 연료 보급창 → 레이더 기지 → 포병 진지 → 샤토 · 작전 시간 ${Math.floor(sec / 60)}분 ${sec % 60}초. 함께 싸운 전우들 덕분에 내륙으로 가는 길이 열렸다.` });
         g.triggerGameOver(true);
         if (g.dom.gameoverTitle) g.dom.gameoverTitle.textContent = '오마하의 새벽 — 샤토 점령';
         const reason = document.getElementById('go-reason');
-        if (reason) {
+        if (reason && g.net && g.net.inGame) {
+          reason.classList.remove('hidden');
+          reason.textContent = `해변 → 숲 → 생트 마리 → 다리 → 연료 보급창 → 레이더 기지 → 포병 진지 → 샤토 · 작전 시간 ${Math.floor(sec / 60)}분 ${sec % 60}초. 함께 싸운 전우들 덕분에 내륙으로 가는 길이 열렸다.`;
+        } else if (reason) {
           reason.classList.remove('hidden');
           reason.textContent = `해변 → 숲 → 생트 마리 → 다리 → 연료 보급창 → 레이더 기지 → 포병 진지 → 샤토 · 분대 생존 ${squad}/${g.allyManager.allies.length} · 작전 시간 ${Math.floor(sec / 60)}분 ${sec % 60}초. ` +
             (squad === g.allyManager.allies.length ? '분대원 전원이 살아서 해가 지는 것을 보았다.' : '모두가 돌아오지는 못했지만, 내륙으로 가는 길은 열렸다.');
@@ -1315,16 +1519,24 @@ window.UrbanFPS = window.UrbanFPS || {};
       g.add(led);
       g.userData.led = led;
       g.position.set(x, y, z);
+      if (!this._replaying) {
+        const id = String(this._chgSeq = (this._chgSeq || 0) + 1);
+        g.userData.netId = id;
+        this._netCharges = this._netCharges || {};
+        this._netCharges[id] = { mesh: g, p: [x, y, z], abs: true };
+        this._emit({ e: 'chg', id, p: [x, y, z], abs: true });
+      }
       return this._add(g);
     }
 
     _clearCharges() {
-      for (const c of this.charges) { this.game.scene.remove(c.mesh); this.objects = this.objects.filter((o) => o !== c.mesh); }
+      for (const c of this.charges) this._removeCharge(c.mesh);
       this.charges = [];
     }
 
     _blastDamage(at, radius, base) {
       const g = this.game;
+      this._emit({ e: 'blast', p: [at.x, at.y, at.z], r: radius, b: base });
       const p = g.playerPos;
       const d = Math.hypot(p.x - at.x, p.z - at.z);
       if (d < radius && !g.playerDowned) g._onPlayerHit(Math.round(base * (1 - d / (radius + 0.5))) + 5, at);
@@ -1337,45 +1549,17 @@ window.UrbanFPS = window.UrbanFPS || {};
       if (!this.active || !this.story) return false;
       const g = this.game;
       const p = g.playerPos;
-      const near = (x, z, r) => Math.hypot(x - p.x, z - p.z) < r;
+      // 참가자(mirror)는 방장이 보내준 목록을 쓰고, 완료하면 방장에게 알림
+      const list = this.mirror
+        ? (this.netIt || []).map((q) => ({ ...q, done: () => g.net.broadcast({ t: 'dd', e: 'act', id: q.id }) }))
+        : this._interactables();
       let target = null;
-      const w = g.map.nmBarricade;
-      if (this.stage === 'toWire' && w && near(w.x, w.z + 1.4, 3.2)) {
-        target = { key: w, text: '방갈로르 폭약 밀어 넣기', hold: 3, done: () => {
-          this.stage = 'fuse';
-          const pipe = this._add(new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 6, 8).rotateZ(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x4b4f3a, roughness: 0.7 })));
-          pipe.position.set(w.x, 0.25 + this._ty(w.x, w.z), w.z + 0.2);
-          this.charges.push({ mesh: this._chargeMesh(w.x + 3.1, 0.3, w.z + 0.6), t: 5, onBoom: () => this._bangaloreBlow() });
-          this._urgent('CHARLIE-3', '점화했다! 물러서! 5초!', 2.4);
-          this._setObjective('방갈로르 폭약 점화 — 물러서라!', null);
-        } };
-      } else if (this.stage === 'guns') {
-        const b = (this.batteries || []).find((q) => !q.planted && near(q.plant.x, q.plant.z, 3.0));
-        if (b) target = { key: b, text: '해안포 포미에 폭약 설치', hold: 4, done: () => this._plantBattery(b) };
-      } else if (this.stage === 'bridge') {
-        const c = (this.bridgeCharges || []).find((q) => !q.defused && near(q.x, q.z, 2.6));
-        if (c) target = { key: c, text: '다리 폭약 해체', hold: 3, done: () => this._defuse(c) };
-      } else if (this.stage === 'toGate') {
-        const C = g.map.nmChateau;
-        if (C && near(C.gate.x, C.gate.z + 1.6, 3.2)) {
-          target = { key: C, text: '정문에 폭약 설치', hold: 3, done: () => {
-            this.stage = 'gateFuse';
-            this.charges.push({ mesh: this._chargeMesh(C.gate.x + 0.8, 1.0, C.gate.z + 0.45), t: 5, onBoom: () => { this._clearCharges(); this._gateBlow(); } });
-            this._urgent('CHARLIE-3', '정문 폭약 설치! 5초! 벽 뒤로!', 2.4);
-            this._setObjective('정문 폭약 점화 — 물러서라!', null);
-          } };
-        }
+      let best = Infinity;
+      for (const q of list) {
+        const d = Math.hypot(q.x - p.x, q.z - p.z);
+        if (d < q.r && d < best) { best = d; target = { ...q, key: q.id }; }
       }
-      if (!target && (this.stage === 'fuel' || this.stage === 'radar' || this.stage === 'arty')) {
-        const t = (this.targets || []).find((q) => !q.planted && near(q.plant.x, q.plant.z, 3.0));
-        if (t) target = { key: t, text: t.verb, hold: 3, done: () => this._plantTarget(t, t.kind === 'tank' ? 10 : 8) };
-      } else if (!target && this.stage === 'docs') {
-        const R = g.map.nmBases.radar;
-        if (near(R.docs.x, R.docs.z, 2.8)) target = { key: R, text: '암호 문서 · 작전 지도 챙기기', hold: 2.5, done: () => this._docsTaken() };
-      } else if (!target && this.stage === 'capture') {
-        const C = g.map.nmChateau;
-        if (near(C.flag.x, C.flag.z, 3.2)) target = { key: C.flag, text: '성조기 게양', hold: 5, done: () => this._raiseFlag() };
-      }
+      if (target && this.mirror && this._actSent === target.id && performance.now() - this._actSentAt < 1500) target = null;
       if (!target) { this.holdKey = null; this.holdT = 0; return false; }
       g.dom.interactPrompt.classList.remove('hidden');
       g.dom.interactKey.textContent = 'F';
@@ -1390,6 +1574,7 @@ window.UrbanFPS = window.UrbanFPS || {};
           this.holdKey = null;
           this.holdT = 0;
           g.dom.reviveWrap.classList.add('hidden');
+          if (this.mirror) { this._actSent = target.id; this._actSentAt = performance.now(); }
           target.done();
         }
       } else {
@@ -1410,6 +1595,24 @@ window.UrbanFPS = window.UrbanFPS || {};
       this._updateRadio(dt);
       this._updateAtmosphere(dt);
 
+      // 방장: 참가자에게 0.5초마다 진행 상태 전송
+      if (this._isHostOnline()) {
+        this._stT = (this._stT || 0) - dt;
+        if (this._stT <= 0) { this._stT = 0.5; this._netState(); }
+      }
+
+      // 참가자(mirror): 스토리 판단은 방장이 하고, 여기서는 폭약 깜빡임 · 깃발 · 연출만
+      if (this.mirror) {
+        for (const c of Object.values(this._netCharges || {})) {
+          const led = c.mesh.userData.led;
+          if (led) led.visible = Math.floor(this.t * 4) % 2 === 0;
+        }
+        this._flagTick(dt);
+        this._ambientShells(dt, this._mirrorGuns !== false);
+        this._updateHud();
+        return;
+      }
+
       // 상륙정 램프
       if (this.stage === 'boat') {
         if (this.t >= RAMP_AT - 1.6 && !this.flags.ready) {
@@ -1417,7 +1620,10 @@ window.UrbanFPS = window.UrbanFPS || {};
           this._urgent('정장', '램프 내린다! 준비!', 1.8);
         }
         if (this.t >= RAMP_AT) {
-          const done = g.map.setLandingRamp(Math.min(1, (this.t - RAMP_AT) / RAMP_DUR));
+          const rv = Math.min(1, (this.t - RAMP_AT) / RAMP_DUR);
+          const done = g.map.setLandingRamp(rv);
+          this._rampV = rv;
+          if (this._isHostOnline() && (rv >= 1 || Math.abs(rv - (this._rampSent || 0)) > 0.04)) { this._rampSent = rv; this._emit({ e: 'ramp', v: rv }); }
           if (done) {
             const r = g.map.nmRamp;
             if (r) this._burst(new V3(r.x, 0.2, r.bowZ - 2.6), true, g.playerPos);
@@ -1462,7 +1668,7 @@ window.UrbanFPS = window.UrbanFPS || {};
             }
             this._forestAlive = alive;
             this._forestObjective();
-            if (alive === 0 && pp.z < -236) this._startVillage();
+            if (alive === 0 && this._anyPlayers().some((q) => q.z < -236)) this._startVillage();
           }
         } else if (this.stage === 'village') {
           if (tick) {
@@ -1471,7 +1677,7 @@ window.UrbanFPS = window.UrbanFPS || {};
           }
         } else if (this.stage === 'toSquare') {
           const V = g.map.nmVillage || { x: 0, z: -370 };
-          if (Math.hypot(pp.x - V.x, pp.z - V.z) < 18) this._startHold();
+          if (this._anyPlayers().some((q) => Math.hypot(q.x - V.x, q.z - V.z) < 18)) this._startHold();
         } else if (this.stage === 'hold') {
           const V = g.map.nmVillage || { x: 0, z: -370 };
           this.holdLeft -= dt;
@@ -1526,7 +1732,7 @@ window.UrbanFPS = window.UrbanFPS || {};
           const led = c.mesh.userData.led;
           if (led) led.visible = (c.t > 2 ? Math.floor(c.t * 2) : Math.floor(c.t * 7)) % 2 === 0;
           if (c.t <= 0) {
-            this.game.scene.remove(c.mesh);
+            this._removeCharge(c.mesh);
             this.charges.splice(i, 1);
             c.onBoom();
           }
@@ -1534,7 +1740,13 @@ window.UrbanFPS = window.UrbanFPS || {};
       }
 
       // 바다 · 해변에 떨어지는 포탄 (연출, 피해 없음) — 해안포대가 살아 있는 동안
-      const gunsAlive = !this.batteries || this.batteries.some((b) => !b.destroyed);
+      this._ambientShells(dt, !this.batteries || this.batteries.some((b) => !b.destroyed));
+      this._updateHud();
+    }
+
+    // 각자 화면에서만 보이는 연출 포탄 (네트워크로 보내지 않음)
+    _ambientShells(dt, gunsAlive) {
+      const g = this.game;
       if (gunsAlive && this.stage !== 'boat' && g.playerPos.z > 20) {
         this.shellTimer -= dt;
         if (this.shellTimer <= 0) {
@@ -1543,12 +1755,13 @@ window.UrbanFPS = window.UrbanFPS || {};
             const x = g.playerPos.x + (Math.random() - 0.5) * 160;
             const z = 70 + Math.random() * 150;
             if (Math.hypot(x - g.playerPos.x, z - g.playerPos.z) < 24) continue;
-            this._burst(new V3(x, 0.3, z), z > 164, g.playerPos);
+            const was = this._replaying;
+            this._replaying = true;
+            try { this._burst(new V3(x, 0.3, z), z > 164, g.playerPos); } finally { this._replaying = was; }
             break;
           }
         }
       }
-      this._updateHud();
     }
 
     _updateRadio(dt) {
@@ -1581,7 +1794,8 @@ window.UrbanFPS = window.UrbanFPS || {};
       const squad = g.allyManager.allies.filter((a) => a.alive && !a.downed).length;
       const mgE = this.chapter === 0 ? this.mg : this.stage === 'bridge' ? this.bridgeMG : this.chapter === 3 ? (this.forestMGs || []).find((e) => e.alive) : (this.chapter >= 6 && this.chapter <= 8) ? this.baseMG : null;
       const mgTxt = mgE && mgE.alive ? ` · MG42 탄띠 ${mgE.reloadTimer > 0 ? '교체 중' : mgE.mag + '발'}` : '';
-      d.sub.textContent = `분대 ${squad}/${g.allyManager.allies.length} · 남은 독일군 ${g.enemyManager.aliveCount()}${mgTxt}`;
+      const team = g.net && g.net.inGame ? `전우 ${1 + g.net.proxies().length}명` : `분대 ${squad}/${g.allyManager.allies.length}`;
+      d.sub.textContent = `${team} · 남은 독일군 ${g.enemyManager.aliveCount()}${mgTxt}`;
 
       const tg = this.objTarget;
       if (!tg) { d.pointer.classList.add('hidden'); return; }

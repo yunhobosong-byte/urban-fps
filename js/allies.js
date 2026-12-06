@@ -23,6 +23,224 @@ function AllyHeadGeo() {
 }
 
 // =====================================================================
+// 팔 · 손: 위팔 + 아래팔(원통, 관절 공) + 손가락이 총을 감싸 쥔 손 — 2관절 IK 로 총 손잡이 · 총열 덮개에 손을 얹음
+// =====================================================================
+const ARM_UPPER = 0.31, ARM_FORE = 0.27;
+const _handGeos = {};
+function _mergeGeos(list) {
+  let total = 0;
+  const parts = list.map(([geo, m]) => { const g = geo.index ? geo.toNonIndexed() : geo.clone(); g.applyMatrix4(m); total += g.attributes.position.count; return g; });
+  const pos = new Float32Array(total * 3), nor = new Float32Array(total * 3);
+  let o = 0;
+  for (const g of parts) { pos.set(g.attributes.position.array, o * 3); nor.set(g.attributes.normal.array, o * 3); o += g.attributes.position.count; }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  return out;
+}
+// 손 좌표계: 손목 = 원점, 손가락 = -Y 방향, 손바닥 = +Z 쪽. 쥔 물체 중심 ≈ (0, -0.088, 0.03)
+// side: 1 = 오른손 (엄지 -X), -1 = 왼손 (엄지 +X)
+const HAND_GRIP = new THREE.Vector3(0, -0.088, 0.03);
+function HandGeo(side) {
+  if (_handGeos[side]) return _handGeos[side];
+  const list = [];
+  const M = (x, y, z, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(sx, sy, sz));
+  // 손바닥: 가장자리를 둥글린 두툼한 판 (손등 쪽이 살짝 볼록)
+  const palm = new THREE.BoxGeometry(0.076, 0.088, 0.03, 3, 3, 1);
+  const pp = palm.attributes.position;
+  for (let i = 0; i < pp.count; i++) {
+    const x = pp.getX(i), y = pp.getY(i), z = pp.getZ(i);
+    const ex = Math.abs(x) / 0.038, ey = Math.abs(y) / 0.044;
+    pp.setZ(i, z * (1 - 0.35 * ex * ex) - (z < 0 ? 0.004 * (1 - ex * ex) : 0));
+    pp.setX(i, x * (1 - 0.08 * ey * ey));
+  }
+  palm.computeVertexNormals();
+  list.push([palm, M(0, -0.046, 0)]);
+  // 손목 (아래팔 소매에서 이어짐)
+  list.push([new THREE.CylinderGeometry(0.027, 0.031, 0.03, 10).scale(1.25, 1, 0.8), M(0, 0.002, 0)]);
+  const seg = (a, b, r0, r1) => {
+    const d = new THREE.Vector3().subVectors(b, a);
+    const len = d.length();
+    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
+    list.push([new THREE.CylinderGeometry(r1, r0, len, 7), new THREE.Matrix4().compose(a.clone().add(b).multiplyScalar(0.5), q, new THREE.Vector3(1, 1, 1))]);
+    list.push([new THREE.SphereGeometry(r1 * 1.02, 7, 5), M(b.x, b.y, b.z)]);
+  };
+  // 네 손가락: 세 마디가 점점 말려 들어가 물체를 감쌈 (가운뎃손가락이 가장 김)
+  const fx = [0.0275, 0.0095, -0.0095, -0.0275].map((x) => x * side * -1);
+  const fl = [0.9, 1.0, 0.96, 0.78];
+  const fr = [0.0088, 0.0092, 0.0088, 0.0076];
+  for (let k = 0; k < 4; k++) {
+    let p = new THREE.Vector3(fx[k], -0.086 + (k === 0 || k === 3 ? 0.006 : 0), 0.002);
+    list.push([new THREE.SphereGeometry(fr[k] * 1.12, 7, 5), M(p.x, p.y, p.z)]);
+    const lens = [0.042, 0.027, 0.021].map((l) => l * fl[k]);
+    const ang = [1.12, 2.3, 3.15];
+    for (let j = 0; j < 3; j++) {
+      const th = ang[j] + (k - 1.5) * 0.04;
+      const q = p.clone().add(new THREE.Vector3(fx[k] * 0.06 * (j === 0 ? 1 : 0), -Math.cos(th) * lens[j], Math.sin(th) * lens[j]));
+      seg(p, q, fr[k] * (1 - j * 0.08), fr[k] * (0.92 - j * 0.1));
+      p = q;
+    }
+  }
+  // 엄지: 손바닥 옆에서 물체 반대편으로 돌아 감음
+  const tx = -side; // 오른손 엄지 = -X
+  const t0 = new THREE.Vector3(tx * 0.034, -0.02, 0.006);
+  const t1 = new THREE.Vector3(tx * 0.043, -0.05, 0.026);
+  const t2 = new THREE.Vector3(tx * 0.03, -0.074, 0.05);
+  const t3 = new THREE.Vector3(tx * 0.012, -0.09, 0.064);
+  list.push([new THREE.SphereGeometry(0.014, 7, 5).scale(1, 1.4, 1), M(t0.x, t0.y, t0.z)]);
+  seg(t0, t1, 0.0125, 0.0115);
+  seg(t1, t2, 0.0112, 0.0102);
+  seg(t2, t3, 0.0098, 0.0088);
+  const g = _mergeGeos(list);
+  _handGeos[side] = g;
+  return g;
+}
+
+let _armGeos = null;
+function buildArmRig(sleeveMat, handMat, side) {
+  const G = _armGeos || (_armGeos = {
+    upper: new THREE.CylinderGeometry(0.05, 0.057, ARM_UPPER, 10),
+    fore: new THREE.CylinderGeometry(0.039, 0.048, ARM_FORE, 10),
+    shoulder: new THREE.SphereGeometry(0.062, 10, 8),
+    elbow: new THREE.SphereGeometry(0.049, 10, 8),
+    cuff: new THREE.CylinderGeometry(0.044, 0.044, 0.035, 10)
+  });
+  const arm = new THREE.Group();
+  const upper = new THREE.Mesh(G.upper, sleeveMat);
+  const fore = new THREE.Mesh(G.fore, sleeveMat);
+  const shoulder = new THREE.Mesh(G.shoulder, sleeveMat);
+  const elbow = new THREE.Mesh(G.elbow, sleeveMat);
+  const cuff = new THREE.Mesh(G.cuff, sleeveMat);
+  cuff.position.y = -ARM_FORE / 2 + 0.012;
+  fore.add(cuff);
+  const hand = new THREE.Mesh(HandGeo(side), handMat);
+  for (const m of [upper, fore, shoulder, elbow, hand]) { m.castShadow = true; arm.add(m); }
+  arm.userData = { upper, fore, shoulder, elbow, hand, cuff, side, sleeves: [upper, fore, shoulder, elbow, cuff] };
+  return arm;
+}
+
+// S: 어깨, T: 쥘 지점(그룹 좌표), palmN: 손바닥이 향할 방향, pole: 팔꿈치가 향할 방향
+const _v = () => new THREE.Vector3();
+function poseArm(arm, S, T, palmN, pole) {
+  const u = arm.userData;
+  const a = ARM_UPPER, b = ARM_FORE;
+  const Y = _v(), Z = _v(), X = _v(), E = _v(), dir = _v(), pn = _v();
+  const basis = new THREE.Matrix4();
+  let W = T.clone();
+  for (let it = 0; it < 4; it++) {
+    dir.subVectors(W, S);
+    let d = dir.length();
+    dir.normalize();
+    d = Math.min(Math.max(d, 0.12), a + b - 0.002);
+    const Wc = S.clone().addScaledVector(dir, d);
+    const along = (a * a - b * b + d * d) / (2 * d);
+    const h = Math.sqrt(Math.max(0, a * a - along * along));
+    pn.copy(pole).addScaledVector(dir, -pole.dot(dir)).normalize();
+    E.copy(S).addScaledVector(dir, along).addScaledVector(pn, h);
+    // 손 방향: 손가락 = 아래팔 방향을 따라가되, 손바닥은 palmN 쪽으로
+    Y.subVectors(Wc, E).normalize().negate();
+    Z.copy(palmN).addScaledVector(Y, -palmN.dot(Y));
+    if (Z.lengthSq() < 1e-4) Z.set(0, 0, 1).addScaledVector(Y, -Y.z);
+    Z.normalize();
+    X.crossVectors(Y, Z);
+    basis.makeBasis(X, Y, Z);
+    const off = HAND_GRIP.clone().applyMatrix4(basis);
+    const nextW = T.clone().sub(off);
+    if (it === 3) { W = Wc; break; }
+    W = nextW;
+  }
+  const up = new THREE.Vector3(0, 1, 0);
+  const place = (mesh, A, B) => {
+    mesh.position.addVectors(A, B).multiplyScalar(0.5);
+    mesh.quaternion.setFromUnitVectors(up, _v().subVectors(A, B).normalize());
+  };
+  place(u.upper, S, E);
+  place(u.fore, E, W);
+  u.shoulder.position.copy(S);
+  u.elbow.position.copy(E);
+  u.hand.position.copy(W);
+  u.hand.quaternion.setFromRotationMatrix(basis);
+  u.pose = { S: S.clone(), E: E.clone(), W: W.clone() };
+}
+
+// 총 모양 측정 (무기 그룹 좌표): 꼬리(개머리) 끝 z · 길이 · 단면별 위아래
+const _gunProfiles = new Map();
+function gunProfile(id, wgroup) {
+  if (id && _gunProfiles.has(id)) return _gunProfiles.get(id);
+  const pts = [];
+  const prevParent = wgroup.parent;
+  if (prevParent) prevParent.remove(wgroup);
+  wgroup.updateMatrixWorld(true);
+  const v = new THREE.Vector3();
+  wgroup.traverse((o) => {
+    if (!o.isMesh || !o.geometry || !o.geometry.attributes.position) return;
+    for (let p = o; p && p !== wgroup; p = p.parent) if (p.visible === false || p.userData.fpOnly || (p.isLight)) return;
+    if (o.material && (o.material.blending === THREE.AdditiveBlending || o.material.transparent && o.material.opacity < 0.5)) return;
+    const pa = o.geometry.attributes.position;
+    const step = Math.max(1, Math.floor(pa.count / 300));
+    for (let i = 0; i < pa.count; i += step) { v.fromBufferAttribute(pa, i).applyMatrix4(o.matrixWorld); pts.push(v.x, v.y, v.z); }
+  });
+  if (prevParent) prevParent.add(wgroup);
+  let zmin = 1e9, zmax = -1e9;
+  for (let i = 2; i < pts.length; i += 3) { zmin = Math.min(zmin, pts[i]); zmax = Math.max(zmax, pts[i]); }
+  if (!pts.length) { zmin = -0.7; zmax = 0.45; }
+  const slice = (z) => {
+    for (const w of [0.02, 0.04, 0.08]) {
+      let mn = 1e9, mx = -1e9, sx = 0, n = 0;
+      for (let i = 0; i < pts.length; i += 3) if (Math.abs(pts[i + 2] - z) < w) { mn = Math.min(mn, pts[i + 1]); mx = Math.max(mx, pts[i + 1]); sx += pts[i]; n++; }
+      if (n) return { min: mn, max: mx, x: sx / n };
+    }
+    return { min: -0.05, max: 0.03, x: 0 };
+  };
+  const prof = { zmin, zmax, L: zmax - zmin, slice, butt: slice(zmax - 0.02) };
+  if (id) _gunProfiles.set(id, prof);
+  return prof;
+}
+
+// 소총 낮은 견착(low ready): 개머리판을 오른쪽 어깨 오목한 곳에, 총구는 살짝 아래로
+const SHOULDER_R = new THREE.Vector3(0.212, 1.365, -0.03);
+const SHOULDER_L = new THREE.Vector3(-0.2, 1.365, -0.06);
+function poseSoldierHold(parts, prof, pistol) {
+  const mount = parts.weaponMount;
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  let rLocal, lLocal, palmR, palmL;
+  if (pistol) {
+    // 권총: 두 손으로 감싸 쥐고 가슴 앞에서 총구를 약간 아래로
+    mount.rotation.set(-0.32, 0, 0);
+    mount.position.set(0.07, 1.16, -0.34);
+    const zr = prof.zmax - prof.L * 0.2;
+    const sr = prof.slice(zr);
+    rLocal = new THREE.Vector3(sr.x + 0.004, clamp(sr.min + 0.05, sr.max - 0.11, sr.max - 0.045), zr);
+    lLocal = new THREE.Vector3(sr.x - 0.018, rLocal.y - 0.022, zr - 0.012);
+    palmR = new THREE.Vector3(-0.9, 0.25, -0.1).normalize();
+    palmL = new THREE.Vector3(0.75, 0.6, -0.1).normalize();
+  } else {
+    const pitch = -0.2;
+    mount.rotation.set(pitch, 0, 0);
+    const butt = new THREE.Vector3(0, (prof.butt.min + prof.butt.max) / 2, prof.zmax);
+    butt.applyEuler(mount.rotation);
+    mount.position.set(0.13 - butt.x, 1.29 - butt.y, -0.135 - butt.z);
+    const zr = prof.zmax - prof.L * 0.25;
+    const sr = prof.slice(zr);
+    rLocal = new THREE.Vector3(sr.x, clamp(sr.min + 0.045, sr.max - 0.14, sr.max - 0.04), zr);
+    // 왼손: 앞으로 뻗을 수 있는 만큼 (긴 총은 탄창 앞 총열 덮개)
+    const zl = prof.zmax - Math.min(prof.L * 0.44, 0.56);
+    const sl = prof.slice(zl);
+    lLocal = new THREE.Vector3(sl.x, clamp(sl.min + 0.015, sl.max - 0.09, sl.max - 0.03), zl);
+    palmR = new THREE.Vector3(-0.85, 0.35, 0).normalize();
+    palmL = new THREE.Vector3(0.35, 1, -0.05).normalize();
+  }
+  mount.updateMatrix();
+  const toGroup = (p) => p.clone().applyMatrix4(mount.matrix);
+  // 아래로 내린 총구 방향에 맞춰 손바닥 방향도 기울임
+  const q = mount.quaternion;
+  poseArm(parts.rightArm, SHOULDER_R, toGroup(rLocal), palmR.clone().applyQuaternion(q), new THREE.Vector3(0.75, -0.6, 0.25).normalize());
+  poseArm(parts.leftArm, SHOULDER_L, toGroup(lLocal), palmL.clone().applyQuaternion(q), new THREE.Vector3(-0.55, -0.8, 0.15).normalize());
+}
+window.UrbanFPS.poseSoldierHold = poseSoldierHold;
+window.UrbanFPS.gunProfile = gunProfile;
+
+// =====================================================================
 // 4안 야간투시경 (GPNVG-18 형태) — 헬멧 전면 마운트에 장착
 //  반환: { group: 헬멧 마운트 위치에 붙일 그룹, pivot: 접이 회전축, eyepieces: 접안 렌즈(발광) }
 //  pivot.rotation.x = 0 → 눈 앞으로 내림 / ≈1.35 → 헬멧 위로 접어 올림
@@ -345,32 +563,27 @@ window.UrbanFPS.AllyManager = class AllyManager {
     healCross.visible = false;
     group.add(healCross);
 
-    // 팔
-    const armGeo = new THREE.BoxGeometry(0.14, 0.48, 0.15);
-    const rightArm = new THREE.Mesh(armGeo, blackUniform);
-    rightArm.position.set(0.28, 1.17, -0.14);
-    rightArm.rotation.x = Math.PI / 2.2;
-    const leftArm = new THREE.Mesh(armGeo, blackUniform);
-    leftArm.position.set(-0.21, 1.15, -0.22);
-    leftArm.rotation.x = Math.PI / 2.2;
-    leftArm.rotation.z = -0.3;
+    // 팔: 위팔 · 아래팔 · 손 (총을 쥔 자세는 무기를 들 때 holdWeapon 이 다시 잡음)
+    const handMat = ww2 ? skinMat : new THREE.MeshStandardMaterial({ color: 0x24272b, roughness: 0.8 });
+    const rightArm = buildArmRig(blackUniform, handMat, 1);
+    const leftArm = buildArmRig(blackUniform, handMat, -1);
     group.add(rightArm, leftArm);
 
-    const parts = { leftLeg, rightLeg, leftArm, rightArm, helmet, head, skinMat, slotIdx, cls };
+    // 무기 마운트 + 기본 자세 (소총 기준) — 길리슈트 술이 이 자세에 맞춰 붙음
+    const weaponMount = new THREE.Group();
+    group.add(weaponMount);
+    poseSoldierHold({ rightArm, leftArm, weaponMount }, { zmin: -0.76, zmax: 0.47, L: 1.23, butt: { min: -0.16, max: -0.03 }, slice: (z) => (z > 0.1 ? { min: -0.11, max: -0.03, x: 0 } : { min: -0.03, max: 0.035, x: 0 }) }, false);
+
+    const parts = { leftLeg, rightLeg, leftArm, rightArm, helmet, head, skinMat, slotIdx, cls, bootMat, faceGroup };
     if (ww2) this._dressGI(group, parts);
     if (ww2 && cls) this._dressClass(group, parts, cls);
-
-    // 무기 마운트
-    const weaponMount = new THREE.Group();
-    weaponMount.position.set(0.16, 1.17, -0.28);
-    group.add(weaponMount);
 
     return { group, leftLeg, rightLeg, leftArm, rightArm, head, helmet, nvg, healCross, iffTag, weaponMount, faceGroup };
   }
 
   _spawnAlly(name, weaponIds, x, z, slotIdx) {
     const ww2 = window.UrbanFPS.MAP_THEME === 'normandy';
-    const cls = ww2 ? ({ thompson: 'assault', bar: 'auto', m1903: 'sniper', mg42: 'mg' }[weaponIds[0]] || 'rifle') : null;
+    const cls = ww2 ? ({ thompson: 'assault', bar: 'mg', stg44: 'auto', m1903: 'sniper', mg42: 'mg' }[weaponIds[0]] || 'rifle') : null;
     const { group, leftLeg, rightLeg, leftArm, rightArm, nvg, healCross, iffTag, weaponMount } = this.buildSoldier(slotIdx, cls);
     group.position.set(x, this.map.getGroundHeightAt ? this.map.getGroundHeightAt(x, z, 0.6) : 0, z);
 
@@ -386,8 +599,8 @@ window.UrbanFPS.AllyManager = class AllyManager {
     this.scene.add(group);
 
     const ally = {
-      name, slotIdx, group,
-      leftLeg, rightLeg, nvg, healCross,
+      name, slotIdx, group, cls,
+      leftLeg, rightLeg, leftArm, rightArm, nvg, healCross,
       iffTag, weaponMount,
       weaponMeshData: null,
       weaponIds,
@@ -438,8 +651,25 @@ window.UrbanFPS.AllyManager = class AllyManager {
       metal: new THREE.MeshStandardMaterial({ color: 0x55574e, roughness: 0.5, metalness: 0.6 }),
       blanket: new THREE.MeshStandardMaterial({ color: 0x4f4a36, roughness: 1 }),
       net: new THREE.MeshBasicMaterial({ color: 0x2a2a1e, wireframe: true, transparent: true, opacity: 0.7 }),
-      wood: new THREE.MeshStandardMaterial({ color: 0x6b4e32, roughness: 0.8 })
+      wood: new THREE.MeshStandardMaterial({ color: 0x6b4e32, roughness: 0.8 }),
+      leather: new THREE.MeshStandardMaterial({ color: 0x5a3e26, roughness: 0.7 }),
+      rubber: new THREE.MeshStandardMaterial({ color: 0x23251f, roughness: 0.75 })
     });
+    // 병과별 복장: 상의 · 바지 · 철모 색, 각반/장화, 탄띠, 배낭, 무릎 보호대, 부대 마크
+    const ST = {
+      rifle: { jacket: 0x8a7d58, pants: 0x5e573f, helmet: 0x4b4e36, net: true, gaiter: 0xa79a72, belt: 'cart', pack: 'haversack', patch: 'div29', helmetMark: 'div29' },
+      assault: { jacket: 0x6b6748, pants: 0x54503a, helmet: 0x45473a, net: false, boots: 'buckle', boot: 0x4a3320, belt: 'pistol', pack: 'vest', patch: 'ranger', helmetMark: 'diamond', long: true },
+      auto: { jacket: 0xa79f7c, pants: 0x9a9170, helmet: 0x50523a, net: true, boots: 'jump', boot: 0x6a4428, belt: 'pistol', pack: 'musette', patch: 'eagle', patchR: 'flag', knee: 0x8a8264, cargo: true },
+      mg: { jacket: 0x59603f, pants: 0x555b3c, helmet: 0x3f4430, net: true, gaiter: 0x8c8462, belt: 'none', pack: 'frame', patch: 'bigred1', knee: 0x4e3a26 },
+      sniper: { jacket: 0x8a7d58, pants: 0x5e573f, helmet: 0x4b4e36, net: true, gaiter: 0xa79a72, belt: 'cart', pack: 'haversack', patch: null },
+      flame: { jacket: 0x7c7553, pants: 0x6d6748, helmet: 0x4b4e36, net: false, gaiter: 0x9a8e68, belt: 'pistol', pack: 'tanks', patch: 'esb', helmetMark: 'castle', gasmask: true, gauntlet: true }
+    };
+    const st = ST[o.cls] || ST.rifle;
+    const jacket = new THREE.MeshStandardMaterial({ color: st.jacket, roughness: 0.95 });
+    o.jacketMat = jacket;
+    o.leftLeg.material.color.setHex(st.pants);
+    if (o.helmet && o.helmet.material) o.helmet.material.color.setHex(st.helmet);
+    if (o.bootMat && st.boot) o.bootMat.color.setHex(st.boot);
     const add = (parent, geo, mat, x, y, z, rx = 0, ry = 0, rz = 0) => {
       const m = new THREE.Mesh(geo, mat);
       m.position.set(x, y, z);
@@ -450,43 +680,213 @@ window.UrbanFPS.AllyManager = class AllyManager {
     };
     const B = (w, h, d) => new THREE.BoxGeometry(w, h, d);
     // 상의 (몸통 위에 덧입힘): 약간 큰 상자 + 옷깃 + 단추줄 + 가슴 주머니 덮개
-    add(group, B(0.5, 0.5, 0.3), C.jacket, 0, 1.2, 0);
-    add(group, B(0.3, 0.06, 0.24), C.jacket, 0, 1.47, 0, 0.1, 0, 0);
-    for (let k = 0; k < 4; k++) add(group, B(0.022, 0.022, 0.01), C.metal, 0, 1.4 - k * 0.1, -0.153);
-    for (const sx of [-1, 1]) add(group, B(0.12, 0.05, 0.012), C.jacket, sx * 0.12, 1.33, -0.156);
-    // 탄띠 (허리) + 앞쪽 탄입대 10칸
-    add(group, B(0.52, 0.08, 0.32), C.web, 0, 0.86, 0);
-    for (let k = 0; k < 5; k++) for (const sx of [-1, 1]) add(group, B(0.065, 0.075, 0.04), C.webDark, sx * (0.04 + k * 0.05), 0.86, -0.175);
-    add(group, B(0.06, 0.05, 0.02), C.metal, 0, 0.86, -0.17);
-    // 멜빵 (앞 두 줄 · 뒤 X)
-    for (const sx of [-1, 1]) {
+    add(group, B(0.5, st.long ? 0.6 : 0.5, 0.3), jacket, 0, st.long ? 1.15 : 1.2, 0);
+    add(group, B(0.3, 0.06, 0.24), jacket, 0, 1.47, 0, 0.1, 0, 0);
+    for (let k = 0; k < (st.long ? 5 : 4); k++) add(group, B(0.022, 0.022, 0.01), C.metal, 0, 1.4 - k * 0.1, -0.153);
+    if (o.cls !== 'auto') for (const sx of [-1, 1]) add(group, B(0.12, 0.05, 0.012), jacket, sx * 0.12, 1.33, -0.156);
+    // 허리띠: 소총 탄띠(10칸) · 권총 벨트(작은 주머니 2) · 없음(BAR 탄띠를 따로 맴)
+    if (st.belt !== 'none') {
+      add(group, B(0.52, st.belt === 'cart' ? 0.08 : 0.05, 0.32), C.web, 0, 0.86, 0);
+      add(group, B(0.06, 0.05, 0.02), C.metal, 0, 0.86, -0.17);
+      if (st.belt === 'cart') for (let k = 0; k < 5; k++) for (const sx of [-1, 1]) add(group, B(0.065, 0.075, 0.04), C.webDark, sx * (0.04 + k * 0.05), 0.86, -0.175);
+      else for (const sx of [-1, 1]) add(group, B(0.07, 0.09, 0.04), C.webDark, sx * 0.17, 0.85, -0.17);
+    }
+    // 멜빵 (앞 두 줄 · 뒤 X) — 강습 조끼 · 화염방사기 멜빵을 입은 병과는 생략
+    if (st.pack !== 'vest' && st.pack !== 'tanks') for (const sx of [-1, 1]) {
       add(group, B(0.045, 0.5, 0.012), C.web, sx * 0.12, 1.13, -0.157, 0, 0, sx * 0.05);
       add(group, B(0.045, 0.52, 0.012), C.web, sx * 0.05, 1.12, 0.157, 0, 0, sx * 0.35);
     }
-    // 배낭 (해버색) + 침낭 말이 + 야전삽
-    add(group, B(0.3, 0.3, 0.12), C.webDark, 0, 1.2, 0.22);
-    add(group, new THREE.CylinderGeometry(0.06, 0.06, 0.38, 10), C.blanket, 0, 1.4, 0.23, 0, 0, Math.PI / 2);
-    add(group, B(0.14, 0.2, 0.03), C.webDark, 0, 1.0, 0.29);
-    add(group, B(0.03, 0.18, 0.03), C.wood, 0, 0.84, 0.3);
-    // 수통 (오른쪽 엉덩이) · 구급 주머니 (왼쪽 앞) · 총검집
-    add(group, new THREE.CylinderGeometry(0.055, 0.055, 0.16, 10), C.webDark, 0.24, 0.76, 0.08);
-    add(group, B(0.09, 0.07, 0.04), C.web, -0.2, 0.78, -0.15);
-    add(group, B(0.03, 0.28, 0.03), C.webDark, -0.26, 0.66, 0.05, 0.1, 0, 0);
-    // 캔버스 각반 (다리와 함께 움직임) · 바짓단 주름
-    for (const leg of [o.leftLeg, o.rightLeg]) {
-      add(leg, B(0.21, 0.24, 0.23), C.gaiter, 0, -0.25, 0);
-      for (let k = 0; k < 3; k++) add(leg, B(0.215, 0.012, 0.235), C.webDark, 0, -0.33 + k * 0.08, 0);
+    // 등짐
+    if (st.pack === 'haversack') {
+      add(group, B(0.3, 0.3, 0.12), C.webDark, 0, 1.2, 0.22);
+      add(group, new THREE.CylinderGeometry(0.06, 0.06, 0.38, 10), C.blanket, 0, 1.4, 0.23, 0, 0, Math.PI / 2);
+      add(group, B(0.14, 0.2, 0.03), C.webDark, 0, 1.0, 0.29);
+      add(group, B(0.03, 0.18, 0.03), C.wood, 0, 0.84, 0.3);
+    } else if (st.pack === 'vest') {
+      // 오마하 강습 조끼: 앞에 큰 주머니 4개 + 등 쪽 큰 주머니
+      add(group, B(0.46, 0.42, 0.04), C.web, 0, 1.17, -0.16);
+      for (const sx of [-1, 1]) for (const y of [1.3, 1.08]) {
+        add(group, B(0.15, 0.15, 0.06), C.webDark, sx * 0.12, y, -0.19);
+        add(group, B(0.155, 0.045, 0.064), C.web, sx * 0.12, y + 0.065, -0.19);
+      }
+      add(group, B(0.36, 0.26, 0.1), C.web, 0, 1.12, 0.2);
+    } else if (st.pack === 'musette') {
+      // 공수부대: 엉덩이 쪽 머세트 가방 + 다리에 묶은 방독면 가방 · 반달형 쌍 주머니
+      add(group, B(0.26, 0.22, 0.1), C.webDark, 0, 0.98, 0.22);
+      add(group, B(0.27, 0.06, 0.105), C.web, 0, 1.08, 0.22);
+      add(group, B(0.09, 0.16, 0.12), C.rubber, -0.24, 0.92, 0.0);
+      add(o.leftLeg, B(0.05, 0.16, 0.13), C.webDark, -0.12, 0.12, 0.0);
+    } else if (st.pack === 'frame') {
+      add(group, B(0.34, 0.4, 0.07), C.wood, 0, 1.18, 0.2);
+      add(group, B(0.3, 0.26, 0.12), C.webDark, 0, 1.12, 0.26);
+    } else if (st.pack === 'tanks') {
+      // M2-2 화염방사기 등짐: 연료통 2개 + 가운데 위 질소 압축 구 + 지게 틀 + 호스
+      const tankM = new THREE.MeshStandardMaterial({ color: 0x4b5236, roughness: 0.6, metalness: 0.35 });
+      for (const sx of [-1, 1]) {
+        add(group, new THREE.CylinderGeometry(0.1, 0.1, 0.56, 16), tankM, sx * 0.11, 1.12, 0.26);
+        add(group, new THREE.SphereGeometry(0.1, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), tankM, sx * 0.11, 1.4, 0.26);
+        add(group, new THREE.SphereGeometry(0.1, 14, 8, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), tankM, sx * 0.11, 0.84, 0.26);
+        add(group, new THREE.CylinderGeometry(0.02, 0.02, 0.05, 10), C.metal, sx * 0.11, 1.52, 0.26);
+        // 어깨 멜빵
+        add(group, B(0.05, 0.5, 0.014), C.web, sx * 0.12, 1.15, -0.158, 0, 0, sx * 0.04);
+      }
+      add(group, new THREE.SphereGeometry(0.075, 14, 10), C.metal, 0, 1.33, 0.32);
+      add(group, B(0.36, 0.04, 0.05), C.metal, 0, 0.92, 0.2);
+      add(group, B(0.36, 0.04, 0.05), C.metal, 0, 1.36, 0.2);
+      const hp = [new THREE.Vector3(0.11, 0.82, 0.3), new THREE.Vector3(0.22, 0.72, 0.18), new THREE.Vector3(0.26, 0.85, -0.05), new THREE.Vector3(0.2, 1.0, -0.2)];
+      add(group, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(hp), 16, 0.016, 8, false), C.rubber, 0, 0, 0);
     }
-    // 손 (팔 끝)
-    for (const arm of [o.leftArm, o.rightArm]) add(arm, B(0.1, 0.1, 0.11), o.skinMat, 0, -0.28, 0);
-    // 철모 그물 · 턱끈 (풀어서 늘어뜨림)
-    const net = add(group, new THREE.SphereGeometry(0.178, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), C.net, 0, 1.66, 0);
-    net.scale.set(1, 0.86, 1.06);
-    net.castShadow = false;
+    // 수통 (오른쪽 엉덩이) · 구급 주머니 (왼쪽 앞)
+    add(group, new THREE.CylinderGeometry(0.055, 0.055, 0.16, 10), C.webDark, 0.24, 0.76, 0.08);
+    if (st.belt !== 'none') add(group, B(0.09, 0.07, 0.04), C.web, -0.2, 0.78, -0.15);
+    // 다리: 캔버스 각반 · 버클 전투화 · 점프 부츠 · 무릎 보호대 · 건빵 주머니
+    for (const leg of [o.leftLeg, o.rightLeg]) {
+      if (st.gaiter) {
+        const gm = new THREE.MeshStandardMaterial({ color: st.gaiter, roughness: 0.95 });
+        add(leg, B(0.21, 0.24, 0.23), gm, 0, -0.25, 0);
+        for (let k = 0; k < 3; k++) add(leg, B(0.215, 0.012, 0.235), C.webDark, 0, -0.33 + k * 0.08, 0);
+      } else if (st.boots === 'buckle') {
+        add(leg, B(0.205, 0.2, 0.225), o.bootMat, 0, -0.26, 0);
+        for (const y of [-0.21, -0.29]) {
+          add(leg, B(0.21, 0.02, 0.23), C.leather, 0, y, 0);
+          add(leg, B(0.035, 0.03, 0.012), C.metal, 0.07, y, -0.118);
+        }
+      } else if (st.boots === 'jump') {
+        add(leg, B(0.205, 0.26, 0.225), o.bootMat, 0, -0.24, 0);
+        for (let k = 0; k < 5; k++) add(leg, B(0.06, 0.008, 0.008), C.rubber, 0, -0.33 + k * 0.045, -0.115);
+      }
+      if (st.knee) {
+        const km = new THREE.MeshStandardMaterial({ color: st.knee, roughness: 0.8 });
+        add(leg, B(0.17, 0.12, 0.03), km, 0, 0.06, -0.115);
+        for (const y of [0.1, 0.02]) add(leg, B(0.2, 0.014, 0.225), C.webDark, 0, y, 0);
+      }
+      if (st.cargo) {
+        const sx = leg === o.leftLeg ? -1 : 1;
+        add(leg, B(0.035, 0.15, 0.15), o.leftLeg.material, sx * 0.105, 0.06, -0.01);
+        add(leg, B(0.038, 0.04, 0.155), jacket, sx * 0.106, 0.13, -0.01);
+      }
+    }
+    // 소매: 상의와 같은 천 (손은 buildArmRig 에서 피부로)
+    for (const arm of [o.leftArm, o.rightArm]) for (const m of arm.userData.sleeves) m.material = jacket;
+    // 어깨 부대 마크 (왼쪽 위팔) · 공수부대는 오른쪽 어깨에 성조기 완장
+    if (st.patch) this._onSleeve(o.leftArm, o.leftArm.userData.upper, new THREE.Mesh(new THREE.PlaneGeometry(0.075, st.patch === 'eagle' ? 0.095 : 0.075), this._insignia(st.patch)), 0.085, 0.053);
+    if (st.patchR) this._onSleeve(o.rightArm, o.rightArm.userData.upper, new THREE.Mesh(new THREE.PlaneGeometry(0.085, 0.055), this._insignia(st.patchR)), 0.08, 0.053);
+    // 화염방사병: 방염 가죽 장갑(긴 소매 덮개)
+    if (st.gauntlet) {
+      for (const arm of [o.leftArm, o.rightArm]) {
+        arm.userData.hand.material = C.leather;
+        const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.054, 0.05, 0.11, 12), C.leather);
+        cuff.position.y = -ARM_FORE / 2 + 0.05;
+        cuff.castShadow = true;
+        arm.userData.fore.add(cuff);
+      }
+    }
+    // 철모: 그물 · 턱끈 · 마크
+    if (st.net) {
+      const net = add(group, new THREE.SphereGeometry(0.178, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), C.net, 0, 1.66, 0);
+      net.scale.set(1, 0.86, 1.06);
+      net.castShadow = false;
+    }
     for (const sx of [-1, 1]) add(group, B(0.012, 0.12, 0.018), C.webDark, sx * 0.16, 1.6, 0.02, 0, 0, sx * 0.15);
+    const helmetDecal = (kind, back) => {
+      const el = 0.42;
+      const n = new THREE.Vector3(0, Math.sin(el), (back ? 1 : -1) * Math.cos(el) * 1.06).normalize();
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(kind === 'diamond' ? 0.07 : 0.06, kind === 'diamond' ? 0.07 : 0.06), this._insignia(kind));
+      m.position.set(0, 1.66 + Math.sin(el) * 0.148, (back ? 1 : -1) * Math.cos(el) * 0.185);
+      m.lookAt(m.position.clone().add(n));
+      group.add(m);
+      return m;
+    };
+    if (st.helmetMark) helmetDecal(st.helmetMark, st.helmetMark === 'diamond');
+    // 화염방사병: M2 강습용 방독면 (얼굴을 덮는 고무 면체 + 두 눈 렌즈 + 정화통)
+    if (st.gasmask) {
+      const face = add(group, new THREE.SphereGeometry(0.13, 16, 10, Math.PI * 1.12, Math.PI * 0.76, Math.PI * 0.28, Math.PI * 0.5), C.rubber, 0, 1.585, 0.0);
+      face.scale.set(1.05, 1.15, 1.08);
+      const lensM = new THREE.MeshStandardMaterial({ color: 0x3a4a50, roughness: 0.05, metalness: 0.7 });
+      for (const sx of [-1, 1]) {
+        add(group, new THREE.CylinderGeometry(0.032, 0.032, 0.02, 16).rotateX(Math.PI / 2), C.metal, sx * 0.048, 1.615, -0.135);
+        add(group, new THREE.CircleGeometry(0.026, 16), lensM, sx * 0.048, 1.615, -0.146, 0, Math.PI, 0);
+      }
+      add(group, new THREE.CylinderGeometry(0.03, 0.036, 0.06, 14).rotateX(Math.PI / 2), C.metal, 0, 1.525, -0.155);
+      add(group, new THREE.CylinderGeometry(0.038, 0.038, 0.05, 14).rotateX(Math.PI / 2), C.rubber, 0, 1.52, -0.19);
+      for (const sx of [-1, 1]) add(group, B(0.012, 0.012, 0.2), C.rubber, sx * 0.125, 1.6, 0.0);
+      if (o.faceGroup) o.faceGroup.visible = false;
+    }
     // 분대원마다 조금씩 다르게: 수류탄을 멜빵에 · 탄약 띠(반도리어)
-    if (o.slotIdx % 2 === 0) for (const sx of [-1, 1]) add(group, new THREE.SphereGeometry(0.035, 8, 6), C.metal, sx * 0.12, 1.24, -0.18);
-    if (o.slotIdx % 3 === 1) add(group, B(0.06, 0.62, 0.02), C.webDark, 0.02, 1.15, -0.165, 0, 0, 0.62);
+    if (o.cls === 'rifle' || !o.cls) {
+      if (o.slotIdx % 2 === 0) for (const sx of [-1, 1]) add(group, new THREE.SphereGeometry(0.035, 8, 6), C.metal, sx * 0.12, 1.24, -0.18);
+    }
+  }
+
+  // 팔(위팔 · 아래팔 메시)의 바깥쪽 면에 붙이기: 팔 자세가 바뀌어도 함께 움직임
+  _onSleeve(arm, seg, mesh, along, out = 0.052) {
+    const side = arm.userData.side;
+    const outL = new THREE.Vector3(side, 0, 0).applyQuaternion(seg.quaternion.clone().invert());
+    outL.y = 0; outL.normalize();
+    const Y = new THREE.Vector3(0, 1, 0);
+    const X = new THREE.Vector3().crossVectors(Y, outL);
+    mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, outL));
+    mesh.position.copy(outL).multiplyScalar(out).addScaledVector(Y, along);
+    seg.add(mesh);
+    return mesh;
+  }
+
+  // 부대 마크 · 철모 표식 (캔버스로 그림, 종류별 1번만 생성)
+  _insignia(kind) {
+    this._insig = this._insig || {};
+    if (this._insig[kind]) return this._insig[kind];
+    const c = document.createElement('canvas');
+    c.width = 64; c.height = 64;
+    const x = c.getContext('2d');
+    const circ = (cx, cy, r, col) => { x.fillStyle = col; x.beginPath(); x.arc(cx, cy, r, 0, Math.PI * 2); x.fill(); };
+    if (kind === 'div29') {
+      // 29사단: 파랑 · 회색 태극 모양
+      circ(32, 32, 30, '#1f3a7a');
+      x.fillStyle = '#9aa0a6';
+      x.beginPath(); x.arc(32, 32, 30, -Math.PI / 2, Math.PI / 2); x.arc(32, 47, 15, Math.PI / 2, -Math.PI / 2, true); x.arc(32, 17, 15, Math.PI / 2, -Math.PI / 2, false); x.fill();
+    } else if (kind === 'ranger') {
+      // 레인저 두루마리 마크
+      x.fillStyle = '#111'; x.beginPath(); x.moveTo(2, 18); x.quadraticCurveTo(32, 6, 62, 18); x.lineTo(62, 46); x.quadraticCurveTo(32, 34, 2, 46); x.closePath(); x.fill();
+      x.strokeStyle = '#e8892b'; x.lineWidth = 3; x.stroke();
+      x.fillStyle = '#e8892b'; x.font = 'bold 11px sans-serif'; x.textAlign = 'center'; x.fillText('RANGER', 32, 36);
+    } else if (kind === 'diamond') {
+      // 2레인저 대대: 철모 뒤 주황 마름모
+      x.fillStyle = '#e8892b'; x.beginPath(); x.moveTo(32, 4); x.lineTo(60, 32); x.lineTo(32, 60); x.lineTo(4, 32); x.closePath(); x.fill();
+      x.fillStyle = '#fff'; x.fillRect(29, 18, 6, 28);
+    } else if (kind === 'eagle') {
+      // 공수사단: 검은 방패 + 흰 독수리 머리 + 위에 AIRBORNE 탭
+      x.fillStyle = '#111'; x.fillRect(4, 0, 56, 12);
+      x.fillStyle = '#e8d488'; x.font = 'bold 8px sans-serif'; x.textAlign = 'center'; x.fillText('AIRBORNE', 32, 9);
+      x.fillStyle = '#111'; x.beginPath(); x.moveTo(6, 14); x.lineTo(58, 14); x.lineTo(58, 44); x.quadraticCurveTo(32, 66, 6, 44); x.closePath(); x.fill();
+      circ(30, 34, 12, '#f4f1e8');
+      x.fillStyle = '#e0a020'; x.beginPath(); x.moveTo(38, 32); x.lineTo(50, 38); x.lineTo(38, 40); x.closePath(); x.fill();
+      circ(33, 31, 2, '#111');
+    } else if (kind === 'flag') {
+      x.fillStyle = '#f4f1e8'; x.fillRect(0, 8, 64, 48);
+      x.fillStyle = '#b22234'; for (let k = 0; k < 7; k++) x.fillRect(0, 8 + k * 7, 64, 3.5);
+      x.fillStyle = '#3c3b6e'; x.fillRect(0, 8, 28, 24);
+      x.fillStyle = '#fff'; for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) x.fillRect(3 + i * 7, 11 + j * 7, 2, 2);
+    } else if (kind === 'bigred1') {
+      // 1사단: 올리브 방패 + 빨간 1
+      x.fillStyle = '#4a5034'; x.beginPath(); x.moveTo(6, 4); x.lineTo(58, 4); x.lineTo(58, 44); x.quadraticCurveTo(32, 66, 6, 44); x.closePath(); x.fill();
+      x.fillStyle = '#c0201c'; x.fillRect(27, 12, 10, 38); x.beginPath(); x.moveTo(27, 12); x.lineTo(19, 20); x.lineTo(27, 22); x.fill();
+    } else if (kind === 'esb') {
+      // 공병 특수여단: 파란 원 + 금색 닻
+      circ(32, 32, 29, '#1d4f91');
+      x.strokeStyle = '#e6c25a'; x.lineWidth = 4;
+      x.beginPath(); x.moveTo(32, 12); x.lineTo(32, 50); x.moveTo(20, 20); x.lineTo(44, 20); x.stroke();
+      x.beginPath(); x.arc(32, 36, 14, 0.2, Math.PI - 0.2); x.stroke();
+    } else if (kind === 'castle') {
+      // 공병 성 표식 (흰색)
+      x.fillStyle = '#eeeadc';
+      x.fillRect(10, 26, 44, 26);
+      for (const cx of [10, 26, 42]) x.fillRect(cx, 14, 12, 14);
+      x.fillStyle = 'rgba(0,0,0,0)'; x.clearRect(28, 38, 8, 14);
+    }
+    const t = new THREE.CanvasTexture(c);
+    const m = new THREE.MeshStandardMaterial({ map: t, transparent: true, alphaTest: 0.3, roughness: 0.85, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 });
+    this._insig[kind] = m;
+    return m;
   }
 
   // 병과별 장구: 기관총 사수 = X자 탄띠 · 저격수 = 길리슈트 · 돌격병 = 탄창 주머니 · 자동소총수 = BAR 탄띠
@@ -510,6 +910,19 @@ window.UrbanFPS.AllyManager = class AllyManager {
       return m;
     };
     const B = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+    const leather = M.leather || (M.leather = new THREE.MeshStandardMaterial({ color: 0x5a3e26, roughness: 0.7 }));
+    // 팔(위팔 · 아래팔 메시)의 바깥쪽 면에 붙이기: 팔 자세가 바뀌어도 함께 움직임
+    const onSleeve = (arm, seg, mesh, along, out = 0.052) => {
+      const side = arm.userData.side;
+      const outL = new THREE.Vector3(side, 0, 0).applyQuaternion(seg.quaternion.clone().invert());
+      outL.y = 0; outL.normalize();
+      const Y = new THREE.Vector3(0, 1, 0);
+      const X = new THREE.Vector3().crossVectors(Y, outL);
+      mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, outL));
+      mesh.position.copy(outL).multiplyScalar(out).addScaledVector(Y, along);
+      seg.add(mesh);
+      return mesh;
+    };
     if (cls === 'mg') {
       // 어깨에서 반대편 허리로 X자로 두른 MG42 탄띠 (앞 · 뒤), 탄띠마다 황동 탄 줄
       const round = new THREE.CylinderGeometry(0.0085, 0.0085, 0.07, 6);
@@ -529,62 +942,182 @@ window.UrbanFPS.AllyManager = class AllyManager {
       }
       // 허리의 탄약통 + 예비 총열 통
       add(group, B(0.1, 0.17, 0.2), M.can, -0.3, 0.78, 0.02);
+      // BAR 탄띠 (M1937): 허리 앞에 20발 탄창 주머니 6칸
+      for (let k = 0; k < 6; k++) {
+        const x = -0.19 + k * 0.076;
+        add(group, B(0.068, 0.12, 0.05), M.webDark, x, 0.86, -0.2);
+        add(group, B(0.07, 0.03, 0.054), M.web, x, 0.93, -0.2);
+        add(group, new THREE.CylinderGeometry(0.007, 0.007, 0.006, 8).rotateX(Math.PI / 2), M.brass, x, 0.92, -0.228);
+      }
+      // 철모 위 방풍 고글 (가죽 띠로 철모를 두름)
+      const band = add(group, new THREE.TorusGeometry(0.172, 0.009, 6, 28), leather, 0, 1.675, 0, Math.PI / 2 - 0.12, 0, 0);
+      band.scale.set(1, 1.06, 1);
+      for (const sx of [-1, 1]) {
+        add(group, new THREE.CylinderGeometry(0.03, 0.033, 0.03, 14).rotateX(Math.PI / 2), M.link, sx * 0.045, 1.705, -0.165, -0.45, 0, 0);
+        const lens = add(group, new THREE.CircleGeometry(0.024, 14), M.lens || (M.lens = new THREE.MeshStandardMaterial({ color: 0x9fb8b0, roughness: 0.05, metalness: 0.6, transparent: true, opacity: 0.75 })), sx * 0.045, 1.712, -0.181, -0.45 + Math.PI, 0, 0);
+        lens.rotation.set(Math.PI + 0.45, 0, 0);
+      }
+      // 배낭 위에 담요 말이 (무거운 짐)
+      add(group, new THREE.CylinderGeometry(0.06, 0.06, 0.46, 12).rotateZ(Math.PI / 2), M.hood, 0, 1.4, 0.22);
+      for (const sx of [-0.15, 0.15]) add(group, new THREE.TorusGeometry(0.062, 0.006, 4, 14).rotateY(Math.PI / 2), leather, sx, 1.4, 0.22);
       add(group, new THREE.CylinderGeometry(0.035, 0.035, 0.5, 10), M.webDark, 0.08, 1.15, 0.33, 0, 0, 0.5);
     } else if (cls === 'sniper') {
-      // 길리슈트: 삼베 · 끈 조각이 온몸에 덥수룩하게 (InstancedMesh 로 가볍게)
-      const pal = [0x5d5a3a, 0x6b6440, 0x4a4a2c, 0x7a6a46, 0x3f4a2a, 0x847753, 0x2f3a22].map((h) => new THREE.Color(h));
-      const tuftGeo = new THREE.BoxGeometry(0.03, 1, 0.008);
-      tuftGeo.translate(0, -0.5, 0); // 위쪽 끝을 기준으로 늘어짐
-      const tufts = (parent, n, place) => {
-        const im = new THREE.InstancedMesh(tuftGeo, M.burlap, n);
-        const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), pos = new THREE.Vector3(), sc = new THREE.Vector3();
+      // 길리슈트: 위장 작업복 위에 삼베 술 수백 가닥이 층층이 늘어져 몸 윤곽을 지움 (InstancedMesh 로 가볍게)
+      const camo = window.UrbanFPS.camoPaintTex ? window.UrbanFPS.camoPaintTex() : null;
+      const smock = new THREE.MeshStandardMaterial({ map: camo, color: 0x9a9480, roughness: 1 });
+      for (const m of [o.leftLeg, o.rightLeg]) m.material = smock;
+      for (const arm of [o.leftArm, o.rightArm]) for (const m of arm.userData.sleeves) m.material = smock;
+      for (const c of group.children) if (c.material === o.jacketMat) c.material = smock;
+      const stripMat = new THREE.MeshStandardMaterial({
+        map: window.UrbanFPS.burlapStripTex ? window.UrbanFPS.burlapStripTex() : null,
+        alphaTest: 0.45, side: THREE.DoubleSide, roughness: 1
+      });
+      const depthMat = window.UrbanFPS.burlapDepthMat ? window.UrbanFPS.burlapDepthMat() : null;
+      const fiberMat = new THREE.MeshStandardMaterial({ map: window.UrbanFPS.burlapFiberTex ? window.UrbanFPS.burlapFiberTex() : null, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 1 });
+      // 얼굴: 위장 크림을 바른 피부 · 가죽 장갑
+      if (o.skinMat) o.skinMat.color.setHex(0x8a7556);
+      const glove = new THREE.MeshStandardMaterial({ color: 0x4e3d2b, roughness: 0.85 });
+      for (const arm of [o.leftArm, o.rightArm]) arm.userData.hand.material = glove;
+      const pal = [0x5b5a3c, 0x6e5f40, 0x8a7a55, 0x3d4a2c, 0x7d7650, 0x4a3d2c, 0x6b6a45, 0x9a8a62, 0x535a36].map((h) => new THREE.Color(h));
+      // 한 가닥: 위쪽 끝이 원점, 아래로 늘어지며 끝이 바깥(+Z)으로 휨. 모양 3종 (곧음 · 왼쪽 말림 · 오른쪽 말림 + 비틀림)
+      const mkStrip = (curl, twistAmt) => {
+        const geo = new THREE.PlaneGeometry(1, 1, 2, 7);
+        geo.translate(0, -0.5, 0);
+        const sp = geo.attributes.position;
+        for (let i = 0; i < sp.count; i++) {
+          const y = -sp.getY(i), xx = sp.getX(i);
+          // 가로로 살짝 오목(골) + 아래로 갈수록 바깥으로 휨 + 말림 · 비틀림
+          const tw = y * twistAmt;
+          const nx = xx * Math.cos(tw), nz = xx * Math.sin(tw);
+          sp.setX(i, nx + curl * y * y * 0.35);
+          sp.setZ(i, nz + y * y * 0.3 - Math.abs(xx) * 0.12);
+        }
+        geo.computeVertexNormals();
+        return geo;
+      };
+      const stripGeos = [mkStrip(0, 0.4), mkStrip(0.5, 1.6), mkStrip(-0.5, -1.4)];
+      const fiberGeo = mkStrip(0.2, 0.8);
+      const R = (a, b) => a + Math.random() * (b - a);
+      const tmpY = new THREE.Vector3(), tmpZ = new THREE.Vector3(), tmpX = new THREE.Vector3();
+      const basis = new THREE.Matrix4(), twist = new THREE.Quaternion(), qq = new THREE.Quaternion();
+      const AXY = new THREE.Vector3(0, 1, 0);
+      // place(i) → { p: 붙는 점, n: 바깥 방향, d: 아래 방향(부모 기준), len, w, tilt }
+      const strips = (parent, n, place, tag) => {
+        // 모양 3종으로 나눠 InstancedMesh 3개 + 잔 실오라기 1개
+        const parts = stripGeos.map((g) => ({ geo: g, list: [] }));
+        for (let i = 0; i < n; i++) parts[i % 3].list.push(place(i));
+        const fibers = [];
+        for (let i = 0; i < Math.round(n * 0.35); i++) { const f = place(i); f.w *= 0.45; f.len *= R(0.9, 1.3); f.fiber = true; fibers.push(f); }
+        let first = null;
+        for (const part of [...parts, { geo: fiberGeo, list: fibers, fiber: true }]) {
+          if (!part.list.length) continue;
+          const im = buildIM(part.geo, part.fiber ? fiberMat : stripMat, part.list);
+          if (tag) im.userData.headGear = true;
+          parent.add(im);
+          if (!first) first = im;
+        }
+        return first;
+      };
+      const buildIM = (geo, mat, list) => {
+        const n = list.length;
+        const im = new THREE.InstancedMesh(geo, mat, n);
+        const m4 = new THREE.Matrix4(), sc = new THREE.Vector3(), col = new THREE.Color();
         for (let i = 0; i < n; i++) {
-          const p = place(i);
-          pos.set(p[0], p[1], p[2]);
-          e.set(p[3], p[4], p[5]);
-          q.setFromEuler(e);
-          sc.set(0.7 + Math.random() * 0.9, p[6], 1);
-          m4.compose(pos, q, sc);
+          const s = list[i];
+          // 늘어지는 방향 = 아래 + 바깥으로 약간
+          const dir = s.d.clone().addScaledVector(s.n, s.tilt).normalize();
+          tmpY.copy(dir).negate();
+          tmpZ.copy(s.n).addScaledVector(tmpY, -s.n.dot(tmpY)).normalize();
+          tmpX.crossVectors(tmpY, tmpZ);
+          basis.makeBasis(tmpX, tmpY, tmpZ);
+          qq.setFromRotationMatrix(basis);
+          twist.setFromAxisAngle(AXY, R(-0.6, 0.6));
+          qq.multiply(twist);
+          sc.set(s.w, s.len, s.len);
+          m4.compose(s.p, qq, sc);
           im.setMatrixAt(i, m4);
-          im.setColorAt(i, pal[Math.floor(Math.random() * pal.length)]);
+          col.copy(pal[Math.floor(Math.random() * pal.length)]).multiplyScalar(R(0.78, 1.15) * (s.inner ? 0.55 : 1));
+          if (s.fiber) col.lerp(new THREE.Color(0xb8aa82), 0.4);
+          im.setColorAt(i, col);
         }
         im.castShadow = true;
-        parent.add(im);
+        im.receiveShadow = true;
+        if (depthMat) im.customDepthMaterial = depthMat;
         return im;
       };
-      const R = () => (Math.random() - 0.5);
-      // 몸통: 타원 둘레에 여러 층
-      tufts(group, 150, () => {
+      const DOWN = new THREE.Vector3(0, -1, 0);
+      const ell = (rx, rz, a) => ({ p: new THREE.Vector3(Math.cos(a) * rx, 0, Math.sin(a) * rz), n: new THREE.Vector3(Math.cos(a) / rx, 0, Math.sin(a) / rz).normalize() });
+      // 몸통: 어깨부터 허벅지까지 여러 층 (위층일수록 길게 덮음)
+      strips(group, 460, () => {
         const a = Math.random() * Math.PI * 2;
-        const y = 0.8 + Math.random() * 0.72;
-        const rx = 0.27 + Math.random() * 0.04, rz = 0.18 + Math.random() * 0.04;
-        const x = Math.cos(a) * rx, z = Math.sin(a) * rz;
-        return [x, y, z, Math.sin(a) * 0.35 + R() * 0.5, -a + Math.PI / 2, -Math.cos(a) * 0.35 + R() * 0.5, 0.14 + Math.random() * 0.16];
+        const e = ell(R(0.26, 0.3), R(0.18, 0.22), a);
+        const inner = Math.random() < 0.35; // 안쪽 층: 몸에 붙어 짧고 그늘져 어두움
+        if (inner) e.p.multiplyScalar(0.93);
+        e.p.y = R(0.78, 1.48);
+        return { p: e.p, n: e.n, d: DOWN, len: inner ? R(0.14, 0.28) : R(0.2, 0.46), w: R(0.035, 0.065), tilt: inner ? R(0.0, 0.12) : R(0.1, 0.45), inner };
       });
-      // 두건: 철모를 덮는 삼베 + 머리 둘레로 늘어진 술 (얼굴 앞은 비움)
-      const hood = add(group, new THREE.SphereGeometry(0.19, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), M.hood, 0, 1.655, 0.005);
-      hood.scale.set(1, 0.9, 1.08);
-      const hoodTufts = tufts(group, 90, () => {
-        let a = Math.random() * Math.PI * 2;
-        // 앞쪽(-z, a≈-π/2) ±50° 는 얼굴이라 짧게
-        const front = Math.abs(((a + Math.PI / 2 + Math.PI * 3) % (Math.PI * 2)) - Math.PI) < 0.9;
-        const el = Math.random() * 0.9;
-        const r = 0.19 * Math.cos(el) + 0.005;
-        const y = 1.66 + 0.17 * Math.sin(el);
-        return [Math.cos(a) * r, y, Math.sin(a) * r * 1.08, Math.sin(a) * 0.5 + R() * 0.4, -a + Math.PI / 2, -Math.cos(a) * 0.5 + R() * 0.4, front ? 0.04 + Math.random() * 0.04 : 0.1 + Math.random() * 0.16];
+      // 어깨 위: 바깥으로 넘겨 덮음
+      strips(group, 90, () => {
+        const a = Math.random() * Math.PI * 2;
+        const e = ell(R(0.12, 0.24), R(0.08, 0.15), a);
+        e.p.y = R(1.47, 1.53);
+        return { p: e.p, n: e.n, d: DOWN, len: R(0.16, 0.3), w: R(0.04, 0.06), tilt: R(0.6, 1.1) };
       });
-      hoodTufts.userData.headGear = true;
-      // 팔 · 다리 (함께 움직이도록 자식으로)
-      for (const arm of [o.leftArm, o.rightArm]) {
-        tufts(arm, 40, () => {
-          const a = Math.random() * Math.PI * 2;
-          return [Math.cos(a) * 0.08, -0.2 + Math.random() * 0.42, Math.sin(a) * 0.085, R() * 0.6, -a + Math.PI / 2, R() * 0.6, 0.08 + Math.random() * 0.1];
-        });
+      // 두건: 위장 천 두건 + 머리 위 · 옆 · 뒤로 수북한 술 (얼굴 앞은 짧게)
+      const hood = add(group, new THREE.SphereGeometry(0.195, 14, 9, 0, Math.PI * 2, 0, Math.PI * 0.58), smock, 0, 1.64, 0.005);
+      hood.scale.set(1, 0.95, 1.1);
+      hood.userData.headGear = true;
+      strips(group, 230, () => {
+        const a = Math.random() * Math.PI * 2;
+        const el = R(0, 1.35);
+        const n = new THREE.Vector3(Math.cos(a) * Math.cos(el), Math.sin(el), Math.sin(a) * Math.cos(el) * 1.1).normalize();
+        const p = new THREE.Vector3(Math.cos(a) * Math.cos(el) * 0.2, 1.64 + Math.sin(el) * 0.19, Math.sin(a) * Math.cos(el) * 0.22);
+        // 얼굴(-Z 방향) 앞쪽 낮은 곳은 짧은 술만
+        const face = n.z < -0.55 && el < 0.7;
+        const nh = new THREE.Vector3(n.x, 0, n.z).normalize();
+        return { p, n: nh.lengthSq() > 0.01 ? nh : new THREE.Vector3(0, 0, 1), d: DOWN, len: face ? R(0.03, 0.07) : R(0.14, 0.34), w: R(0.035, 0.055), tilt: R(0.1, 0.5) + Math.sin(el) * 0.4 };
+      }, true);
+      // 얼굴 가리개: 두건 앞에서 코 아래로 늘어진 위장 그물 (눈은 보이게)
+      {
+        const nc = document.createElement('canvas');
+        nc.width = 128; nc.height = 128;
+        const x = nc.getContext('2d');
+        x.strokeStyle = 'rgba(70,72,50,1)'; x.lineWidth = 2.2;
+        for (let k = -128; k < 256; k += 12) { x.beginPath(); x.moveTo(k, 0); x.lineTo(k + 128, 128); x.stroke(); x.beginPath(); x.moveTo(k + 128, 0); x.lineTo(k, 128); x.stroke(); }
+        for (let i = 0; i < 40; i++) { x.fillStyle = `rgba(${Math.random() < 0.5 ? '95,90,60' : '60,70,40'},1)`; x.fillRect(Math.random() * 128, Math.random() * 128, 4 + Math.random() * 8, 2 + Math.random() * 4); }
+        const nt = new THREE.CanvasTexture(nc);
+        nt.wrapS = nt.wrapT = THREE.RepeatWrapping;
+        nt.repeat.set(2, 1.2);
+        const veilMat = new THREE.MeshStandardMaterial({ map: nt, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 1, transparent: false });
+        const vg = new THREE.CylinderGeometry(0.15, 0.17, 0.13, 16, 3, true, Math.PI * 0.62, Math.PI * 0.76);
+        const vp = vg.attributes.position;
+        for (let i = 0; i < vp.count; i++) { const y = vp.getY(i); if (y < 0) vp.setZ(i, vp.getZ(i) * (1 + Math.sin(vp.getX(i) * 20) * 0.04)); }
+        vg.computeVertexNormals();
+        const veil = new THREE.Mesh(vg, veilMat);
+        veil.position.set(0, 1.5, 0.0);
+        veil.userData.headGear = true;
+        group.add(veil);
       }
+      // 팔: 팔이 앞으로 들려 있으므로 '세계 기준 아래'를 팔 좌표로 바꿔 늘어뜨림
+      for (const arm of [o.leftArm, o.rightArm]) {
+        for (const [seg, n, rad, half] of [[arm.userData.upper, 55, 0.07, 0.15], [arm.userData.fore, 40, 0.058, 0.12]]) {
+          const dLocal = DOWN.clone().applyQuaternion(seg.quaternion.clone().invert());
+          strips(seg, n, () => {
+            const a = Math.random() * Math.PI * 2;
+            const nn = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
+            const p = new THREE.Vector3(Math.cos(a) * rad, R(-half, half), Math.sin(a) * rad);
+            return { p, n: nn, d: dLocal, len: R(0.08, 0.2), w: R(0.03, 0.05), tilt: R(0.1, 0.4) };
+          });
+        }
+      }
+      // 다리: 정강이까지 덮음 (다리와 함께 흔들림)
       for (const leg of [o.leftLeg, o.rightLeg]) {
-        tufts(leg, 45, () => {
+        strips(leg, 140, () => {
           const a = Math.random() * Math.PI * 2;
-          return [Math.cos(a) * 0.11, -0.05 + Math.random() * 0.42, Math.sin(a) * 0.115, R() * 0.4, -a + Math.PI / 2, R() * 0.4, 0.1 + Math.random() * 0.14];
+          const e = ell(0.105, 0.115, a);
+          e.p.y = R(-0.16, 0.37);
+          const inner = Math.random() < 0.3;
+          return { p: e.p, n: e.n, d: DOWN, len: R(0.12, 0.32), w: R(0.03, 0.055), tilt: inner ? R(0, 0.08) : R(0.06, 0.3), inner };
         });
       }
     } else if (cls === 'assault') {
@@ -594,16 +1127,83 @@ window.UrbanFPS.AllyManager = class AllyManager {
         for (let k = 0; k < 3; k++) add(group, B(0.045, 0.012, 0.052), M.web, sx * 0.15 - 0.05 + k * 0.05, 0.945, -0.2);
         for (const dy of [1.32, 1.2]) add(group, new THREE.SphereGeometry(0.036, 8, 6), M.grenade, sx * 0.12, dy, -0.19);
       }
+      // 분대장: 양 소매에 하사 계급장(갈매기 3줄), 철모 뒤에 흰 가로줄(부사관 표시)
+      const chev = M.chev || (M.chev = (() => {
+        const c = document.createElement('canvas'); c.width = 64; c.height = 64;
+        const x = c.getContext('2d');
+        x.strokeStyle = '#c9b984'; x.lineWidth = 7; x.lineJoin = 'miter';
+        for (let k = 0; k < 3; k++) { x.beginPath(); x.moveTo(6, 22 + k * 15); x.lineTo(32, 6 + k * 15); x.lineTo(58, 22 + k * 15); x.stroke(); }
+        x.strokeStyle = '#2f3a24'; x.lineWidth = 2;
+        for (let k = 0; k < 3; k++) { x.beginPath(); x.moveTo(6, 22 + k * 15); x.lineTo(32, 6 + k * 15); x.lineTo(58, 22 + k * 15); x.stroke(); }
+        const t = new THREE.CanvasTexture(c);
+        return new THREE.MeshStandardMaterial({ map: t, transparent: true, alphaTest: 0.3, roughness: 0.9, side: THREE.DoubleSide });
+      })());
+      for (const arm of [o.leftArm, o.rightArm]) onSleeve(arm, arm.userData.upper, new THREE.Mesh(new THREE.PlaneGeometry(0.085, 0.085), chev), 0.02, 0.054);
+      const stripe = add(group, new THREE.CylinderGeometry(0.176, 0.176, 0.022, 20, 1, true, -0.45, 0.9), M.white || (M.white = new THREE.MeshStandardMaterial({ color: 0xe8e4d8, roughness: 0.8 })), 0, 1.68, 0);
+      stripe.rotation.y = 0;
+      stripe.scale.set(1.0, 1, 1.06);
+      // 쌍안경 케이스(가슴) · M3 참호용 칼(오른다리) · 지도 주머니
+      add(group, B(0.12, 0.09, 0.06), leather, -0.1, 1.27, -0.185);
+      add(group, B(0.012, 0.2, 0.012), M.webDark, -0.1, 1.38, -0.17, 0, 0, 0.5);
+      add(o.rightLeg, B(0.035, 0.2, 0.025), leather, 0.105, -0.02, -0.02);
+      add(o.rightLeg, B(0.03, 0.06, 0.03), M.link, 0.105, 0.11, -0.02);
+      add(group, B(0.2, 0.15, 0.03), M.webDark, -0.27, 0.86, 0.03, 0, Math.PI / 2, 0);
     } else if (cls === 'auto') {
-      // BAR 탄띠: 큰 탄창 주머니 6칸 (20발 탄창 2개씩)
+      // StG44 탄창 주머니: 길쭉한 3칸 주머니 좌우 (30발 탄창)
       for (let k = 0; k < 3; k++) for (const sx of [-1, 1]) {
-        add(group, B(0.085, 0.13, 0.055), M.webDark, sx * (0.06 + k * 0.09), 0.87, -0.2);
-        add(group, B(0.085, 0.03, 0.058), M.web, sx * (0.06 + k * 0.09), 0.925, -0.2);
+        add(group, B(0.075, 0.18, 0.05), M.webDark, sx * (0.06 + k * 0.09), 0.88, -0.2);
+        add(group, B(0.075, 0.03, 0.053), M.web, sx * (0.06 + k * 0.09), 0.965, -0.2);
       }
+      // 공수부대 풍: 걷어 올린 소매(아래팔 맨살), 낙하산 비단 스카프, 턱받이 달린 철모, 사선 가슴 주머니, 다리 칼
+      for (const arm of [o.leftArm, o.rightArm]) {
+        const u = arm.userData;
+        u.fore.material = o.skinMat;
+        u.cuff.visible = false;
+        const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.054, 0.06, 12), o.jacketMat || M.web);
+        roll.position.y = ARM_FORE / 2 - 0.035;
+        roll.castShadow = true;
+        u.fore.add(roll);
+        u.sleeves = u.sleeves.filter((m) => m !== u.fore);
+      }
+      const silk = M.silk || (M.silk = new THREE.MeshStandardMaterial({ color: 0xd9d3bd, roughness: 0.6 }));
+      const scarf = add(group, new THREE.TorusGeometry(0.105, 0.03, 8, 20), silk, 0, 1.455, 0, Math.PI / 2, 0, 0);
+      scarf.scale.set(1.05, 0.95, 1);
+      add(group, new THREE.ConeGeometry(0.06, 0.13, 4), silk, 0.02, 1.38, -0.13, -0.2, Math.PI / 4, Math.PI);
+      for (const sx of [-1, 1]) add(group, B(0.12, 0.13, 0.03), M.webDark, sx * 0.11, 1.27, -0.155, 0, 0, sx * 0.22);
+      add(group, B(0.07, 0.045, 0.06), leather, 0, 1.44, -0.075);
+      for (const sx of [-1, 1]) add(group, B(0.014, 0.13, 0.014), leather, sx * 0.105, 1.5, -0.04, 0.3, 0, -sx * 0.2);
+      add(o.rightLeg, B(0.035, 0.22, 0.025), leather, 0.105, -0.12, -0.02);
+      add(o.rightLeg, B(0.042, 0.012, 0.032), M.webDark, 0.105, -0.18, -0.02);
+      add(o.rightLeg, B(0.042, 0.012, 0.032), M.webDark, 0.105, -0.05, -0.02);
+      // 노획한 독일군 막대 수류탄을 탄띠에 꽂음
+      add(group, new THREE.CylinderGeometry(0.014, 0.014, 0.25, 8), M.hood, 0.2, 0.92, -0.17, 0, 0, 0.15);
+      add(group, new THREE.CylinderGeometry(0.035, 0.035, 0.08, 10), M.grenade, 0.218, 1.05, -0.17, 0, 0, 0.15);
+    } else if (cls === 'flame') {
+      // 화염방사병: 연료통 · 방독면 · 방염 장갑은 _dressGI 에서. 권총 탄창 주머니 + 소화용 모래주머니 대신 예비 점화 카트리지 상자
+      add(group, B(0.1, 0.07, 0.06), M.can, 0.2, 0.86, -0.16);
+      add(group, B(0.05, 0.05, 0.04), M.webDark, -0.12, 0.85, -0.17);
     } else {
       // 소총수: 어깨에 M1 클립 탄띠 (반도리어)
       add(group, B(0.06, 0.62, 0.02), M.webDark, 0.02, 1.15, -0.175, 0, 0, -0.62);
       for (let k = -2; k <= 2; k++) add(group, B(0.055, 0.06, 0.03), M.web, 0.02 + Math.sin(0.62) * k * 0.1, 1.15 + Math.cos(0.62) * k * 0.1, -0.185, 0, 0, -0.62);
+      // 반대 어깨에도 탄띠 한 줄 (X자) + 총검(왼쪽 허리)
+      add(group, B(0.06, 0.62, 0.02), M.webDark, -0.02, 1.15, -0.172, 0, 0, 0.62);
+      for (let k = -2; k <= 2; k++) if (k) add(group, B(0.055, 0.06, 0.03), M.web, -0.02 - Math.sin(0.62) * k * 0.1, 1.15 + Math.cos(0.62) * k * 0.1, -0.18, 0, 0, 0.62);
+      add(group, B(0.03, 0.3, 0.02), leather, -0.27, 0.72, -0.02, 0.12, 0, 0);
+      add(group, B(0.06, 0.03, 0.03), M.link, -0.27, 0.88, -0.02);
+      // 철모 그물에 꽂은 풀 · 나뭇잎 (해변 뒤 생울타리 지대 위장)
+      const leafMats = M.leaves || (M.leaves = [0x4f6a2e, 0x627a35, 0x3f5525, 0x7a7a3a].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.9, side: THREE.DoubleSide })));
+      const leafGeo = M.leafGeo || (M.leafGeo = (() => { const g = new THREE.PlaneGeometry(0.035, 0.13, 1, 3); const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i) + 0.065; p.setX(i, p.getX(i) * (1 - y / 0.15)); p.setZ(i, y * y * 1.2); } g.translate(0, 0.065, 0); g.computeVertexNormals(); return g; })());
+      for (let k = 0; k < 22; k++) {
+        const a = (k / 22) * Math.PI * 2 + (k % 3) * 0.2;
+        const el = 0.35 + (k % 4) * 0.22;
+        const r = 0.17;
+        const leaf = add(group, leafGeo, leafMats[k % leafMats.length], Math.cos(a) * r * Math.cos(el), 1.66 + Math.sin(el) * r * 0.86, Math.sin(a) * r * Math.cos(el) * 1.06);
+        leaf.rotation.set(0, -a + Math.PI / 2, 0);
+        leaf.rotateX(-(Math.PI / 2 - el) - 0.55 - (k % 2) * 0.3);
+        leaf.scale.setScalar(0.8 + (k % 3) * 0.12);
+        leaf.castShadow = false;
+      }
     }
   }
 
@@ -612,10 +1212,20 @@ window.UrbanFPS.AllyManager = class AllyManager {
       ally.weaponMount.remove(ally.weaponMount.children[0]);
     }
     ally.weaponId = weaponId;
+    const prevCamo = window.UrbanFPS.sniperCamo;
+    window.UrbanFPS.sniperCamo = ally.cls === 'sniper'; // 저격수 팀원의 저격총도 위장
     ally.weaponMeshData = window.UrbanFPS.buildWeaponMesh(weaponId);
-    ally.weaponMeshData.group.scale.setScalar(1.05);
-    ally.weaponMeshData.muzzleFlash.visible = false;
-    ally.weaponMount.add(ally.weaponMeshData.group);
+    window.UrbanFPS.sniperCamo = prevCamo;
+    this.holdWeapon(ally, ally.weaponMeshData, weaponId);
+  }
+
+  // 무기를 쥐여 주고 양손을 손잡이 · 총열 덮개에 맞춤 (팀원 · 병과 미리보기 · 인벤토리 초상화 공용)
+  holdWeapon(parts, md, weaponId) {
+    md.group.scale.setScalar(1.05);
+    if (md.muzzleFlash) md.muzzleFlash.visible = false;
+    const prof = gunProfile(weaponId, md.group);
+    poseSoldierHold(parts, prof, !!(window.UrbanFPS.isPistol && window.UrbanFPS.isPistol(weaponId)));
+    parts.weaponMount.add(md.group);
   }
 
   swapWeaponWithAlly(ally, playerWeaponId) {
@@ -1004,7 +1614,7 @@ window.UrbanFPS.AllyManager = class AllyManager {
           a.flashTimer = 0.04;
           this.audio.playShot(a.weaponId, pos.distanceTo(playerPos), pos);
 
-          const muzzleWorld = new THREE.Vector3(0.16, 1.17, wCfg.muzzleZ || -0.78).applyMatrix4(a.group.matrixWorld);
+          const muzzleWorld = a.weaponMeshData && a.weaponMeshData.muzzleFlash ? a.weaponMeshData.muzzleFlash.getWorldPosition(new THREE.Vector3()) : new THREE.Vector3(0.16, 1.17, wCfg.muzzleZ || -0.78).applyMatrix4(a.group.matrixWorld);
           const ePos = new THREE.Vector3(targetEnemy.group.position.x, targetEnemy.group.position.y + 1.25, targetEnemy.group.position.z);
           this._spawnTracer(muzzleWorld, ePos);
 

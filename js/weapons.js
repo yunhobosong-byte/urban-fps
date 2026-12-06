@@ -1,5 +1,288 @@
 window.UrbanFPS = window.UrbanFPS || {};
 
+// =====================================================================
+// 저격수 위장: 위장 도색 · 천 감기(스크림) · 삼베 술 텍스처 (총 · 길리슈트 공용)
+// =====================================================================
+(function () {
+  const cache = {};
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  // 불규칙한 얼룩 하나 (가장자리가 울퉁불퉁한 다각형)
+  function blob(x, cx, cy, r, col) {
+    x.fillStyle = col;
+    x.beginPath();
+    const n = 14;
+    for (let i = 0; i <= n; i++) {
+      const a = (i / n) * Math.PI * 2;
+      const rr = r * (0.6 + Math.random() * 0.6);
+      const px = cx + Math.cos(a) * rr * 1.35, py = cy + Math.sin(a) * rr * 0.8;
+      if (i === 0) x.moveTo(px, py); else x.quadraticCurveTo(cx + Math.cos(a - 0.2) * rr * 1.5, cy + Math.sin(a - 0.2) * rr * 0.9, px, py);
+    }
+    x.fill();
+  }
+  function tile(fn, w, h) {
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    fn(c.getContext('2d'), w, h);
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = 4;
+    return t;
+  }
+  // 손으로 칠한 위장 도색 (올리브 바탕 + 황토 · 갈색 · 짙은 녹색 얼룩)
+  window.UrbanFPS.camoPaintTex = function () {
+    if (cache.paint) return cache.paint;
+    cache.paint = tile((x, w, h) => {
+      x.fillStyle = '#6c7442'; x.fillRect(0, 0, w, h);
+      const cols = ['#a8904f', '#6b4a2c', '#3c4628', '#8f8a55', '#55402a', '#2f3622'];
+      for (let i = 0; i < 70; i++) {
+        const cx = Math.random() * w, cy = Math.random() * h, r = rnd(14, 42);
+        const col = cols[i % cols.length];
+        // 이음매가 보이지 않게 가장자리 넘어간 얼룩은 반대편에도
+        for (const ox of [-w, 0, w]) for (const oy of [-h, 0, h]) blob(x, cx + ox, cy + oy, r, col);
+      }
+      // 붓자국 · 닳은 자국
+      for (let i = 0; i < 2500; i++) { x.fillStyle = `rgba(${Math.random() < 0.5 ? '20,18,10' : '200,190,150'},0.06)`; x.fillRect(Math.random() * w, Math.random() * h, rnd(1, 6), 1); }
+    }, 256, 256);
+    return cache.paint;
+  };
+  // 총에 감는 녹색 천: 평직 올 + 주름 그림자 + 흙 · 기름때 (256px 반복)
+  window.UrbanFPS.scrimClothTex = function () {
+    if (cache.cloth) return cache.cloth;
+    cache.cloth = tile((x, w, h) => {
+      x.fillStyle = '#566f3a'; x.fillRect(0, 0, w, h);
+      // 큰 색 얼룩 (빛바램)
+      for (let i = 0; i < 30; i++) {
+        const cx = Math.random() * w, cy = Math.random() * h, r = rnd(20, 60);
+        const gr = x.createRadialGradient(cx, cy, 0, cx, cy, r);
+        const c = Math.random() < 0.5 ? '120,140,80' : '40,52,24';
+        gr.addColorStop(0, `rgba(${c},0.28)`); gr.addColorStop(1, `rgba(${c},0)`);
+        x.fillStyle = gr; x.fillRect(cx - r, cy - r, r * 2, r * 2);
+      }
+      // 평직: 가로 · 세로 올
+      for (let y = 0; y < h; y += 2) { x.fillStyle = `rgba(20,30,10,${rnd(0.06, 0.16)})`; x.fillRect(0, y, w, 1); }
+      for (let xx = 0; xx < w; xx += 2) { x.fillStyle = `rgba(150,170,110,${rnd(0.04, 0.12)})`; x.fillRect(xx, 0, 1, h); }
+      // 주름 (감긴 방향으로 길게 · 어두운 골 + 밝은 등)
+      for (let i = 0; i < 26; i++) {
+        const y = Math.random() * h, amp = rnd(3, 12), lw = rnd(2, 6);
+        for (const [c, off] of [['rgba(18,26,8,0.35)', 0], ['rgba(170,185,130,0.18)', lw]]) {
+          x.strokeStyle = c; x.lineWidth = lw;
+          x.beginPath(); x.moveTo(-10, y + off);
+          x.bezierCurveTo(w * 0.33, y + off + rnd(-amp, amp), w * 0.66, y + off + rnd(-amp, amp), w + 10, y + off);
+          x.stroke();
+        }
+      }
+      // 흙 · 기름때
+      for (let i = 0; i < 40; i++) blob(x, Math.random() * w, Math.random() * h, rnd(4, 18), `rgba(${Math.random() < 0.5 ? '80,62,36' : '30,24,14'},${rnd(0.08, 0.22)})`);
+      for (let i = 0; i < 5000; i++) { x.fillStyle = `rgba(${Math.random() < 0.5 ? '10,15,5' : '170,180,130'},0.08)`; x.fillRect(Math.random() * w, Math.random() * h, 1, 1); }
+    }, 256, 256);
+    return cache.cloth;
+  };
+  // 삼베 술 한 가닥 (64×256): 굵은 올 · 성긴 짜임 구멍 · 올 풀린 가장자리 · 너덜한 끝. 흰 계열이라 색은 인스턴스 색으로 입힘
+  window.UrbanFPS.burlapStripTex = function () {
+    if (cache.strip) return cache.strip;
+    const W = 64, H = 256;
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const x = c.getContext('2d');
+    x.clearRect(0, 0, W, H);
+    const edgeL = [], edgeR = [];
+    for (let y = 0; y < H; y++) {
+      const t = y / H;
+      const half = 27 * (1 - t * 0.5) + Math.sin(y * 0.21) * 1.6 + Math.sin(y * 0.047) * 2.5;
+      edgeL.push(32 - half + rnd(-1.8, 1.8)); edgeR.push(32 + half + rnd(-1.8, 1.8));
+    }
+    // 본체 (위는 촘촘, 아래로 갈수록 갈라지고 너덜함)
+    for (let y = 0; y < H; y++) {
+      const t = y / H;
+      for (let xx = Math.floor(edgeL[y]); xx < edgeR[y]; xx++) {
+        if (t > 0.72 && Math.random() < (t - 0.72) * 2.6) continue;
+        // 성긴 짜임: 격자 사이 구멍
+        if ((xx % 5 === 0 && y % 4 === 0) && Math.random() < 0.55) continue;
+        const v = 175 + Math.floor(rnd(-40, 45)) + ((xx % 5 === 2) ? 18 : 0) + ((y % 4 === 1) ? -14 : 0);
+        x.fillStyle = `rgb(${v},${v},${v - 6})`;
+        x.fillRect(xx, y, 1, 1);
+      }
+    }
+    // 세로 굵은 올 (밝 · 어두운 줄무늬)
+    for (let i = 0; i < 26; i++) { const xx = rnd(6, 58); x.fillStyle = `rgba(${Math.random() < 0.5 ? '70,70,60' : '235,232,220'},${rnd(0.12, 0.35)})`; x.fillRect(xx, 0, rnd(1, 2), rnd(150, 256)); }
+    // 가운데 접힌 골 (그늘)
+    const gr = x.createLinearGradient(0, 0, W, 0);
+    gr.addColorStop(0, 'rgba(0,0,0,0.25)'); gr.addColorStop(0.45, 'rgba(0,0,0,0)'); gr.addColorStop(0.52, 'rgba(0,0,0,0.2)'); gr.addColorStop(0.6, 'rgba(255,255,255,0.08)'); gr.addColorStop(1, 'rgba(0,0,0,0.25)');
+    x.globalCompositeOperation = 'source-atop';
+    x.fillStyle = gr; x.fillRect(0, 0, W, H);
+    x.globalCompositeOperation = 'source-over';
+    // 올이 풀린 실 (끝 · 옆)
+    for (let i = 0; i < 26; i++) {
+      const sx = rnd(8, 56), sy = rnd(170, 230), l = rnd(18, 40);
+      x.strokeStyle = `rgba(${Math.random() < 0.5 ? '215,210,195' : '150,145,130'},0.95)`;
+      x.lineWidth = 1;
+      x.beginPath(); x.moveTo(sx, sy); x.quadraticCurveTo(sx + rnd(-6, 6), sy + l * 0.5, sx + rnd(-8, 8), Math.min(H - 1, sy + l)); x.stroke();
+    }
+    for (let i = 0; i < 14; i++) {
+      const y = rnd(10, 200), left = Math.random() < 0.5;
+      const ex = left ? edgeL[Math.floor(y)] : edgeR[Math.floor(y)];
+      x.strokeStyle = 'rgba(200,195,180,0.9)';
+      x.beginPath(); x.moveTo(ex, y); x.lineTo(ex + (left ? -1 : 1) * rnd(3, 7), y + rnd(4, 12)); x.stroke();
+    }
+    const t = new THREE.CanvasTexture(c);
+    t.anisotropy = 4;
+    cache.strip = t;
+    return t;
+  };
+  // 술 그림자: 투명한 부분은 그림자를 만들지 않게 (알파 테스트 깊이 재질)
+  window.UrbanFPS.burlapDepthMat = function () {
+    if (cache.depth) return cache.depth;
+    cache.depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: window.UrbanFPS.burlapStripTex(), alphaTest: 0.45, side: THREE.DoubleSide });
+    return cache.depth;
+  };
+  // 흩날리는 잔 실오라기 (가는 섬유 몇 가닥)
+  window.UrbanFPS.burlapFiberTex = function () {
+    if (cache.fiber) return cache.fiber;
+    const c = document.createElement('canvas');
+    c.width = 32; c.height = 128;
+    const x = c.getContext('2d');
+    for (let i = 0; i < 7; i++) {
+      x.strokeStyle = `rgba(${200 + Math.floor(rnd(-30, 30))},${195 + Math.floor(rnd(-30, 30))},${180 + Math.floor(rnd(-30, 20))},1)`;
+      x.lineWidth = rnd(1, 1.8);
+      const x0 = rnd(6, 26);
+      x.beginPath(); x.moveTo(x0, 0); x.bezierCurveTo(x0 + rnd(-8, 8), 40, x0 + rnd(-10, 10), 80, x0 + rnd(-12, 12), rnd(90, 128)); x.stroke();
+    }
+    const t = new THREE.CanvasTexture(c);
+    cache.fiber = t;
+    return t;
+  };
+
+  // 저격총 위장: paintMats = 칠할 재질 목록 (나무 · 총열 등), fore = 천을 감을 구간들 [z0, z1, cy, hw, hh], butt = 개머리 구간
+  window.UrbanFPS.dressSniperRifle = function (group, spec) {
+    const paint = new THREE.MeshStandardMaterial({ map: window.UrbanFPS.camoPaintTex(), roughness: 0.82, metalness: 0.05, side: THREE.DoubleSide });
+    paint.map.repeat.set(4, 4);
+    const paintShade = paint.clone(); paintShade.color.setHex(0x8a8a8a);
+    const paintMetal = new THREE.MeshStandardMaterial({ map: paint.map, roughness: 0.7, metalness: 0.25, color: 0xb0b0b0 });
+    group.traverse((o) => {
+      if (!o.isMesh) return;
+      if (spec.wood.includes(o.material)) o.material = paint;
+      else if (spec.woodShade && spec.woodShade.includes(o.material)) o.material = paintShade;
+      else if (spec.metal.includes(o.material)) o.material = paintMetal;
+    });
+    const clothTex = window.UrbanFPS.scrimClothTex();
+    const cloth = new THREE.MeshStandardMaterial({ map: clothTex, bumpMap: clothTex, bumpScale: 0.0006, roughness: 0.96, side: THREE.DoubleSide });
+    const twine = new THREE.MeshStandardMaterial({ color: 0xa88a58, roughness: 0.95 });
+    const leather = new THREE.MeshStandardMaterial({ color: 0x8a5a2c, roughness: 0.7 });
+    // 붕대처럼 나선으로 겹쳐 감은 천 리본 (앞 바퀴 위에 다음 바퀴가 겹쳐 올라가는 비늘 모양 · 가운데가 볼록)
+    const ribbon = (zA, zB, cy, hw, hh, pitch, width, lift) => {
+      const len = zB - zA;
+      const turns = len / pitch;
+      const segs = Math.max(24, Math.round(turns * 30));
+      const rows = 5;
+      const pos = [], uv = [], idx = [];
+      const phase = Math.random() * 6;
+      for (let i = 0; i <= segs; i++) {
+        const th = (i / segs) * turns * Math.PI * 2;
+        const zc = zA + (i / segs) * len;
+        const wob = Math.sin(th * 2.3 + phase) * 0.012 + Math.sin(th * 5.1) * 0.006; // 손으로 감은 불규칙함
+        for (let k = 0; k < rows; k++) {
+          const v = k / (rows - 1);
+          let z = zc + (v - 0.5) * width;
+          z = Math.max(zA - 0.004, Math.min(zB + 0.004, z));
+          // 리본 단면: 가운데 볼록 + 앞쪽 가장자리가 이전 바퀴 위로 올라탐
+          const r = 1 + lift + Math.sin(v * Math.PI) * 0.06 + v * 0.07 + wob;
+          pos.push(Math.cos(th) * hw * r, cy + Math.sin(th) * hh * r, z);
+          uv.push(th / (Math.PI * 2) * 0.7, v * 0.35);
+        }
+      }
+      for (let i = 0; i < segs; i++) for (let k = 0; k < rows - 1; k++) {
+        const a = i * rows + k, b = a + rows;
+        idx.push(a, b, a + 1, b, b + 1, a + 1);
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      geo.setIndex(idx);
+      geo.computeVertexNormals();
+      const m = new THREE.Mesh(geo, cloth);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      group.add(m);
+    };
+    const tube = (pts, r) => {
+      const t = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), Math.max(8, pts.length * 3), r, 5, false), twine);
+      t.castShadow = true;
+      group.add(t);
+      return t;
+    };
+    const sleeve = (z0, z1, cy, hw, hh, twineTurns) => {
+      const zA = Math.min(z0, z1), zB = Math.max(z0, z1), len = zB - zA;
+      // 두 겹: 안쪽 촘촘히 + 바깥쪽 성기게 반대로 (천이 두툼하게)
+      ribbon(zA, zB, cy, hw, hh, 0.034, 0.05, 0.04);
+      ribbon(zA + 0.01, zB - 0.01, cy, hw, hh, 0.07, 0.055, 0.13);
+      const R = (k) => 1.27 + k;
+      // 노끈: 서로 반대로 감긴 나선 두 줄 → X자 교차, 가끔 느슨하게 처짐
+      const helix = (dir, phase) => {
+        const pts = [];
+        const steps = Math.round(twineTurns * 16);
+        for (let s = 0; s <= steps; s++) {
+          const u = s / steps;
+          const a = phase + dir * u * twineTurns * Math.PI * 2;
+          const slack = Math.sin(u * Math.PI * twineTurns) * 0.02;
+          pts.push(new THREE.Vector3(Math.cos(a) * hw * (R(slack)), cy + Math.sin(a) * hh * R(slack), zA + 0.012 + u * (len - 0.024)));
+        }
+        tube(pts, 0.0015);
+      };
+      helix(1, 0.3); helix(-1, 2.1);
+      // 양 끝: 노끈 세 바퀴 + 매듭 + 늘어진 끝
+      for (const zz of [zA + 0.008, zB - 0.008]) {
+        for (let r = 0; r < 3; r++) {
+          const pts = [];
+          for (let s = 0; s <= 24; s++) { const a = s / 24 * Math.PI * 2; pts.push(new THREE.Vector3(Math.cos(a) * hw * 1.26, cy + Math.sin(a) * hh * 1.26, zz + (r - 1) * 0.0035 + s / 24 * 0.002)); }
+          tube(pts, 0.0015);
+        }
+        const kx = hw * 1.22, ky = cy - hh * 0.95;
+        const knot = new THREE.Mesh(new THREE.SphereGeometry(0.0045, 8, 6), twine);
+        knot.position.set(kx * 0.3, ky, zz);
+        knot.scale.set(1.3, 1, 1);
+        group.add(knot);
+        tube([new THREE.Vector3(kx * 0.3, ky, zz), new THREE.Vector3(kx * 0.4, ky - 0.02, zz + 0.004), new THREE.Vector3(kx * 0.2, ky - 0.045, zz - 0.003)], 0.0012);
+        tube([new THREE.Vector3(kx * 0.3, ky, zz), new THREE.Vector3(kx * 0.1, ky - 0.015, zz - 0.006), new THREE.Vector3(kx * 0.25, ky - 0.03, zz - 0.01)], 0.0012);
+      }
+      // 가죽 띠 (한쪽 끝, 버클)
+      const lb = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.013, 24, 1, true).rotateX(Math.PI / 2), leather);
+      lb.scale.set(hw * 1.33, hh * 1.33, 1);
+      lb.position.set(0, cy, zB - 0.03);
+      group.add(lb);
+      const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.016, 0.016), new THREE.MeshStandardMaterial({ color: 0x6d6a5e, roughness: 0.4, metalness: 0.8 }));
+      buckle.position.set(hw * 1.36, cy, zB - 0.03);
+      group.add(buckle);
+    };
+    for (const f of spec.fore) sleeve(f[0], f[1], f[2], f[3], f[4], f[5] || 3);
+    if (spec.butt) sleeve(spec.butt[0], spec.butt[1], spec.butt[2], spec.butt[3], spec.butt[4], 2);
+    // 천 사이에 묶어 끼운 삼베 술: 앞 총몸 · 개머리에서 아래 · 옆으로 늘어져 총의 곧은 윤곽을 깨뜨림
+    const stripMat = new THREE.MeshStandardMaterial({ map: window.UrbanFPS.burlapStripTex(), alphaTest: 0.45, side: THREE.DoubleSide, roughness: 1 });
+    const cols = [0x8a7a55, 0x5b5a3c, 0x6b5537, 0x7d7650, 0x3c4a2c, 0x9a8a62];
+    const tuft = (sec, n, lmin, lmax) => {
+      const zA = Math.min(sec[0], sec[1]), zB = Math.max(sec[0], sec[1]);
+      for (let i = 0; i < n; i++) {
+        const l = rnd(lmin, lmax), w = rnd(0.012, 0.024);
+        const geo = new THREE.PlaneGeometry(w, l, 1, 4);
+        geo.translate(0, -l / 2, 0);
+        const p = geo.attributes.position;
+        for (let k = 0; k < p.count; k++) { const yy = p.getY(k) / l; p.setZ(k, yy * yy * l * 0.35); }
+        geo.computeVertexNormals();
+        const mat = stripMat.clone();
+        mat.color.setHex(cols[Math.floor(Math.random() * cols.length)]).multiplyScalar(rnd(0.8, 1.1));
+        const m = new THREE.Mesh(geo, mat);
+        m.customDepthMaterial = window.UrbanFPS.burlapDepthMat();
+        m.castShadow = true;
+        const a = rnd(-Math.PI * 0.95, -Math.PI * 0.05); // 아래쪽 반 둘레에서
+        m.position.set(Math.cos(a) * sec[3] * 1.3, sec[2] + Math.sin(a) * sec[4] * 1.3, zA + Math.random() * (zB - zA));
+        m.rotation.set(rnd(-0.35, 0.35), Math.PI / 2 + rnd(-0.6, 0.6), Math.cos(a) * rnd(0.2, 0.7));
+        group.add(m);
+      }
+    };
+    for (const f of spec.fore) tuft(f, 10, 0.05, 0.13);
+    if (spec.butt) tuft(spec.butt, 6, 0.04, 0.1);
+  };
+})();
+
 window.UrbanFPS.AMMO_LABELS = {
   '5.56mm': '5.56x45mm',
   '7.62x51mm': '7.62x51mm NATO',
@@ -352,9 +635,9 @@ window.UrbanFPS.WEAPON_CATALOG = {
   },
   bar: {
     id: 'bar', name: 'BAR M1918A2', shortName: 'BAR', ammoType: '.30-06', ww2: true,
-    opticName: 'Iron Sight · 20발 탄창 · 양각대', opticType: 'ironsight',
+    opticName: 'Iron Sight · 40발 탄창 · 양각대', opticType: 'ironsight',
     fireModes: ['AUTO'], defaultFireMode: 'AUTO',
-    rpm: 550, damage: 52, headMultiplier: 2.3, magSize: 20, reserveMax: 400,
+    rpm: 550, damage: 52, headMultiplier: 2.3, magSize: 40, reserveMax: 400,
     reloadTime: 2.8, adsFov: 54, hipSpread: 0.03, adsSpread: 0.0028,
     recoilPitch: 0.032, recoilYaw: 0.018, drawTime: 0.6, moveMul: 0.86,
     hipPos: { x: 0.25, y: -0.24, z: -0.5 }, adsPos: { x: 0, y: -0.046, z: -0.31 }, muzzleZ: -0.82
@@ -414,6 +697,16 @@ window.UrbanFPS.WEAPON_CATALOG = {
     reloadTime: 1.5, adsFov: 62, hipSpread: 0.015, adsSpread: 0.0026,
     recoilPitch: 0.024, recoilYaw: 0.008, drawTime: 0.22,
     hipPos: { x: 0.22, y: -0.21, z: -0.38 }, adsPos: { x: 0, y: -0.0404, z: -0.32 }, muzzleZ: -0.52
+  },
+  // M2-2 화염방사기 (노르망디 화염방사병 전용). 탄창 = 연료 100 (연속 분사 약 10초)
+  m2flame: {
+    id: 'm2flame', name: 'M2-2 FLAMETHROWER', shortName: 'M2-2 화염방사기', ammoType: 'fuel', ww2: true, flame: true,
+    opticName: '네이팜 연료 · 사거리 약 20m · 불붙은 적은 계속 피해', opticType: 'none',
+    fireModes: ['AUTO'], defaultFireMode: 'AUTO',
+    rpm: 600, damage: 9, headMultiplier: 1, magSize: 100, reserveMax: 300,
+    reloadTime: 3.4, adsFov: 68, hipSpread: 0, adsSpread: 0,
+    recoilPitch: 0, recoilYaw: 0, drawTime: 0.7, moveMul: 0.82,
+    hipPos: { x: 0.2, y: -0.25, z: -0.42 }, adsPos: { x: 0.12, y: -0.2, z: -0.4 }, muzzleZ: -0.98
   }
 };
 
@@ -432,7 +725,8 @@ window.UrbanFPS.WEAPON_CATEGORIES = {
   SG: { label: '산탄총', short: 'SG', css: '#f472b6', hex: 0xf472b6 },
   GPMG: { label: '다목적기관총', short: 'GPMG', css: '#a3e635', hex: 0xa3e635 },
   MINIGUN: { label: '미니건', short: 'MINI', css: '#f43f5e', hex: 0xf43f5e },
-  PISTOL: { label: '권총', short: 'HG', css: '#e5e7eb', hex: 0xe5e7eb }
+  PISTOL: { label: '권총', short: 'HG', css: '#e5e7eb', hex: 0xe5e7eb },
+  FT: { label: '화염방사기', short: 'FT', css: '#f97316', hex: 0xf97316 }
 };
 
 (function assignCategories() {
@@ -448,7 +742,7 @@ window.UrbanFPS.WEAPON_CATEGORIES = {
     benelli: 'SG',
     p320: 'PISTOL', glock19: 'PISTOL', deagle: 'PISTOL', m1911: 'PISTOL',
     garand: 'BR', m1carbine: 'AR', thompson: 'SMG', bar: 'LMG', m1903: 'SR',
-    kar98k: 'SR', mp40: 'SMG', stg44: 'AR', mg42: 'GPMG', luger: 'PISTOL'
+    kar98k: 'SR', mp40: 'SMG', stg44: 'AR', mg42: 'GPMG', luger: 'PISTOL', m2flame: 'FT'
   };
   for (const id of Object.keys(CAT)) window.UrbanFPS.WEAPON_CATALOG[id].category = CAT[id];
   // 모든 총기 반동을 기존의 2/3로 조정
@@ -469,7 +763,8 @@ window.UrbanFPS.WEAPON_CATEGORIES = {
     GPMG: { range: 130, minDmg: 0.65, longSpread: 0.0045 },
     MINIGUN: { range: 95, minDmg: 0.6, longSpread: 0.0035 },
     DMR: { range: 180, minDmg: 0.75, longSpread: 0.0012 },
-    SR: { range: 450, minDmg: 0.9, longSpread: 0 }
+    SR: { range: 450, minDmg: 0.9, longSpread: 0 },
+    FT: { range: 20, minDmg: 0, longSpread: 0 }
   };
   const PER = { kar98k: { range: 260, minDmg: 0.85 }, m1carbine: { range: 75, longSpread: 0.0025 }, garand: { range: 230, longSpread: 0.0005 }, stg44: { range: 80 }, vss: { range: 90 }, sks: { range: 140 }, mpx: { range: 40 }, vector: { range: 30 }, deagle: { range: 35, minDmg: 0.5 }, akm: { range: 75 }, m82: { range: 600 }, cheytac: { range: 650 } };
   for (const w of Object.values(window.UrbanFPS.WEAPON_CATALOG)) {
@@ -4866,6 +5161,69 @@ function lugerCheckerTexture() {
   _lugerCheckTex = t;
   return t;
 }
+// M2-2 화염방사기 분사관(wand): 연료관 + 앞 손잡이(연료 밸브) + 뒤 손잡이(점화 방아쇠) + 점화 실린더 + 노즐, 뒤로 이어지는 호스
+function buildFlamethrower(group) {
+  const S = (c, r, m) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m });
+  const steel = S(0x3d4038, 0.45, 0.75);
+  const dark = S(0x1e201c, 0.6, 0.5);
+  const olive = S(0x4b5236, 0.7, 0.35);
+  const brass = S(0xa8873c, 0.35, 0.85);
+  const rubber = S(0x161616, 0.9, 0.05);
+  const wood = S(0x5a3a22, 0.7, 0.05);
+  const add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0, parent = group) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    m.rotation.set(rx, ry, rz);
+    parent.add(m);
+    return m;
+  };
+  const RX = Math.PI / 2;
+  // 연료관 (본체)
+  add(new THREE.CylinderGeometry(0.017, 0.017, 0.9, 16), steel, 0, 0, -0.42, RX);
+  // 연료관 고정 띠
+  for (const z of [-0.12, -0.36, -0.62]) add(new THREE.CylinderGeometry(0.021, 0.021, 0.018, 16), dark, 0, 0, z, RX);
+  // 노즐 끝: 굵어졌다 좁아지는 분사구 + 앞쪽 가드
+  add(new THREE.CylinderGeometry(0.024, 0.02, 0.07, 16), steel, 0, 0, -0.9, RX);
+  add(new THREE.CylinderGeometry(0.014, 0.024, 0.05, 16), dark, 0, 0, -0.955, RX);
+  add(new THREE.TorusGeometry(0.014, 0.004, 6, 16), dark, 0, 0, -0.978);
+  // 점화 실린더 (노즐 아래, 5발 회전식 점화 카트리지)
+  add(new THREE.CylinderGeometry(0.036, 0.036, 0.11, 18), olive, 0, -0.05, -0.8, RX);
+  add(new THREE.CylinderGeometry(0.03, 0.03, 0.02, 18), dark, 0, -0.05, -0.865, RX);
+  for (let k = 0; k < 5; k++) {
+    const a = (k / 5) * Math.PI * 2;
+    add(new THREE.CylinderGeometry(0.008, 0.008, 0.012, 10), brass, Math.cos(a) * 0.02, -0.05 + Math.sin(a) * 0.02, -0.874, RX);
+  }
+  add(new THREE.BoxGeometry(0.02, 0.05, 0.03), dark, 0, -0.025, -0.8);
+  // 앞 손잡이 (아래로) + 연료 밸브 레버
+  add(new THREE.CylinderGeometry(0.019, 0.017, 0.13, 12), wood, 0, -0.08, -0.5, 0.15);
+  add(new THREE.BoxGeometry(0.03, 0.03, 0.05), steel, 0, -0.012, -0.5);
+  add(new THREE.BoxGeometry(0.012, 0.075, 0.016), dark, 0, -0.05, -0.455, -0.4);
+  // 뒤 손잡이 (권총형) + 점화 방아쇠 + 방아쇠울
+  add(new THREE.BoxGeometry(0.03, 0.12, 0.042), wood, 0, -0.07, -0.02, 0.28);
+  add(new THREE.BoxGeometry(0.036, 0.035, 0.07), steel, 0, -0.008, -0.04);
+  add(new THREE.BoxGeometry(0.006, 0.03, 0.01), dark, 0, -0.04, -0.07, 0.3);
+  add(new THREE.TorusGeometry(0.022, 0.004, 6, 12, Math.PI), dark, 0, -0.045, -0.075, 0, RX, -RX);
+  // 연료 호스: 뒤 손잡이 아래에서 등 쪽 연료통으로 (둥글게 늘어짐)
+  const pts = [];
+  for (let i = 0; i <= 10; i++) { const t = i / 10; pts.push(new THREE.Vector3(0.01 + t * 0.06, -0.02 - Math.sin(t * Math.PI * 0.9) * 0.16 - t * 0.12, 0.04 + t * 0.42)); }
+  add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 24, 0.016, 8, false), rubber, 0, 0, 0);
+  add(new THREE.CylinderGeometry(0.022, 0.022, 0.04, 12), brass, 0.01, -0.02, 0.045, RX);
+  // 노즐의 작은 점화 불꽃 (발사 중이 아닐 때도 깜빡임)
+  const c = document.createElement('canvas');
+  c.width = 32; c.height = 32;
+  const x = c.getContext('2d');
+  const gr = x.createRadialGradient(16, 16, 1, 16, 16, 15);
+  gr.addColorStop(0, 'rgba(255,250,210,1)'); gr.addColorStop(0.35, 'rgba(255,170,60,0.85)'); gr.addColorStop(1, 'rgba(255,80,0,0)');
+  x.fillStyle = gr; x.fillRect(0, 0, 32, 32);
+  const pilot = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+  pilot.scale.set(0.035, 0.05, 1);
+  pilot.position.set(0, -0.02, -0.99);
+  pilot.userData.pilot = true;
+  group.add(pilot);
+  group.userData.pilot = pilot;
+  return { muzzleY: 0, muzzleZ: -0.98 };
+}
+
 function buildLuger(group) {
   const K = 0.000532;
   const XS = 1 / 0.75;
@@ -6044,6 +6402,12 @@ function buildWW2Gun(id, group, mats) {
     // M1903A4: 2.5배 조준경 + 받침 (앞 고리 · 뒤 다리 위)
     for (const z of [Z(922), Z(700)]) box(0.016, 0.03, 0.016, sMetal, 0, A + 0.03, z);
     addScopeMesh(group, 0.074, (Z(922) + Z(700)) / 2, 0.26, D, mats.matte, 0.02, true); // 렌즈 덮개 없음
+    // 저격수 병과: 위장 도색 + 천 · 노끈 감기
+    if (window.UrbanFPS.sniperCamo) window.UrbanFPS.dressSniperRifle(group, {
+      wood: [sWood], woodShade: [sWoodShade], metal: [sMetal],
+      fore: [[Z(1120), Z(1712), A - 0.013, 0.0225, 0.0315, 4]],
+      butt: [Z(140), Z(430), A - 0.094, 0.0245, 0.062]
+    });
   } else if (id === 'kar98k') {
     // Kar98k: 사진 옆모습(오른쪽) 픽셀 좌표를 따라 그림. 1px = K (전장 약 1.17) · 총열 중심선 = A
     const K = 0.000477;
@@ -6177,6 +6541,11 @@ function buildWW2Gun(id, group, mats) {
     // 조준경: M1903A4와 같은 2.5배 (렌즈 덮개 없음) · 받침은 앞 고리 · 뒤 다리 위
     for (const z of [Z(1218), Z(975)]) box(0.016, 0.03, 0.016, kMetal, 0, A + 0.03, z);
     addScopeMesh(group, 0.074, (Z(1218) + Z(975)) / 2, 0.26, D, mats.matte, 0.02, true);
+    if (window.UrbanFPS.sniperCamo) window.UrbanFPS.dressSniperRifle(group, {
+      wood: [kWood], woodShade: [kWoodShade], metal: [kMetal],
+      fore: [[Z(1612), Z(1955), A - 0.014, 0.0225, 0.033, 3], [Z(2012), Z(2180), A - 0.01, 0.019, 0.026, 2]],
+      butt: [Z(170), Z(440), A - 0.09, 0.0245, 0.066]
+    });
   } else if (id === 'm1carbine') {
     // M1 카빈 (사진 비율): 붉은 호두나무 개머리 · 권총형 손목 · 위 덮개 · 총열 띠(멜빵 고리) · 15발 탄창
     // ---- 재질: 붉은 호두나무 결 · 파커라이징 강철 · 닳은 모서리 · 노리쇠 ----
@@ -8295,7 +8664,11 @@ window.UrbanFPS.buildWeaponMesh = function buildWeaponMesh(id) {
   let muzzleY = 0.012;
   let spinner = null;
 
-  if (id === 'luger') {
+  if (id === 'm2flame') {
+    const ft = buildFlamethrower(group);
+    muzzleY = ft.muzzleY;
+    muzzleZ = ft.muzzleZ;
+  } else if (id === 'luger') {
     const lg = buildLuger(group);
     slideMesh = lg.slideMesh;
     magMesh = lg.magMesh;
@@ -9035,6 +9408,7 @@ window.UrbanFPS.WeaponController = class WeaponController {
     } else {
       this.fireCooldown = 60 / w.rpm;
     }
+    if (w.flame) return { weapon: w, spread: 0, flame: true }; // 화염방사기: 총구 섬광 · 탄피 · 총성 · 반동 없음
     if (w.boltAction) {
       this.fireCooldown = 0.1;
       this.boltCycle = { t: -0.14, dur: w.boltTime, ejected: false, sound: false };
@@ -9072,7 +9446,11 @@ window.UrbanFPS.WeaponController = class WeaponController {
     this.muzzleLight.intensity = w.id === 'vss' ? 0.6 : 3.2;
 
     // 초고속 연사 총기는 소리를 한 발 걸러 재생 (오디오 과부하 방지)
-    if (w.rpm < 1500 || this.shotCounter % 2 === 0) this.audio.playShot(w.id, 0);
+    // 단발(단발 모드 · 연사 사이 간격이 긴 한 발)은 저격총처럼 묵직하고 긴 잔향으로
+    const nowT = performance.now();
+    const single = w.fireMode !== 'AUTO' || nowT - (this._lastShotT || 0) > 260;
+    this._lastShotT = nowT;
+    if (w.rpm < 1500 || this.shotCounter % 2 === 0) this.audio.playShot(w.id, 0, null, single);
 
     return {
       weapon: w,
@@ -9258,7 +9636,7 @@ window.UrbanFPS.WeaponController = class WeaponController {
       activeAdsFov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(baseHalfRad) / w.scopeZoom));
     }
 
-    const targetFov = mountedM2 ? 62 : THREE.MathUtils.lerp(75, activeAdsFov, this.adsProgress);
+    const targetFov = this.fovOverride ? this.fovOverride : mountedM2 ? 62 : THREE.MathUtils.lerp(75, activeAdsFov, this.adsProgress);
     if (Math.abs(this.camera.fov - targetFov) > 0.04) {
       this.camera.fov = targetFov;
       this.camera.updateProjectionMatrix();

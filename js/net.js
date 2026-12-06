@@ -318,6 +318,9 @@ window.UrbanFPS = window.UrbanFPS || {};
         case 'clk': // 방장의 시간 (낮/밤 · 보급 · 웨이브)
           if (!this.isHost && this.inGame) g.applyRoomClock(m);
           break;
+        case 'dd': // 노르망디 스토리 동기화 (방장 ↔ 참가자)
+          if (this.inGame && g.dday) g.dday.onNet(m);
+          break;
         case 'es': // 적 스냅샷 (방장 → 참가자)
           if (!this.isHost && this.inGame) {
             g.enemyManager.applySnapshot(m.l);
@@ -517,8 +520,14 @@ window.UrbanFPS = window.UrbanFPS || {};
       g.startNewGame(mode);
       // 플레이어끼리 겹치지 않게 스폰 위치를 약간 분산
       const idx = [...this.players.keys()].indexOf(this.myId);
-      g.playerPos.x += (idx % 4) * 2.2 - 3.3;
-      g.playerPos.z += Math.floor(idx / 4) * 2.2;
+      if ((window.UrbanFPS.MAP_THEME || 'city') === 'normandy') {
+        // 노르망디: 모두 같은 상륙정 안 (폭이 좁아 3열로)
+        g.playerPos.x += (idx % 3) * 0.95 - 0.95;
+        g.playerPos.z += Math.floor(idx / 3) * 1.3;
+      } else {
+        g.playerPos.x += (idx % 4) * 2.2 - 3.3;
+        g.playerPos.z += Math.floor(idx / 4) * 2.2;
+      }
       for (const p of this.players.values()) if (p.id !== this.myId) this._ensureAvatar(p);
       this.dom['chat-box'].classList.remove('hidden');
       this._sys(`작전 시작 — ${({ ops: ({ iraq: '이라크 전쟁', normandy: '노르망디 상륙작전' })[this.mapTheme] || '시가전', iraq: '이라크 전쟁', normandy: '노르망디 상륙작전', zombie: '좀비', alien: '외계인' })[mode] || mode} · [Enter] 채팅`);
@@ -763,6 +772,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       const g = this.game;
       const a = a3v(m.a);
       const b = a3v(m.b);
+      if (m.w === 'm2flame') { if (g.flame) g.flame.remoteStream(a, b); return; }
       const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([a, b]), new THREE.LineBasicMaterial({ color: 0xffe49e, transparent: true, opacity: 0.6 }));
       g.scene.add(line);
       g.playerTracers.push({ line, life: 0.05 });

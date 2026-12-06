@@ -197,9 +197,15 @@ window.UrbanFPS.Thumbnailer = class Thumbnailer {
   }
 
   // 인벤토리가 열려 있는 동안 호출: 내 모습을 회전시키며 캔버스에 그림
-  renderPortrait(canvas, weaponId, t, nvgDown = false) {
-    if (!this.portrait) {
-      this.portrait = this._buildOperator();
+  renderPortrait(canvas, weaponId, t, nvgDown = false, ww2Cls = null) {
+    // 노르망디: 고른 병과 복장의 1944년 미군 (팀원과 같은 모델) / 그 외: 현대 특수작전 대원
+    const pkey = ww2Cls ? 'ww2:' + ww2Cls : 'op';
+    if (this.portrait && this.portraitKey !== pkey) {
+      this.portraitScene.remove(this.portrait.group);
+      this.portrait = null;
+      this.portraitWeapon = null;
+    }
+    if (!this.portraitScene) {
       this.portraitScene = new THREE.Scene();
       this.portraitScene.add(new THREE.HemisphereLight(0xe2e8f0, 0x1e293b, 0.95));
       const key = new THREE.DirectionalLight(0xffffff, 1.15);
@@ -211,12 +217,33 @@ window.UrbanFPS.Thumbnailer = class Thumbnailer {
       const floor = new THREE.Mesh(new THREE.CircleGeometry(0.7, 32), new THREE.MeshBasicMaterial({ color: 0x0f172a, transparent: true, opacity: 0.6 }));
       floor.rotation.x = -Math.PI / 2;
       this.portraitScene.add(floor);
-      this.portraitScene.add(this.portrait.group);
       this.portraitCam = new THREE.PerspectiveCamera(26, 0.75, 0.05, 30);
       this.portraitCam.position.set(0, 1.05, 4.4);
       this.portraitCam.lookAt(0, 0.95, 0);
     }
-    if (this.portraitWeapon !== weaponId) this._setPortraitWeapon(weaponId);
+    if (!this.portrait) {
+      const am = window.UrbanFPS.game && window.UrbanFPS.game.allyManager;
+      if (ww2Cls && am && am.buildSoldier) {
+        const b = am.buildSoldier(1, ww2Cls);
+        b.iffTag.visible = false;
+        b.healCross.visible = false;
+        this.portrait = { group: b.group, ww2: true, mount: b.weaponMount, body: b, am };
+      } else {
+        this.portrait = this._buildOperator();
+      }
+      this.portraitKey = pkey;
+      this.portraitScene.add(this.portrait.group);
+    }
+    if (this.portraitWeapon !== weaponId) {
+      if (this.portrait.ww2) {
+        const m = this.portrait.mount;
+        while (m.children.length) m.remove(m.children[0]);
+        const md = window.UrbanFPS.buildWeaponMesh(weaponId);
+        md.group.traverse((o) => { if (o.userData.fpOnly) o.visible = false; });
+        this.portrait.am.holdWeapon(this.portrait.body, md, weaponId);
+        this.portraitWeapon = weaponId;
+      } else this._setPortraitWeapon(weaponId);
+    }
     if (this.portrait.nvg) {
       this.portrait.nvg.pivot.rotation.x = nvgDown ? 0 : 1.35;
       for (const ep of this.portrait.nvg.eyepieces) ep.visible = nvgDown;

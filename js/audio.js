@@ -52,9 +52,9 @@ window.UrbanFPS.AudioEngine = class AudioEngine {
   // 녹음된 실제 총성 (js/gunsamples.js, base64 m4a) → AudioBuffer
   // ---------------------------------------------------------------
   _loadGunSamples() {
-    const src = window.UrbanFPS.GUN_SAMPLES;
+    const src = { ...(window.UrbanFPS.GUN_SAMPLES || {}), ...(window.UrbanFPS.ZOMBIE_SAMPLES || {}) };
     this.samples = {};
-    if (!src || !this.ctx) return;
+    if (!this.ctx) return;
     for (const key of Object.keys(src)) {
       try {
         const bin = atob(src[key]);
@@ -106,9 +106,20 @@ window.UrbanFPS.AudioEngine = class AudioEngine {
   }
 
   // 녹음된 총성 재생. 성공하면 true
-  _playSampledShot(id, distance) {
-    const prof = this._shotProfile(id);
+  _playSampledShot(id, distance, single = false) {
+    let prof = this._shotProfile(id);
     if (!prof || !this.samples) return false;
+    const mine = distance <= 0;
+    // 내 연발 총을 단발로 쏘면 저격총과 같은 묵직한 녹음 · 긴 잔향 (다음 발이 나가면 앞 발 잔향을 부드럽게 줄임)
+    // 연사는 원래 소리 그대로, 단발만 저격총처럼
+    const singleTail = mine && prof.auto && single;
+    if (singleTail) prof = { ...prof, cuts: ['B'], rate: Math.min(prof.rate, 0.92), head: 1.1, gain: Math.max(prof.gain, 0.95) };
+    if (mine && this._lastMine) {
+      const lm = this._lastMine;
+      const tt = this.ctx.currentTime;
+      try { lm.gain.cancelScheduledValues(tt); lm.gain.setValueAtTime(Math.max(0.0008, lm.gain.value), tt); lm.gain.exponentialRampToValueAtTime(0.0008, tt + 0.05); } catch (e) { /* */ }
+      this._lastMine = null;
+    }
     const cutKey = prof.cuts[(this._cutRR = ((this._cutRR || 0) + 1)) % prof.cuts.length];
     const cut = AudioEngine.SHOT_CUTS[cutKey];
     const buf = this.samples[cut.buf];
@@ -142,6 +153,7 @@ window.UrbanFPS.AudioEngine = class AudioEngine {
     }
     node.connect(g);
     g.connect(this.masterGain);
+    if (singleTail) this._lastMine = g; // 이어서 연사하면 이 긴 잔향을 줄임
     s.start(t, cut.off, len * rate + 0.02);
     s.stop(t + len + 0.03);
 
@@ -552,12 +564,12 @@ window.UrbanFPS.AudioEngine = class AudioEngine {
     return src;
   }
 
-  playShot(weaponId, distance = 0, pos = null) {
+  playShot(weaponId, distance = 0, pos = null, single = false) {
     if (pos && distance > 0) return this._spatial(pos, () => this._playShotCore(weaponId, distance));
-    return this._playShotCore(weaponId, distance);
+    return this._playShotCore(weaponId, distance, single);
   }
 
-  _playShotCore(weaponId, distance = 0) {
+  _playShotCore(weaponId, distance = 0, single = false) {
     if (!this.ctx || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
     const distAtten = distance > 0 ? Math.max(0.04, 1 / (1 + distance * 0.032)) : 1.0;
@@ -572,7 +584,7 @@ window.UrbanFPS.AudioEngine = class AudioEngine {
       return;
     }
     // 녹음된 실제 총성 우선 (VSS 소음기 등은 합성음 유지)
-    if (weaponId !== 'vss' && this._playSampledShot(weaponId, distance)) return;
+    if (weaponId !== 'vss' && this._playSampledShot(weaponId, distance, single)) return;
     const SOUND_ALIAS = {
       m82: 'cheytac', benelli: 'cheytac', deagle: 'psg1', mk14: 'scar',
       m1911: 'p320', mp5: 'mpx', vector: 'ump45', hk416: 'm4a1',
@@ -1344,6 +1356,32 @@ window.UrbanFPS.AudioEngine = class AudioEngine {
     const a = this._att(distance);
     if (a < 0.03) return;
     const now = this.ctx.currentTime;
+    // 녹음된 좀비 소리 (사용자 제공): 좀비마다 높낮이 · 길이를 조금씩 다르게, 멀수록 먹먹하게
+    const zb = this.samples && this.samples.zombie;
+    if (zb) {
+      const s = this.ctx.createBufferSource();
+      s.buffer = zb;
+      s.playbackRate.value = (deep ? 0.78 : 0.92) + Math.random() * 0.2;
+      const g = this.ctx.createGain();
+      const vol = 0.85 * a;
+      const len = zb.duration / s.playbackRate.value;
+      g.gain.setValueAtTime(vol, now);
+      g.gain.setValueAtTime(vol, now + len * 0.8);
+      g.gain.linearRampToValueAtTime(0.0001, now + len);
+      let node = s;
+      if (distance > 0) {
+        const lp = this.ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = Math.max(700, 16000 / (1 + distance * 0.06));
+        node.connect(lp);
+        node = lp;
+      }
+      node.connect(g);
+      g.connect(this.masterGain);
+      s.start(now);
+      s.stop(now + len + 0.05);
+      return;
+    }
     const dur = 0.7 + Math.random() * 0.6;
     const osc = this.ctx.createOscillator();
     osc.type = 'sawtooth';
@@ -1514,6 +1552,61 @@ window.UrbanFPS.AudioEngine = class AudioEngine {
     g.connect(this.masterGain);
     noise.start(now); noise.stop(now + duration);
     osc.start(now); osc.stop(now + duration);
+  }
+
+  // 공습 편대 저공 통과: 멀리서 다가와 머리 위에서 최고조 → 도플러로 낮아지며 멀어짐
+  playStrikeFlyover(ww2 = false, passAt = 3.5, duration = 7) {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const end = now + duration;
+    const peak = now + passAt;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.5, peak);
+    g.gain.exponentialRampToValueAtTime(0.0001, end);
+    g.connect(this.masterGain);
+    // 바람 · 기체 소음 (도플러로 밴드 이동)
+    const noise = this._noise(this.longNoiseBuffer);
+    noise.loop = true;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass'; bp.Q.value = 0.8;
+    bp.frequency.setValueAtTime(ww2 ? 700 : 1600, now);
+    bp.frequency.linearRampToValueAtTime(ww2 ? 900 : 2400, peak);
+    bp.frequency.exponentialRampToValueAtTime(ww2 ? 300 : 500, end);
+    noise.connect(bp); bp.connect(g);
+    noise.start(now); noise.stop(end);
+    // 엔진: 프로펠러 왕복엔진의 둔탁한 맥동 / 제트 엔진의 고음 휘파람
+    const freqs = ww2 ? [[78, 'sawtooth', 0.09], [156, 'square', 0.03]] : [[2600, 'sine', 0.025], [180, 'sawtooth', 0.05]];
+    for (const [f0, type, amp] of freqs) {
+      const o = ctx.createOscillator();
+      o.type = type;
+      o.frequency.setValueAtTime(f0 * 1.12, now);
+      o.frequency.linearRampToValueAtTime(f0 * 1.06, peak - 0.2);
+      o.frequency.exponentialRampToValueAtTime(f0 * 0.84, peak + 0.6);
+      o.frequency.setValueAtTime(f0 * 0.84, end);
+      const og = ctx.createGain(); og.gain.value = amp;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = ww2 ? 900 : 4000;
+      o.connect(lp); lp.connect(og); og.connect(g);
+      o.start(now); o.stop(end);
+    }
+  }
+
+  // 폭탄 낙하 휘파람
+  playBombWhistle(dur = 0.9) {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const o = ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(1500, now);
+    o.frequency.exponentialRampToValueAtTime(520, now + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.07, now + dur * 0.5);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    o.connect(g); g.connect(this.masterGain);
+    o.start(now); o.stop(now + dur + 0.02);
   }
 
   // 주변 전투음 업데이트 (매 프레임 호출)

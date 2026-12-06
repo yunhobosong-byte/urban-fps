@@ -8,7 +8,7 @@ window.UrbanFPS = window.UrbanFPS || {};
   } = window.UrbanFPS;
 
   // 인벤토리(가방) 용량
-  const BAG_LIMITS = { weapons: 3, medkits: 5, plates: 3, frag: 6, smoke: 6, adrenaline: 3, airstrike: 2, ammoPerType: 360 };
+  const BAG_LIMITS = { weapons: 3, medkits: 8, plates: 3, frag: 6, smoke: 6, adrenaline: 3, airstrike: 2, ammoPerType: 360 };
   // 탄약 박스 1개당 탄 수
   const AMMO_BOX_ROUNDS = { '5.56mm': 60, '7.62x51mm': 40, '7.62x39mm': 60, '9mm': 64, '.45ACP': 50, '9x39mm': 40, '.408': 14, '12ga': 21, '.50AE': 21, '.50BMG': 10, '7.62x54R': 50 };
 
@@ -77,6 +77,8 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.dday = new window.UrbanFPS.DDay(this);
       this.builder = new window.UrbanFPS.BuildManager(this);
       this.melee = new window.UrbanFPS.MeleeManager(this);
+      this.binoc = window.UrbanFPS.BinocManager ? new window.UrbanFPS.BinocManager(this) : null;
+      this.flame = window.UrbanFPS.FlameManager ? new window.UrbanFPS.FlameManager(this) : null;
       this.grenadeView = new window.UrbanFPS.GrenadeThrowView(this.camera);
       // 온라인 협동: 네트워크 관리자 + 동기화 고리
       this.net = new window.UrbanFPS.NetManager(this);
@@ -649,17 +651,30 @@ window.UrbanFPS = window.UrbanFPS || {};
 
         if (this.mountedM2) return;
 
+        // 저격수(노르망디): 4번 = 쌍안경, 5번 = 망치
+        const binocKit = this._hasBinoc();
+        const hammerKey = binocKit ? 'Digit5' : 'Digit4';
+        if (binocKit && e.code === 'Digit4' && !wasDown) {
+          if (this.binoc.active) this._exitBinoc();
+          else {
+            if (this.builder.active) this._exitBuild();
+            this.melee.exit();
+            this.binoc.enter();
+            this._updateWeaponUI();
+          }
+          return;
+        }
         // 4번: 망치(건설 도구) — 고정 칸, 다시 누르면 들고 있던 총으로
-        if (e.code === 'Digit4' && !wasDown) {
+        if (e.code === hammerKey && !wasDown) {
           if (this.builder.active) this._exitBuild();
-          else if (this.builder.enter()) { this.melee.exit(); this._updateWeaponUI(); }
+          else if (this.builder.enter()) { this.melee.exit(); if (this.binoc) this.binoc.exit(); this._updateWeaponUI(); }
           return;
         }
         if (this.builder.active) {
           // R: +15° · B: -15° (누르고 있으면 계속 회전) · 5~9,0: 구조물 빠른 선택 · 휠: 전체 순환
           if (e.code === 'KeyR') { this.builder.rotate(1); return; }
           if (e.code === 'KeyB') { this.builder.rotate(-1); return; }
-          const di = ['Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0'].indexOf(e.code);
+          const di = (binocKit ? ['Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0'] : ['Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0']).indexOf(e.code);
           if (di >= 0) { this.builder.select(di); return; }
           if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3') this._exitBuild();
         }
@@ -726,6 +741,8 @@ window.UrbanFPS = window.UrbanFPS || {};
           e.preventDefault();
         } else if (e.button === 2 && this.builder.active) {
           this.builder.dismantleTarget();
+        } else if (e.button === 2 && this.binoc && this.binoc.active) {
+          this.binoc.setZoom(this.adsToggleMode ? !this.binoc.zoomed : true);
         } else if (e.button === 2 && this.melee.active) {
           // 근접무기: 우클릭 조준 없음
         } else if (e.button === 2 && !this.mountedM2) {
@@ -737,7 +754,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       window.addEventListener('mouseup', (e) => {
         if (e.button === 0) this.mouseDownLeft = false;
         else if (e.button === 1) this.mouseDownMiddle = false;
-        else if (e.button === 2 && !this.adsToggleMode) this.weapons.isAds = false;
+        else if (e.button === 2 && !this.adsToggleMode) { this.weapons.isAds = false; if (this.binoc) this.binoc.setZoom(false); }
       });
 
       window.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -788,8 +805,23 @@ window.UrbanFPS = window.UrbanFPS || {};
       this._updateWeaponUI();
     }
 
+    _hasBinoc() {
+      return !!(this.binoc && window.UrbanFPS.MAP_THEME === 'normandy' && this.selfBodyCls === 'sniper');
+    }
+
+    _exitBinoc() {
+      if (!this.binoc || !this.binoc.active) return;
+      this.binoc.exit();
+      this.weapons.swappingTimer = this.weapons.getCurrentWeapon().drawTime;
+      this._updateWeaponUI();
+    }
+
     _selectWeapon(idx) {
       if (this.builder.active) this._exitBuild();
+      if (this.binoc && this.binoc.active) {
+        this._exitBinoc();
+        if (idx === this.weapons.currentIndex) return;
+      }
       if (this.melee.active) {
         this.melee.exit();
         this.weapons.swappingTimer = this.weapons.getCurrentWeapon().drawTime;
@@ -803,6 +835,8 @@ window.UrbanFPS = window.UrbanFPS || {};
     startNewGame(mode) {
       this.audio.init();
       if (this.melee) this.melee.exit();
+      if (this.binoc) this.binoc.exit();
+      if (this.flame) this.flame.reset();
       this.mode = mode || this.selectedMode || 'ops';
       // 이라크 맵에서는 '이라크 전쟁' (규칙은 시가전 작전과 같음 — 재시작 시에도 유지)
       // 이라크 전쟁 · 노르망디 상륙작전 = 시가전 작전 규칙 + 전용 맵 (재시작 시에도 맵 이름 유지)
@@ -842,7 +876,11 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.sprayCount = 0;
       for (const c of this.casings) this.scene.remove(c.mesh);
       this.casings = [];
-      for (const a of this.airstrikes) if (a.marker) this.scene.remove(a.marker);
+      for (const a of this.airstrikes) {
+        if (a.marker) this.scene.remove(a.marker);
+        for (const pl of a.planes || []) this.scene.remove(pl);
+        for (const bm of a.bombs || []) this.scene.remove(bm.mesh);
+      }
       this.airstrikes = [];
       this.toggleArmory(false);
       this.hp = this.maxHp;
@@ -930,7 +968,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         // 스토리 모드는 웨이브 대신 장(章)별 전개로 적이 등장
         // 온라인 참가자는 적을 직접 만들지 않고 방장의 스냅샷을 받음
         // 노르망디: 긴 맵이라 첫 방어 병력은 해안 방어선(스토리) · 해안~숲(온라인 웨이브)에만 배치
-        this.enemyManager.spawnFilter = this.map.theme === 'normandy' ? (this.net.inGame ? (sp) => sp.z > -300 : (sp) => sp.z > -45) : null;
+        this.enemyManager.spawnFilter = this.map.theme === 'normandy' ? (sp) => sp.z > -45 : null;
         if (this.mode !== 'story' && !(this.net.inGame && !this.net.isHost)) this.enemyManager.spawnWave(this.wave, this.playerPos);
         if (solo) this.allyManager.clearAll();
         else this.allyManager.spawnSquad(this.playerPos);
@@ -971,14 +1009,10 @@ window.UrbanFPS = window.UrbanFPS || {};
       }
 
       this.state = 'playing';
-      // 노르망디 작전: 브리핑 → 상륙정 대기 → 4개 장 스토리 (온라인은 연출 없이 웨이브 규칙)
+      // 노르망디 작전: 브리핑(병과 선택) → 상륙정 대기 → 장(章) 스토리
+      // 온라인도 똑같이 진행 (방장이 스토리를 돌리고 참가자는 동기화 · AI 분대원 · 무전 자막 없음)
       if (this.map.theme === 'normandy' && this.mode === 'ops') {
-        if (this.net.inGame) {
-          this.dday.start(true);
-          this.renderer.domElement.requestPointerLock();
-        } else {
-          this.dday.prepare();
-        }
+        this.dday.prepare();
         return;
       }
       if (this.map.setLandingRamp) this.map.setLandingRamp(1);
@@ -1785,7 +1819,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       const c = document.getElementById('inv-portrait');
       if (!c || !this.thumbs) return;
       try {
-        this.thumbs.renderPortrait(c, this.weapons.getCurrentWeapon().id, this.elapsedTime, this.nvgOn);
+        this.thumbs.renderPortrait(c, this.weapons.getCurrentWeapon().id, this.elapsedTime, this.nvgOn, this.selfBodyCls || (window.UrbanFPS.MAP_THEME === 'normandy' ? 'rifle' : null));
       } catch (err) {
         console.warn('초상 렌더 실패', err);
       }
@@ -1835,7 +1869,7 @@ window.UrbanFPS = window.UrbanFPS || {};
 
     // 공습 요청: 조준한 지점에 3.5초 후 포격 6발
     _callAirstrike() {
-      if (this.bag.airstrike <= 0) { this._showBanner('공습 요청기가 없습니다 (중화기 보급에서 획득)', 1.4); return false; }
+      if (this.bag.airstrike <= 0) { this._showBanner('공습 요청기가 없습니다 (전장에 떨어진 무전기 · 보급에서 획득)', 1.4); return false; }
       const dir = new THREE.Vector3(0, 0, -1).applyEuler(this.camera.rotation).normalize();
       const hit = this.mode === 'range' ? this.range.raycast(this.camera.position, dir, 400) : this.map.raycast(this.camera.position, dir, 400);
       if (!hit) { this._showBanner('공습 목표 지점을 조준하십시오 (지면/건물)', 1.2); return false; }
@@ -1852,19 +1886,105 @@ window.UrbanFPS = window.UrbanFPS || {};
         marker.add(puff);
       }
       this.scene.add(marker);
-      this.airstrikes.push({ pos: p, timer: 3.5, shells: 6, shellTimer: 0, marker, life: 9 });
+      // 공격기 3대 편대: 플레이어 뒤쪽에서 목표 상공을 지나 (3.5초 뒤 목표 위) 폭탄을 떨어뜨림
+      const ww2 = window.UrbanFPS.MAP_THEME === 'normandy';
+      const fwd = new THREE.Vector3(p.x - this.playerPos.x, 0, p.z - this.playerPos.z);
+      if (fwd.lengthSq() < 1) fwd.set(0, 0, -1);
+      fwd.normalize();
+      const side = new THREE.Vector3(-fwd.z, 0, fwd.x);
+      const alt = (this.mode === 'range' ? 0 : p.y) + (ww2 ? 48 : 62);
+      const planes = [[0, 0], [-1, 1], [1, 1]].map(([sx, back], k) => {
+        const mesh = this._buildStrikePlane(ww2);
+        mesh.userData.off = side.clone().multiplyScalar(sx * 16).addScaledVector(fwd, -back * 14);
+        mesh.userData.dy = back * 3 + k;
+        mesh.lookAt(mesh.position.clone().add(fwd)); // 기수 = +Z → 진행 방향
+        this.scene.add(mesh);
+        return mesh;
+      });
+      const strike = { pos: p, timer: 3.5, shells: 6, shellTimer: 0, marker, life: 9, t: 0, fwd, side, alt, planes, bombs: [], speed: ww2 ? 72 : 110 };
+      this._placeStrikePlanes(strike);
+      this.airstrikes.push(strike);
+      if (this.audio.playStrikeFlyover) this.audio.playStrikeFlyover(ww2, 3.5, 7.5);
       this.audio.playNvgToggle(true);
       this._addKillfeed('[공습] 포병 사격 요청 — 3.5초 후 탄착! 엄폐하십시오', 'supply');
       this._showBanner('공습 요청 확인 — 3.5초 후 탄착', 1.8);
       return true;
     }
 
+    _placeStrikePlanes(a) {
+      for (const pl of a.planes) {
+        const d = (a.t - 3.5) * a.speed;
+        pl.position.set(a.pos.x, a.alt + pl.userData.dy, a.pos.z).addScaledVector(a.fwd, d).add(pl.userData.off);
+        const prop = pl.userData.prop;
+        if (prop) prop.rotation.z += 1.7;
+      }
+    }
+
+    // 공격기 모델. ww2: 왕복엔진 전투폭격기 (올리브 도장 · 상륙작전 흑백 식별띠) / 현대: 쌍발 제트 공격기
+    _buildStrikePlane(ww2) {
+      const g = new THREE.Group();
+      const M = (c, r = 0.6, m = 0.3) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m });
+      const add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0) => { const o = new THREE.Mesh(geo, mat); o.position.set(x, y, z); o.rotation.set(rx, ry, rz); g.add(o); return o; };
+      const cylZ = (r1, r2, len, seg = 14) => new THREE.CylinderGeometry(r1, r2, len, seg).rotateX(Math.PI / 2); // +Y → +Z 축
+      if (ww2) {
+        const od = M(0x4d5434, 0.8, 0.1), dark = M(0x1d1f1a, 0.6, 0.3), white = M(0xe8e6dc, 0.8, 0), black = M(0x141414, 0.8, 0);
+        add(cylZ(0.62, 0.35, 7.5), od, 0, 0, -0.6);                 // 동체 (뒤로 가늘어짐)
+        add(cylZ(0.72, 0.66, 1.6, 18), dark, 0, 0, 3.6);            // 엔진 카울
+        add(cylZ(0.2, 0.05, 0.5, 10), dark, 0, 0, 4.6);            // 스피너
+        const prop = new THREE.Group();
+        prop.position.set(0, 0, 4.45);
+        for (let k = 0; k < 4; k++) { const bl = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.9, 0.05), dark); bl.rotation.z = k * Math.PI / 2; bl.position.set(Math.sin(k * Math.PI / 2) * -0.95, Math.cos(k * Math.PI / 2) * 0.95, 0); prop.add(bl); }
+        g.add(prop);
+        g.userData.prop = prop;
+        add(new THREE.SphereGeometry(0.45, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), M(0x2a3440, 0.2, 0.6), 0, 0.45, 0.8).scale.set(0.8, 0.9, 2.2); // 조종석 캐노피
+        add(new THREE.BoxGeometry(12.4, 0.22, 2.3), od, 0, -0.25, 1.2);   // 주익
+        // 상륙작전 식별띠: 날개 · 동체 뒤쪽 흑백 5줄
+        for (let k = 0; k < 5; k++) {
+          const mat = k % 2 === 0 ? white : black;
+          for (const sx of [-1, 1]) add(new THREE.BoxGeometry(0.42, 0.235, 2.32), mat, sx * (2.2 + k * 0.42), -0.25, 1.2);
+          add(cylZ(0.5, 0.48, 0.32), mat, 0, 0, -2.6 - k * 0.32);
+        }
+        add(new THREE.BoxGeometry(4.4, 0.14, 1.2), od, 0, 0.05, -4.2);  // 수평 꼬리날개
+        add(new THREE.BoxGeometry(0.14, 1.5, 1.3), od, 0, 0.8, -4.2);   // 수직 꼬리날개
+        // 날개 밑 폭탄 2발
+        for (const sx of [-1, 1]) add(cylZ(0.16, 0.16, 1.2, 10), dark, sx * 1.6, -0.55, 1.3);
+      } else {
+        const grey = M(0x6b737c, 0.55, 0.4), dark = M(0x2c3036, 0.5, 0.5);
+        add(cylZ(0.55, 0.35, 10), grey, 0, 0, 0);
+        add(new THREE.ConeGeometry(0.55, 2.2, 14).rotateX(Math.PI / 2), grey, 0, 0, 6.1);
+        add(new THREE.SphereGeometry(0.5, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), M(0x2a3440, 0.15, 0.7), 0, 0.35, 3.3).scale.set(0.8, 0.8, 2.4);
+        add(new THREE.BoxGeometry(11, 0.2, 2.6), grey, 0, -0.1, 0.4);
+        for (const sx of [-1, 1]) {
+          add(cylZ(0.5, 0.45, 2.6, 14), dark, sx * 1.3, 0.6, -2.6);     // 엔진 나셀
+          add(new THREE.BoxGeometry(0.14, 1.6, 1.4), grey, sx * 1.9, 0.9, -4.6); // 쌍수직꼬리
+          add(cylZ(0.38, 0.38, 0.1, 12), new THREE.MeshBasicMaterial({ color: 0xff9a3c }), sx * 1.3, 0.6, -3.95);
+          for (const wx of [2.4, 3.6]) add(cylZ(0.13, 0.13, 1.7, 8), dark, sx * wx, -0.4, 0.6);
+        }
+        add(new THREE.BoxGeometry(5, 0.14, 1.3), grey, 0, 0.2, -4.6);
+      }
+      g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+      g.scale.setScalar(1.1);
+      return g;
+    }
+
     _updateAirstrikes(dt) {
+      const boom = (pos) => {
+        this.throwables.detonateAt(pos, this.enemyManager, this.playerPos,
+          (dmg, p) => this._onPlayerHit(dmg, p),
+          (enemy) => {
+            this.kills += 1;
+            this.score += 120;
+            this._creditPlayerKill(false);
+            this._addKillfeed(`[공습] ${enemy.tag} 폭사`, 'headshot');
+          },
+          { scale: 1.7 });
+      };
       for (let i = this.airstrikes.length - 1; i >= 0; i--) {
         const a = this.airstrikes[i];
         a.life -= dt;
         a.marker.rotation.y += dt * 0.3;
         a.marker.children.forEach((c, k) => { c.position.y += dt * (0.3 + k * 0.05); });
+        if (a.planes) { a.t += dt; this._placeStrikePlanes(a); }
         if (a.timer > 0) {
           a.timer -= dt;
         } else if (a.shells > 0) {
@@ -1876,19 +1996,39 @@ window.UrbanFPS = window.UrbanFPS || {};
             const r = Math.sqrt(Math.random()) * 11;
             const pos = new THREE.Vector3(a.pos.x + Math.cos(ang) * r, a.pos.y + 0.3, a.pos.z + Math.sin(ang) * r);
             pos.y = this.mode === 'range' ? 0.3 : this.map.getGroundHeightAt(pos.x, pos.z, a.pos.y + 1) + 0.3;
-            this.throwables.detonateAt(pos, this.enemyManager, this.playerPos,
-              (dmg, p) => this._onPlayerHit(dmg, p),
-              (enemy) => {
-                this.kills += 1;
-                this.score += 120;
-                this._creditPlayerKill(false);
-                this._addKillfeed(`[공습] ${enemy.tag} 폭사`, 'headshot');
-              },
-              { scale: 1.7 });
+            if (a.planes) {
+              // 폭탄이 비행기 쪽(뒤 · 위)에서 비스듬히 떨어져 내려와 터짐
+              const from = pos.clone().addScaledVector(a.fwd, -26).add(new THREE.Vector3(0, a.alt - pos.y - 4, 0));
+              const bomb = new THREE.Group();
+              const dark = new THREE.MeshStandardMaterial({ color: 0x2a2d24, roughness: 0.6, metalness: 0.4 });
+              const body = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.12, 1.1, 10).rotateX(Math.PI / 2), dark);
+              const fin = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.08), dark);
+              fin.position.z = -0.6;
+              bomb.add(body, fin);
+              bomb.position.copy(from);
+              bomb.lookAt(pos);
+              this.scene.add(bomb);
+              a.bombs.push({ mesh: bomb, from, to: pos, t: 0, dur: 0.95 });
+              if (this.audio.playBombWhistle && a.bombs.length % 2 === 1) this.audio.playBombWhistle(0.95);
+            } else boom(pos);
           }
         }
-        if (a.life <= 0) {
+        if (a.bombs) {
+          for (let k = a.bombs.length - 1; k >= 0; k--) {
+            const bm = a.bombs[k];
+            bm.t += dt;
+            const u = Math.min(1, bm.t / bm.dur);
+            bm.mesh.position.lerpVectors(bm.from, bm.to, u * u * 0.4 + u * 0.6);
+            if (u >= 1) {
+              this.scene.remove(bm.mesh);
+              a.bombs.splice(k, 1);
+              boom(bm.to);
+            }
+          }
+        }
+        if (a.life <= 0 && (!a.bombs || a.bombs.length === 0)) {
           this.scene.remove(a.marker);
+          if (a.planes) for (const pl of a.planes) this.scene.remove(pl);
           this.airstrikes.splice(i, 1);
         }
       }
@@ -2504,6 +2644,12 @@ window.UrbanFPS = window.UrbanFPS || {};
         this.justPressedLeft = false;
         return;
       }
+      // 쌍안경: 좌클릭 = 확대 중 적 표시
+      if (this.binoc && this.binoc.active) {
+        if (this.justPressedLeft) this.binoc.spot();
+        this.justPressedLeft = false;
+        return;
+      }
       // 근접무기: 누르고 있으면 계속 휘두름
       if (this.melee.active) {
         if (this.mouseDownLeft) this.melee.attack();
@@ -2552,6 +2698,8 @@ window.UrbanFPS = window.UrbanFPS || {};
     // ---------------- 노르망디 플레이어 몸 (내려다보면 보이는 병과별 복장) ----------------
     _setSelfBody(cls) {
       if (this.selfBody) { this.scene.remove(this.selfBody.group); this.selfBody = null; }
+      this.selfBodyCls = cls || null;
+      if (!cls) window.UrbanFPS.sniperCamo = false;
       if (this.grenadeView) this.grenadeView.setOutfit(cls);
       if (!cls || !this.allyManager.buildSoldier) return;
       const b = this.allyManager.buildSoldier(1, cls);
@@ -2705,6 +2853,7 @@ window.UrbanFPS = window.UrbanFPS || {};
 
     _handlePlayerShot(shot) {
       const { weapon, spread } = shot;
+      if (weapon.flame) { if (this.flame) this.flame.fireTick(weapon); return; }
       // 총구 연기
       if (this.vfx) {
         const mp = this._muzzleWorld();
@@ -3660,6 +3809,15 @@ window.UrbanFPS = window.UrbanFPS || {};
               this.audio.playPickupChime();
               this.map.removePickup(nearPickup);
             }
+          } else if (nearPickup.kind === 'airstrike') {
+            const full = this.bag.airstrike >= BAG_LIMITS.airstrike;
+            this.dom.interactText.textContent = full ? `공습 요청기 가방 가득 참 (${this.bag.airstrike}/${BAG_LIMITS.airstrike})` : `공습 요청기 → 가방 (${this.bag.airstrike}/${BAG_LIMITS.airstrike}) · [X] 사용`;
+            if (this.justPressedInteract && !full) {
+              this.bag.airstrike += 1;
+              this._showBanner(`공습 요청기 획득 (${this.bag.airstrike}/${BAG_LIMITS.airstrike}) · [X] 조준한 곳에 폭격`, 1.6);
+              this.audio.playPickupChime();
+              this.map.removePickup(nearPickup);
+            }
           } else if (nearPickup.kind === 'grenade') {
             const isFrag = nearPickup.subtype === 'frag';
             const count = isFrag ? this.fragCount : this.smokeCount;
@@ -3769,17 +3927,27 @@ window.UrbanFPS = window.UrbanFPS || {};
         document.getElementById(`slot-${i}-optic`).textContent = `${c.short} · ${opticTag(wi)}`;
         this.dom.slots[i].style.borderLeftColor = c.css;
       }
-      // 4번 칸: 망치 (고정 · 교체 불가)
+      // 4번 칸: 망치 (고정 · 교체 불가) — 노르망디 저격수는 4번 쌍안경 · 5번 망치
+      const binocKit = this._hasBinoc();
+      if (!binocKit && this.binoc && this.binoc.active) this.binoc.exit();
       this.dom.slotSupply.classList.remove('hidden');
-      this.dom.slotSupplyName.textContent = '망치';
-      this.dom.slotSupplyName.style.color = '#fbbf24';
-      this.dom.slotSupplyOptic.textContent = this.builder.unlimited ? '건설 · 무한' : `건설 · 자재 ${this.builder.materials}`;
-      this.dom.slotSupply.style.borderLeftColor = '#fbbf24';
+      const hammerName = binocKit ? document.getElementById('slot-melee-name') : this.dom.slotSupplyName;
+      const hammerOptic = binocKit ? document.getElementById('slot-melee-optic') : this.dom.slotSupplyOptic;
+      const hammerSlot = binocKit ? this.dom.slots[4] : this.dom.slotSupply;
+      if (binocKit) {
+        this.dom.slotSupplyName.textContent = '쌍안경';
+        this.dom.slotSupplyName.style.color = '#93c5fd';
+        this.dom.slotSupplyOptic.textContent = '7×50 · 적 표시';
+        this.dom.slotSupply.style.borderLeftColor = '#93c5fd';
+      }
+      if (hammerName) { hammerName.textContent = '망치'; hammerName.style.color = '#fbbf24'; }
+      if (hammerOptic) hammerOptic.textContent = this.builder.unlimited ? '건설 · 무한' : `건설 · 자재 ${this.builder.materials}`;
+      if (hammerSlot) hammerSlot.style.borderLeftColor = '#fbbf24';
       // 5번 칸: 근접무기
       const noMelee = window.UrbanFPS.MAP_THEME === 'normandy';
-      if (this.dom.slots[4]) this.dom.slots[4].style.display = noMelee ? 'none' : '';
+      if (this.dom.slots[4]) this.dom.slots[4].style.display = noMelee && !binocKit ? 'none' : '';
       if (this.melee && noMelee && this.melee.active) this.melee.exit();
-      if (this.melee) {
+      if (this.melee && !binocKit) {
         const mn = document.getElementById('slot-melee-name');
         const mo = document.getElementById('slot-melee-optic');
         if (mn) mn.textContent = this.melee.cur.name;
@@ -3787,8 +3955,9 @@ window.UrbanFPS = window.UrbanFPS || {};
       }
 
       const meleeOn = this.melee && this.melee.active;
+      const binocOn = this.binoc && this.binoc.active;
       this.dom.slots.forEach((el, i) => {
-        el.classList.toggle('active', meleeOn ? i === 4 : this.builder.active ? i === 3 : i === this.weapons.currentIndex);
+        el.classList.toggle('active', binocOn ? i === 3 : meleeOn ? i === 4 : this.builder.active ? i === (binocKit ? 4 : 3) : i === this.weapons.currentIndex);
       });
     }
 
@@ -3899,8 +4068,18 @@ window.UrbanFPS = window.UrbanFPS || {};
         mk.textContent = this.playerKills;
         document.getElementById('my-kills-hs').textContent = `헤드샷 ${this.playerHeadshots}`;
       }
-      // 근접무기를 든 동안
-      if (this.melee && this.melee.active) {
+      // 쌍안경을 든 동안
+      if (this.binoc && this.binoc.active) {
+        this.dom.weaponName.textContent = '쌍안경 M3 (7×50)';
+        this.dom.weaponName.style.color = '#93c5fd';
+        this.dom.weaponCat.textContent = 'OPTICS · 4번';
+        this.dom.weaponCat.style.color = '#93c5fd';
+        this.dom.weaponCat.style.borderColor = '#93c5fd';
+        this.dom.opticName.textContent = '[우클릭] 눈에 대기 · [좌클릭] 적 표시 · 거리 측정';
+        this.dom.fireMode.textContent = '관측';
+        if (this.dom.ammoMag) this.dom.ammoMag.textContent = '—';
+        if (this.dom.ammoReserve) this.dom.ammoReserve.textContent = '관측';
+      } else if (this.melee && this.melee.active) {
         const mw = this.melee.cur;
         this.dom.weaponName.textContent = mw.name;
         this.dom.weaponName.style.color = '#f87171';
@@ -3916,7 +4095,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         const bt = window.UrbanFPS.BUILD_TYPES[this.builder.typeIdx];
         this.dom.weaponName.textContent = '망치';
         this.dom.weaponName.style.color = '#fbbf24';
-        this.dom.weaponCat.textContent = 'TOOL · 4번 고정';
+        this.dom.weaponCat.textContent = `TOOL · ${this._hasBinoc() ? 5 : 4}번 고정`;
         this.dom.weaponCat.style.color = '#fbbf24';
         this.dom.weaponCat.style.borderColor = '#fbbf24';
         this.dom.opticName.textContent = `${bt.name} — ${bt.desc} (자재 ${bt.cost})`;
@@ -4391,6 +4570,11 @@ window.UrbanFPS = window.UrbanFPS || {};
         this.builder.animate(dt);
         if (this.melee.active && (this.playerDowned || this.mountedM2 || this.builder.active)) { this.melee.exit(); this._updateWeaponUI(); }
         this.melee.update(dt);
+        if (this.flame) this.flame.update(dt);
+        if (this.binoc) {
+          if (this.binoc.active && (this.playerDowned || this.mountedM2 || this.builder.active || this.grenadeView.active)) this._exitBinoc();
+          this.binoc.update(dt);
+        }
         this._updateGrenadeThrow(dt);
         this._updateSelfBody(dt);
         if (this.mode !== 'range' && this.mode !== 'story' && !(this.dday.active && this.dday.story)) this._updateDayNightCycle(dt);
@@ -4398,6 +4582,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         else if (this.dday.active) this.dday.update(dt);
         if (this.supplyCrate && (this.supplyCrate.collected || Math.hypot(this.supplyCrate.x - this.playerPos.x, this.supplyCrate.z - this.playerPos.z) > 5)) this.closeSupply(true);
         this.map.updateAtmosphere(dt);
+        if (this.map.updateGrass) this.map.updateGrass(dt, this.playerPos);
         if (this.fullMapOpen) this._drawFullMap();
         this.map.updateNightStreetlights(this.playerPos);
         this._updateEffects(dt);

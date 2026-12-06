@@ -539,6 +539,8 @@ window.UrbanFPS = window.UrbanFPS || {};
       }
       // below: 이 구조물을 떠받치는 아래 구조물들 (아래가 사라지면 함께 무너짐)
       const s = { type, group, handles, boxes, rise: 0, hp: type.hp, maxHp: type.hp, pieces: group.children.slice(), pl: { x: pl.x, y: pl.y, z: pl.z, angle: pl.angle }, below: below || [] };
+      // 총알 판정 상자에 구조물을 연결: 부서진 뒤에는 남은 조각만 총알을 막음 (뚫린 틈으로 사격 가능)
+      for (const h of handles) if (h && h.ray) h.ray.struct = s;
       this.structures.push(s);
       return s;
     }
@@ -618,6 +620,7 @@ window.UrbanFPS = window.UrbanFPS || {};
 
     _damageVisual(s, pos, dmg) {
       const ratio = Math.max(0, s.hp / s.maxHp);
+      s.damaged = true;
       const keep = Math.ceil(s.pieces.length * (0.3 + 0.7 * ratio));
       const visible = s.pieces.filter((p) => p.visible);
       const wp = new V3();

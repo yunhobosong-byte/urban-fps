@@ -216,6 +216,41 @@ window.UrbanFPS = window.UrbanFPS || {};
       }
       this._finalizeBatches();
       this._buildNavGrid();
+      this._initGrass();
+    }
+
+    // 입체 풀밭 (노르망디: 방파제 뒤 내륙 전체 · 시가지: 공원 잔디) — 플레이어 주변에만 깔림
+    _initGrass() {
+      const F = window.UrbanFPS.Foliage;
+      if (!F || !F.GrassField) return;
+      let isGrass = null;
+      if (this.theme === 'normandy') {
+        isGrass = (x, z) => {
+          if (z > 36 || Math.abs(x) > this.nmS + 40) return null;
+          if (z < -657 && z > -687) return null; // 강
+          if (this._nmRects && this._nmRects.some((r) => !r.trench && x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1)) return null;
+          const ty = this.terrainY(x, z) - this._trenchDepth(x, z);
+          const gy = this.getGroundHeightAt(x, z, ty + 2.5);
+          if (gy > ty + 0.06) return null; // 바닥 · 길 · 구조물 위
+          return ty;
+        };
+      } else if (this.theme !== 'iraq' && this.grassRects && this.grassRects.length) {
+        isGrass = (x, z) => {
+          for (const r of this.grassRects) {
+            if (x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1) {
+              const gy = this.getGroundHeightAt(x, z, 2);
+              return gy > 0.2 ? null : 0.13; // 분수 · 생울타리 위는 제외
+            }
+          }
+          return null;
+        };
+      }
+      if (!isGrass) return;
+      this.grass = new F.GrassField(this.scene, { isGrass, tile: 8, radius: 4, perTile: this.theme === 'normandy' ? 130 : 160, flowerPer: 7 });
+    }
+
+    updateGrass(dt, playerPos) {
+      if (this.grass) this.grass.update(dt, playerPos);
     }
 
     // =====================================================================
@@ -888,6 +923,8 @@ window.UrbanFPS = window.UrbanFPS || {};
         geo.setIndex(new THREE.BufferAttribute(idx, 1));
         geo.computeBoundingSphere();
         const mesh = new THREE.Mesh(geo, b.material);
+        // 잎 카드: 그림자도 잎 모양대로 (alphaTest 깊이 재질)
+        if (b.material.userData && b.material.userData.depthMat) mesh.customDepthMaterial = b.material.userData.depthMat;
         mesh.castShadow = b.castShadow;
         mesh.receiveShadow = true;
         mesh.matrixAutoUpdate = false;
@@ -1008,6 +1045,18 @@ window.UrbanFPS = window.UrbanFPS || {};
       return tmin;
     }
 
+    _structRay(st, o, d, maxT) {
+      const rc = this._sRay || (this._sRay = new THREE.Raycaster());
+      rc.set(o, d);
+      rc.near = 0;
+      rc.far = maxT;
+      if (st.group.parent) st.group.updateMatrixWorld(true);
+      const vis = st.pieces.filter((p) => p.visible);
+      if (!vis.length) return -1;
+      const hits = rc.intersectObjects(vis, true);
+      return hits.length ? hits[0].distance : -1;
+    }
+
     _rayEntry(e, o, d, maxT) {
       const t = this._slab(o.x, o.y, o.z, d.x, d.y, d.z, e.minX, e.maxX, e.minY, e.maxY, e.minZ, e.maxZ, maxT);
       if (!e.inv) return t;
@@ -1069,7 +1118,9 @@ window.UrbanFPS = window.UrbanFPS || {};
               const e = list[i];
               if (e._rs === s) continue;
               e._rs = s;
-              const t = this._rayEntry(e, origin, dir, bestT);
+              let t = this._rayEntry(e, origin, dir, bestT);
+              // 부서진 구조물: 남아 있는 조각에 닿을 때만 막힘 (빠진 조각 자리로는 총알이 지나감)
+              if (t >= 0 && e.struct && e.struct.damaged) t = this._structRay(e.struct, origin, dir, bestT);
               if (t >= 0 && t < bestT) {
                 bestT = t;
                 best = e;
@@ -1957,6 +2008,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       if (t < 0.24) {
         // Park: grass, hedges (low cover), trees, fountain
         this._addBox(x, 0.115, z, 15, 0.03, 15, M.grass, { collide: false, raycast: false, castShadow: false, minimap: true, minimapColor: '#2f4a26' });
+        (this.grassRects = this.grassRects || []).push({ x0: x - 7.4, x1: x + 7.4, z0: z - 7.4, z1: z + 7.4 });
         this._addBox(x - 4.5, 0.55, z - 7, 5, 0.9, 0.9, M.hedge, { cover: true });
         this._addBox(x + 4.5, 0.55, z + 7, 5, 0.9, 0.9, M.hedge, { cover: true });
         this._addBox(x - 7, 0.55, z + 3.5, 0.9, 0.9, 5, M.hedge, { cover: true });
@@ -2019,7 +2071,16 @@ window.UrbanFPS = window.UrbanFPS || {};
       this._placeGeo(this.geo.trunk, x, 0, z, 1, h, 1, 0, M.trunk);
       this._addRayAABB(x - 0.25, x + 0.25, 0, h, z - 0.25, z + 0.25);
       this._addCollider(x - 0.3, x + 0.3, 0, h, z - 0.3, z + 0.3, 'tree');
-      if (conifer) {
+      const F = window.UrbanFPS.Foliage;
+      if (F) {
+        if (conifer) {
+          const ch = 4.2 + rng() * 2.4;
+          this._placeGeo(F.coniferGeo(), x, h * 0.4, z, 1.9, ch, 1.9, rng() * 3, F.leafMaterial('needle'));
+        } else {
+          const k = rng();
+          this._leafTree(x, z, rng, k < 0.55 ? 'low' : 'birch', k < 0.15 ? 'autumn' : k < 0.55 ? 'oak' : 'birch');
+        }
+      } else if (conifer) {
         const ch = 3.6 + rng() * 2;
         this._placeGeo(this.geo.cone, x, h * 0.55, z, 1.7, ch, 1.7, rng() * 3, M.conifer);
       } else {
@@ -4288,17 +4349,81 @@ window.UrbanFPS = window.UrbanFPS || {};
     }
 
     _nmTree(x, z, rng, collide = true) {
+      const F = window.UrbanFPS.Foliage;
       const A = this.nm;
-      const h = 5 + rng() * 5;
-      this._placeGeo(this.geo.trunk, x, 0, z, 1.3, h, 1.3, rng() * 6, this.mats.trunk);
-      const leaf = A.leaves[Math.floor(rng() * A.leaves.length)];
-      const r = 2.4 + rng() * 1.8;
-      this._placeGeo(this.geo.crown, x, h + r * 0.4, z, r, r * 0.9, r, rng() * 6, leaf);
-      this._placeGeo(this.geo.crown, x + (rng() - 0.5) * 2.4, h + r * 0.1, z + (rng() - 0.5) * 2.4, r * 0.75, r * 0.7, r * 0.75, rng() * 6, leaf);
-      if (collide) {
-        this._addCollider(x - 0.35, x + 0.35, 0, h, z - 0.35, z + 0.35, 'tree');
-        this._addRayAABB(x - 0.3, x + 0.3, 0, h, z - 0.3, z + 0.3);
+      if (!F) {
+        const h = 5 + rng() * 5;
+        this._placeGeo(this.geo.trunk, x, 0, z, 1.3, h, 1.3, rng() * 6, this.mats.trunk);
+        const leaf = A.leaves[Math.floor(rng() * A.leaves.length)];
+        const r = 2.4 + rng() * 1.8;
+        this._placeGeo(this.geo.crown, x, h + r * 0.4, z, r, r * 0.9, r, rng() * 6, leaf);
+      } else {
+        // 활엽수(참나무) · 자작나무 · 키 작은 나무 · 덤불 — 가지 끝마다 잎 뭉치
+        const kr = rng();
+        const kind = kr < 0.46 ? 'oak' : kr < 0.64 ? 'birch' : kr < 0.84 ? 'low' : 'bush';
+        this._leafTree(x, z, rng, kind, kind === 'birch' ? 'birch' : rng() < 0.4 ? 'dark' : 'oak');
+        if (kind === 'bush') return;
       }
+      if (collide) {
+        this._addCollider(x - 0.35, x + 0.35, 0, 5, z - 0.35, z + 0.35, 'tree');
+        this._addRayAABB(x - 0.3, x + 0.3, 0, 5, z - 0.3, z + 0.3);
+      }
+    }
+
+    // 잎 카드로 만든 나무 (노르망디 · 시가지 공용)
+    _leafTree(x, z, rng, kind, leafKind) {
+      const F = window.UrbanFPS.Foliage;
+      const leafMat = F.leafMaterial(leafKind);
+      const trunkMat = kind === 'birch' ? this._birchMat() : this.mats.trunk;
+      const crowns = [];
+      if (kind === 'bush') {
+        const r = 0.9 + rng() * 0.8;
+        const n = 2 + Math.floor(rng() * 2);
+        for (let k = 0; k < n; k++) crowns.push([x + (rng() - 0.5) * r, r * 0.5 + rng() * 0.25, z + (rng() - 0.5) * r, r * (0.7 + rng() * 0.35)]);
+      } else {
+        const h = kind === 'oak' ? 3.4 + rng() * 2.8 : kind === 'birch' ? 5.5 + rng() * 3.5 : 1.4 + rng() * 1.3;
+        const tw = kind === 'oak' ? 1.8 : kind === 'birch' ? 0.75 : 1.1;
+        this._placeGeo(this.geo.trunk, x, 0, z, tw, h + 0.4, tw, rng() * 6, trunkMat);
+        const nb = kind === 'birch' ? 3 : 4;
+        const spread = kind === 'oak' ? 3.1 : kind === 'birch' ? 1.4 : 2.3;
+        const up = kind === 'birch' ? 0.95 : kind === 'low' ? 0.42 : 0.5;
+        const q = new THREE.Quaternion(), m = new THREE.Matrix4(), Y = new THREE.Vector3(0, 1, 0);
+        for (let b = 0; b < nb; b++) {
+          const a = (b / nb) * Math.PI * 2 + rng() * 0.9;
+          const el = up + (rng() - 0.5) * 0.3;
+          const d = new THREE.Vector3(Math.cos(el) * Math.sin(a), Math.sin(el), Math.cos(el) * Math.cos(a));
+          const y0 = h * (0.62 + rng() * 0.3);
+          const len = spread * (0.75 + rng() * 0.45);
+          q.setFromUnitVectors(Y, d);
+          m.compose(new THREE.Vector3(x, y0, z), q, new THREE.Vector3(tw * 0.42, len, tw * 0.42));
+          if (this._liftOn && !this._noLift) { /* _batch 에서 지형 높이를 더함 */ }
+          this._batch(this.geo.trunk, m, trunkMat, true);
+          const rr = (kind === 'oak' ? 1.75 : kind === 'birch' ? 1.05 : 1.45) * (0.8 + rng() * 0.4);
+          crowns.push([x + d.x * len, y0 + d.y * len + rr * 0.25, z + d.z * len, rr]);
+        }
+        const top = kind === 'oak' ? 2.2 : kind === 'birch' ? 1.35 : 1.7;
+        crowns.push([x + (rng() - 0.5) * 0.6, h + top * 0.6, z + (rng() - 0.5) * 0.6, top]);
+      }
+      for (const [cx, cy, cz, r] of crowns) this._placeGeo(F.crownGeo(Math.floor(rng() * 4)), cx, cy, cz, r, r * 0.82, r, rng() * 6, leafMat);
+    }
+
+    _birchMat() {
+      if (this._birch) return this._birch;
+      const c = document.createElement('canvas');
+      c.width = 64; c.height = 256;
+      const x = c.getContext('2d');
+      x.fillStyle = '#e4e0d6'; x.fillRect(0, 0, 64, 256);
+      for (let i = 0; i < 60; i++) {
+        x.fillStyle = `rgba(30,28,26,${0.4 + Math.random() * 0.5})`;
+        const y = Math.random() * 256;
+        x.fillRect(Math.random() * 64, y, 4 + Math.random() * 18, 1.5 + Math.random() * 3);
+      }
+      for (let i = 0; i < 400; i++) { x.fillStyle = `rgba(120,110,95,${Math.random() * 0.25})`; x.fillRect(Math.random() * 64, Math.random() * 256, 1, 1); }
+      const t = new THREE.CanvasTexture(c);
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.repeat.set(1, 3);
+      this._birch = new THREE.MeshStandardMaterial({ map: t, roughness: 0.85 });
+      return this._birch;
     }
 
     // ---------------- 상륙정 (LCVP): 해변에 닿아 앞 램프를 내린 상태 ----------------
@@ -5186,7 +5311,8 @@ window.UrbanFPS = window.UrbanFPS || {};
         }
       }
       // 물: 들어갈 수 없음 (다리만 통과) · 총알은 통과
-      const gaps = [[-5.5, 5.5], [-202, -198]];
+      // 서쪽(작은 x)부터 순서대로 잘라야 함 — 순서가 뒤바뀌면 마지막 물 벽이 돌다리까지 덮어 건널 수 없게 됨
+      const gaps = [[-202, -198], [-5.5, 5.5]];
       let x = -s;
       for (const [a, b] of gaps) {
         this._addCollider(x, a, 0, 1.6, z0, z1, 'wall');
@@ -5702,7 +5828,10 @@ window.UrbanFPS = window.UrbanFPS || {};
             const pz = z + (rng() - 0.5) * step * 0.9;
             if (this._nmBlocked(px - 1.2, px + 1.2, pz - 1.2, pz + 1.2)) continue;
             this._nmTree(px, pz, rng, true);
-            if (rng() < 0.35) this._placeGeo(this.geo.crown, px + (rng() - 0.5) * 5, 0.4, pz + (rng() - 0.5) * 5, 1.1 + rng() * 0.6, 0.7, 1.1, rng() * 6, A.leaves[Math.floor(rng() * A.leaves.length)], false);
+            if (rng() < 0.35) {
+              if (window.UrbanFPS.Foliage) this._leafTree(px + (rng() - 0.5) * 5, pz + (rng() - 0.5) * 5, rng, 'bush', rng() < 0.5 ? 'dark' : 'oak');
+              else this._placeGeo(this.geo.crown, px + (rng() - 0.5) * 5, 0.4, pz + (rng() - 0.5) * 5, 1.1 + rng() * 0.6, 0.7, 1.1, rng() * 6, A.leaves[Math.floor(rng() * A.leaves.length)], false);
+            }
           }
         }
       };
@@ -6098,7 +6227,7 @@ window.UrbanFPS = window.UrbanFPS || {};
 
       const spots = [...this.itemSpawnSpots].sort(() => Math.random() - 0.5);
       const ww2Only = this.theme === 'normandy';
-      const dropWeaponIds = [...(ww2Only ? window.UrbanFPS.WW2_WEAPON_IDS.filter((id) => id !== 'mg42') : window.UrbanFPS.DROP_WEAPON_IDS)].sort(() => Math.random() - 0.5);
+      const dropWeaponIds = [...(ww2Only ? window.UrbanFPS.WW2_WEAPON_IDS : window.UrbanFPS.DROP_WEAPON_IDS)].sort(() => Math.random() - 0.5);
 
       let spotIdx = 0;
       const nextSpot = () => {
@@ -6107,29 +6236,33 @@ window.UrbanFPS = window.UrbanFPS || {};
         return { x: s.x + (Math.random() - 0.5) * 2.2, y: s.y, z: s.z + (Math.random() - 0.5) * 2.2 };
       };
 
-      // 드롭 수량 대폭 증가: 총기 각 5정(기존 2) · 구급상자 90(기존 30) · 수류탄/연막탄 각 45(기존 각 12)
-      for (let pass = 0; pass < 5; pass++) {
+      // 드롭 수량: 총기 각 8정 · 탄약 200 · 구급상자 150 · 방탄판 50 · 수류탄/연막탄 각 80 · 공습 요청기 24
+      for (let pass = 0; pass < 8; pass++) {
         for (const wid of dropWeaponIds) {
           const pt = nextSpot();
           this._createPickup('weapon', wid, pt.x, pt.y, pt.z);
         }
       }
       const ammoTypes = ww2Only ? window.UrbanFPS.WW2_AMMO_TYPES : Object.keys(window.UrbanFPS.AMMO_LABELS);
-      for (let i = 0; i < 110; i++) {
+      for (let i = 0; i < 200; i++) {
         const pt = nextSpot();
         this._createPickup('ammo', ammoTypes[i % ammoTypes.length], pt.x, pt.y, pt.z);
       }
-      for (let i = 0; i < 90; i++) {
+      for (let i = 0; i < 150; i++) {
         const pt = nextSpot();
         this._createPickup('medkit', 'medkit', pt.x, pt.y, pt.z);
       }
-      for (let i = 0; i < 36; i++) {
+      for (let i = 0; i < 50; i++) {
         const pt = nextSpot();
         this._createPickup('armor', 'plate', pt.x, pt.y, pt.z);
       }
-      for (let i = 0; i < 90; i++) {
+      for (let i = 0; i < 160; i++) {
         const pt = nextSpot();
         this._createPickup('grenade', i % 2 === 0 ? 'frag' : 'smoke', pt.x, pt.y, pt.z);
+      }
+      for (let i = 0; i < 24; i++) {
+        const pt = nextSpot();
+        this._createPickup('airstrike', 'radio', pt.x, pt.y, pt.z);
       }
     }
 
@@ -6163,7 +6296,10 @@ window.UrbanFPS = window.UrbanFPS || {};
     _getPickupWeaponModel(id) {
       this._pickupModelCache = this._pickupModelCache || {};
       if (!this._pickupModelCache[id]) {
+        const prevCamo = window.UrbanFPS.sniperCamo;
+        window.UrbanFPS.sniperCamo = false; // 바닥에 놓인 총은 원래 모습
         const src = window.UrbanFPS.buildWeaponMesh(id).group;
+        window.UrbanFPS.sniperCamo = prevCamo;
         src.updateMatrixWorld(true);
         const byMat = new Map();
         src.traverse((o) => {
@@ -6343,6 +6479,30 @@ window.UrbanFPS = window.UrbanFPS || {};
         glowColor = 0x60a5fa;
         labelText = '방탄판';
         labelColor = '#60a5fa';
+      } else if (kind === 'airstrike') {
+        // 공습 요청기: 무전기 가방 + 안테나 + 송수화기 (노르망디: SCR-300 배낭 무전기 느낌)
+        const ww2 = this.theme === 'normandy';
+        const body = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.4, 0.14), this._mat(ww2 ? 0x55583c : 0x2b3324, 0.75, 0.2));
+        spinner.add(body);
+        const face = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.12, 0.01), this._mat(0x1c1f18, 0.6, 0.4));
+        face.position.set(0, 0.1, -0.075);
+        spinner.add(face);
+        for (let k = 0; k < 2; k++) {
+          const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.02, 10), this._mat(0x111111, 0.5, 0.3));
+          knob.rotation.x = Math.PI / 2;
+          knob.position.set(-0.06 + k * 0.12, 0.1, -0.085);
+          spinner.add(knob);
+        }
+        const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.006, 0.7, 6), this._mat(0x222222, 0.4, 0.6));
+        ant.position.set(0.11, 0.55, 0.02);
+        spinner.add(ant);
+        const hs = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.16, 0.04), this._mat(0x1a1a1a, 0.6, 0.2));
+        hs.position.set(-0.17, -0.02, -0.03);
+        hs.rotation.z = 0.3;
+        spinner.add(hs);
+        glowColor = 0xdc2626;
+        labelText = '공습 요청기';
+        labelColor = '#f87171';
       } else if (kind === 'grenade') {
         // 실물형 모델 (M67 / M18 · 노르망디는 막대 수류탄)
         const model = window.UrbanFPS.buildGrenadeModel(subtype === 'frag' ? 'frag' : 'smoke');

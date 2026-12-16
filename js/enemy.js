@@ -2591,7 +2591,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       if (e.groanTimer <= 0) {
         e.groanTimer = 4 + Math.random() * 8;
         const dp = pos.distanceTo(playerPos);
-        if (dp < 45 && this.groanCooldown <= 0) {
+        if (dp < 35 && this.groanCooldown <= 0) {
           this.groanCooldown = 0.45;
           if (e.kind === 'zombie') this.audio.playGroan(dp, e.role === 'brute');
           else this.audio.playScreech(dp * 1.5);

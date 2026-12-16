@@ -1368,8 +1368,10 @@ window.UrbanFPS.AudioEngine = class AudioEngine {
   // 좀비 신음 (포먼트 필터를 통과한 톱니파 + 숨소리)
   playGroan(distance = 0, deep = false) {
     if (!this.ctx) return;
-    const a = this._att(distance);
-    if (a < 0.03) return;
+    // 좀비 소리는 거리 제곱으로 빠르게 줄어듦 (3m 88% · 10m 39% · 20m 14% · 30m 7% · 35m 넘으면 안 들림)
+    if (distance > 35) return;
+    const a = distance > 0 ? 1 / (1 + (distance / 8) * (distance / 8)) : 1;
+    if (a < 0.04) return;
     const now = this.ctx.currentTime;
     // 녹음된 좀비 소리 (사용자 제공): 좀비마다 높낮이 · 길이를 조금씩 다르게, 멀수록 먹먹하게
     const zb = this.samples && this.samples.zombie;
@@ -1378,7 +1380,7 @@ window.UrbanFPS.AudioEngine = class AudioEngine {
       s.buffer = zb;
       s.playbackRate.value = (deep ? 0.78 : 0.92) + Math.random() * 0.2;
       const g = this.ctx.createGain();
-      const vol = 0.85 * a;
+      const vol = 0.6 * a;
       const len = zb.duration / s.playbackRate.value;
       g.gain.setValueAtTime(vol, now);
       g.gain.setValueAtTime(vol, now + len * 0.8);
@@ -1414,7 +1416,7 @@ window.UrbanFPS.AudioEngine = class AudioEngine {
     f1.Q.value = 4;
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(0.32 * a, now + 0.12);
+    g.gain.linearRampToValueAtTime(0.24 * a, now + 0.12);
     g.gain.exponentialRampToValueAtTime(0.001, now + dur);
     osc.connect(f1); f1.connect(g); g.connect(this.masterGain);
     osc.start(now); osc.stop(now + dur + 0.05);

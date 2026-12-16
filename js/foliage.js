@@ -10,6 +10,44 @@ window.UrbanFPS = window.UrbanFPS || {};
   const F = {};
   const rngOf = (seed) => () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 
+  // ---------- 알파 커버리지 보존 밉맵 ----------
+  // alphaTest 를 쓰는 잎·풀 텍스처는 보통 밉맵에서 알파가 평균되어 옅어지고, 멀리서는 기준값 아래로 떨어져
+  // 잎이 통째로 사라진다(나무가 앙상해지고 풀이 듬성해 보임). 단계마다 알파를 키워 "보이는 면적"을 원본과 같게 맞춘다.
+  F.coverageMips = function (tex, cut) {
+    const src = tex.image;
+    if (!src || !src.width) return tex;
+    const cover = (d, k) => { let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] * k > cut * 255) n++; return n / (d.length / 4); };
+    const base = src.getContext('2d').getImageData(0, 0, src.width, src.height).data;
+    const want = cover(base, 1);
+    const mips = [src];
+    let prev = src, w = src.width, h = src.height;
+    while (w > 1 || h > 1) {
+      w = Math.max(1, w >> 1); h = Math.max(1, h >> 1);
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      const x = c.getContext('2d');
+      x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
+      x.drawImage(prev, 0, 0, w, h);
+      const img = x.getImageData(0, 0, w, h), d = img.data;
+      // 알파 배율 k 를 이분 탐색: 기준값을 넘는 픽셀 비율이 원본과 같아지도록
+      let lo = 1, hi = 8;
+      for (let it = 0; it < 14; it++) { const mid = (lo + hi) / 2; if (cover(d, mid) < want) lo = mid; else hi = mid; }
+      const k = (lo + hi) / 2;
+      for (let i = 0; i < d.length; i += 4) {
+        // 반투명 가장자리의 색이 검게 번지지 않게: 알파로 미리 곱해진 색을 되돌림
+        const a = d[i + 3];
+        if (a > 0 && a < 255) { const u = 255 / a; d[i] = Math.min(255, d[i] * u); d[i + 1] = Math.min(255, d[i + 1] * u); d[i + 2] = Math.min(255, d[i + 2] * u); }
+        d[i + 3] = Math.min(255, a * k);
+      }
+      x.putImageData(img, 0, 0);
+      mips.push(c); prev = c;
+    }
+    tex.mipmaps = mips;
+    tex.generateMipmaps = false;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.needsUpdate = true;
+    return tex;
+  };
+
   // ---------- 잎 가지 텍스처 ----------
   // kind: 'oak' (갈래진 참나무잎) · 'birch' (작고 둥근 잎) · 'dark' (짙은 활엽) · 'autumn'
   F.leafTexture = function (kind = 'oak') {
@@ -81,6 +119,7 @@ window.UrbanFPS = window.UrbanFPS || {};
     }
     const tex = new THREE.CanvasTexture(c);
     tex.anisotropy = 4;
+    F.coverageMips(tex, 0.42);
     F._tex[kind] = tex;
     return tex;
   };
@@ -113,6 +152,8 @@ window.UrbanFPS = window.UrbanFPS || {};
       }
     }
     const tex = new THREE.CanvasTexture(c);
+    tex.anisotropy = 4;
+    F.coverageMips(tex, 0.42);
     F._needle = tex;
     return tex;
   };
@@ -248,6 +289,7 @@ window.UrbanFPS = window.UrbanFPS || {};
     }
     const t = new THREE.CanvasTexture(c);
     t.anisotropy = 4;
+    F.coverageMips(t, 0.45);
     return t;
   }
 
@@ -279,20 +321,26 @@ window.UrbanFPS = window.UrbanFPS || {};
     return g;
   }
 
-  function windMaterial(map, shared) {
+  // fade = [나타나기 시작, 다 나타남, 사라지기 시작, 다 사라짐] (카메라와의 거리, m) — 가까운 풀밭과 먼 풀밭이 겹치지 않게 서로 이어 줌
+  function windMaterial(map, shared, fade) {
     const m = new THREE.MeshStandardMaterial({ map, alphaTest: 0.45, side: THREE.DoubleSide, roughness: 1, metalness: 0 });
+    const fv = new THREE.Vector4(...(fade || [-2, -1, 1e5, 2e5]));
     m.onBeforeCompile = (sh) => {
       sh.uniforms.uTime = shared;
-      sh.vertexShader = 'uniform float uTime;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      sh.uniforms.uFade = { value: fv };
+      sh.vertexShader = 'uniform float uTime;\nuniform vec4 uFade;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
         #ifdef USE_INSTANCING
           vec3 wp0 = (instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
         #else
           vec3 wp0 = vec3(0.0);
         #endif
+        float camD = distance(wp0.xz, cameraPosition.xz);
+        float fadeK = smoothstep(uFade.x, uFade.y, camD) * (1.0 - smoothstep(uFade.z, uFade.w, camD));
         float bend = position.y * position.y * 3.2;
         float gust = sin(uTime * 1.3 + wp0.x * 0.07 + wp0.z * 0.05) * 0.5 + 0.5;
         transformed.x += (sin(uTime * 2.1 + wp0.x * 0.5 + wp0.z * 0.3) * 0.05 + gust * 0.07) * bend;
-        transformed.z += cos(uTime * 1.7 + wp0.z * 0.45) * 0.04 * bend;`);
+        transformed.z += cos(uTime * 1.7 + wp0.z * 0.45) * 0.04 * bend;
+        transformed *= fadeK;`);
     };
     return m;
   }
@@ -306,12 +354,15 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.R = opts.radius || 4;
       this.perTile = opts.perTile || 120;
       this.flowerPer = opts.flowerPer || 6;
+      this.scale = opts.scale || 1;
+      this.density = 1;   // 그래픽 품질: 칸마다 실제로 깔 풀포기 비율
+      this.enabled = true;
       const side = this.R * 2 + 1;
       this.slots = side * side;
       this.time = { value: 0 };
       const geo = tuftGeo();
-      this.mesh = new THREE.InstancedMesh(geo, windMaterial(grassTexture(false), this.time), this.slots * this.perTile);
-      this.flowers = new THREE.InstancedMesh(geo, windMaterial(grassTexture(true), this.time), this.slots * this.flowerPer);
+      this.mesh = new THREE.InstancedMesh(geo, windMaterial(grassTexture(false), this.time, opts.fade), this.slots * this.perTile);
+      this.flowers = new THREE.InstancedMesh(geo, windMaterial(grassTexture(true), this.time, opts.fade), this.slots * Math.max(1, this.flowerPer));
       for (const m of [this.mesh, this.flowers]) {
         m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         m.receiveShadow = true;
@@ -334,14 +385,14 @@ window.UrbanFPS = window.UrbanFPS || {};
     }
 
     _fill(slot, tx, tz) {
-      const rnd = rngOf((tx * 73856093) ^ (tz * 19349663));
+      const rnd = rngOf((tx * 73856093) ^ (tz * 19349663) ^ (this.T_SEED || 0));
       const T = this.tile;
       const fill = (mesh, base, n, sMin, sMax) => {
         for (let k = 0; k < n; k++) {
           const x = (tx + rnd()) * T, z = (tz + rnd()) * T;
           const y = this.isGrass(x, z);
           const rot = rnd() * Math.PI * 2;
-          const sc = sMin + rnd() * (sMax - sMin);
+          const sc = (sMin + rnd() * (sMax - sMin)) * this.scale;
           const shade = 0.72 + rnd() * 0.42;
           if (y == null) this._m.makeScale(0, 0, 0);
           else {
@@ -354,10 +405,27 @@ window.UrbanFPS = window.UrbanFPS || {};
       };
       fill(this.mesh, slot * this.perTile, this.perTile, 0.75, 1.5);
       fill(this.flowers, slot * this.flowerPer, this.flowerPer, 0.8, 1.2);
+      // 품질을 낮추면 칸마다 앞쪽 일부만 남기고 나머지는 크기 0 (같은 자리가 유지되어 깜빡이지 않음)
+      if (this.density < 1) {
+        const zero = this._m.makeScale(0, 0, 0);
+        const keep = Math.round(this.perTile * this.density), keepF = Math.round(this.flowerPer * this.density);
+        for (let k = keep; k < this.perTile; k++) this.mesh.setMatrixAt(slot * this.perTile + k, zero);
+        for (let k = keepF; k < this.flowerPer; k++) this.flowers.setMatrixAt(slot * this.flowerPer + k, zero);
+      }
       this.slotTile[slot] = `${tx},${tz}`;
     }
 
+    // 그래픽 품질 바꾸기: 풀 밀도(0~1)와 켜고 끄기 — 다음 update 때 모든 칸을 다시 깐다
+    setQuality(density, enabled = true) {
+      this.density = density;
+      this.enabled = enabled;
+      for (const m of [this.mesh, this.flowers]) m.visible = enabled;
+      this.slotTile.fill(null);
+      this.center = null;
+    }
+
     update(dt, playerPos) {
+      if (!this.enabled) return;
       this.time.value += dt;
       const T = this.tile;
       const cx = Math.floor(playerPos.x / T), cz = Math.floor(playerPos.z / T);

@@ -12,9 +12,178 @@ window.UrbanFPS = window.UrbanFPS || {};
     { id: 'knife', name: '전투 나이프', short: 'KNIFE', dmg: 55, head: 2.0, range: 1.9, time: 0.5, hitAt: 0.4, arc: 0.6, style: 'stab', desc: '빠른 찌르기' },
     { id: 'machete', name: '마체테', short: 'MACHETE', dmg: 80, head: 1.8, range: 2.2, time: 0.62, hitAt: 0.5, arc: 0.75, style: 'slash', desc: '넓은 베기' },
     { id: 'axe', name: '소방 도끼', short: 'AXE', dmg: 135, head: 1.7, range: 2.3, time: 0.95, hitAt: 0.6, arc: 0.6, style: 'chop', desc: '느리지만 일격 필살' },
-    { id: 'bat', name: '야구 방망이', short: 'BAT', dmg: 70, head: 2.0, range: 2.5, time: 0.72, hitAt: 0.52, arc: 0.85, style: 'swing', desc: '길고 묵직한 타격' }
+    { id: 'bat', name: '야구 방망이', short: 'BAT', dmg: 70, head: 2.0, range: 2.5, time: 0.72, hitAt: 0.52, arc: 0.85, style: 'swing', desc: '길고 묵직한 타격' },
+    // 좀비 아포칼립스 전용: 맨주먹 (다른 모드의 5번 순환에는 나오지 않음)
+    { id: 'fists', name: '주먹', short: 'FISTS', dmg: 20, head: 1.5, range: 1.55, time: 0.46, hitAt: 0.3, arc: 0.6, style: 'punch', desc: '맨주먹 — 칼·도끼를 찾아보세요' },
+    // 좀비 아포칼립스 제작 무기: 나무창 (길게 찌르기)
+    { id: 'spear', name: '나무창', short: 'SPEAR', dmg: 62, head: 2.2, range: 2.9, time: 0.72, hitAt: 0.42, arc: 0.42, style: 'thrust', desc: '멀리서 찌르기' }
   ];
   window.UrbanFPS.MELEE_WEAPONS = MELEE;
+
+  // ---------------------------------------------------------------------
+  // 1인칭 손 (마디 3개 손가락 · 엄지 · 손등 뼈 · 손목 · 소매)
+  //  기준 자세: 손등이 위(+Y), 손가락이 앞(-Z). side = 1 오른손, -1 왼손
+  //  pose: 'fist' 주먹 · 'open' 편 손 · 'grip' 막대 쥐기 · 'cup' 물건 받치기
+  // ---------------------------------------------------------------------
+  let _skinTex = null;
+  function skinTexture() {
+    if (_skinTex) return _skinTex;
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const x = c.getContext('2d');
+    x.fillStyle = '#c99b80';
+    x.fillRect(0, 0, 128, 128);
+    // 피부 결 · 미세한 붉은 기 · 잔털 느낌
+    for (let i = 0; i < 1400; i++) {
+      const r = Math.random();
+      x.fillStyle = r < 0.4 ? 'rgba(150,90,70,0.10)' : r < 0.75 ? 'rgba(235,200,180,0.10)' : 'rgba(110,70,55,0.12)';
+      x.fillRect(Math.random() * 128, Math.random() * 128, 1 + Math.random() * 2, 1 + Math.random() * 2);
+    }
+    for (let i = 0; i < 26; i++) {
+      x.strokeStyle = 'rgba(120,75,60,0.16)';
+      x.lineWidth = 0.6;
+      x.beginPath();
+      const y = Math.random() * 128;
+      x.moveTo(0, y);
+      x.bezierCurveTo(40, y + 3, 80, y - 3, 128, y + 1);
+      x.stroke();
+    }
+    _skinTex = new THREE.CanvasTexture(c);
+    _skinTex.wrapS = _skinTex.wrapT = THREE.RepeatWrapping;
+    return _skinTex;
+  }
+  const HAND_POSES = {
+    fist: { f: [[-1.45, -1.75, -1.15], [-1.5, -1.8, -1.15], [-1.5, -1.75, -1.1], [-1.4, -1.7, -1.05]], th: [0, 0.75, 0.55], thY: 0.95, thX: 0.55 },
+    open: { f: [[-0.12, -0.1, -0.06], [-0.08, -0.08, -0.05], [-0.12, -0.1, -0.06], [-0.2, -0.12, -0.08]], th: [0, 0.1, 0.08], thY: 0.3, thX: 0.15 },
+    grip: { f: [[-1.25, -1.45, -0.9], [-1.3, -1.5, -0.9], [-1.3, -1.45, -0.85], [-1.2, -1.4, -0.85]], th: [0, 0.55, 0.4], thY: 0.75, thX: 0.5 },
+    cup: { f: [[-0.55, -0.6, -0.4], [-0.55, -0.65, -0.4], [-0.6, -0.6, -0.4], [-0.6, -0.55, -0.35]], th: [0, 0.3, 0.2], thY: 0.5, thX: 0.35 }
+  };
+  window.UrbanFPS.buildFPHand = function buildFPHand(side = 1, opts = {}) {
+    const root = new THREE.Group();
+    const skin = opts.skinMat || new THREE.MeshStandardMaterial({ color: opts.skin || 0xb88a70, map: skinTexture(), roughness: 0.72, metalness: 0 });
+    const nailM = new THREE.MeshStandardMaterial({ color: 0xe2c0b0, roughness: 0.35 });
+    const sleeveM = opts.sleeveMat || new THREE.MeshStandardMaterial({ color: opts.sleeve || 0x3b4450, roughness: 0.95 });
+    const soft = window.UrbanFPS.softBox || ((w, h, d) => new THREE.BoxGeometry(w, h, d));
+    // 손바닥 · 손등 (살짝 둥근 상자 + 엄지두덩)
+    const palm = new THREE.Mesh(soft(0.072, 0.026, 0.078, 0.009), skin);
+    palm.position.set(0, 0, -0.005);
+    root.add(palm);
+    const pad = new THREE.Mesh(new THREE.SphereGeometry(0.024, 12, 10), skin);
+    pad.scale.set(1, 0.7, 1.35);
+    pad.position.set(-0.024 * side, -0.006, 0.012);
+    root.add(pad);
+    // 손등 힘줄 (아주 얇게)
+    for (let f = 0; f < 4; f++) {
+      const t = new THREE.Mesh(new THREE.CylinderGeometry(0.0022, 0.0022, 0.06, 5), skin);
+      t.rotation.x = Math.PI / 2;
+      t.position.set((-0.025 + f * 0.017) * side, 0.0135, -0.01);
+      root.add(t);
+    }
+    const fingers = [];
+    const LEN = [0.047, 0.052, 0.049, 0.039];
+    const RAD = [0.0088, 0.0091, 0.0086, 0.0075];
+    for (let f = 0; f < 4; f++) {
+      const x = (-0.026 + f * 0.0175) * side;
+      const knuck = new THREE.Mesh(new THREE.SphereGeometry(RAD[f] * 1.25, 10, 8), skin);
+      knuck.position.set(x, 0.004, -0.044);
+      root.add(knuck);
+      let parent = root;
+      const segs = [];
+      const ratio = [0.44, 0.31, 0.25];
+      let z0 = -0.044;
+      for (let s = 0; s < 3; s++) {
+        const piv = new THREE.Group();
+        piv.position.set(s === 0 ? x : 0, s === 0 ? 0.002 : 0, s === 0 ? z0 : -LEN[f] * ratio[s - 1]);
+        const L = LEN[f] * ratio[s];
+        const r0 = RAD[f] * (1 - s * 0.1), r1 = RAD[f] * (0.92 - s * 0.1);
+        const seg = new THREE.Mesh(new THREE.CylinderGeometry(r1, r0, L, 9), skin);
+        seg.rotation.x = Math.PI / 2;
+        seg.position.z = -L / 2;
+        piv.add(seg);
+        const joint = new THREE.Mesh(new THREE.SphereGeometry(r1, 9, 7), skin);
+        joint.position.z = -L;
+        piv.add(joint);
+        if (s === 2) {
+          const nail = new THREE.Mesh(soft(r1 * 1.5, 0.002, L * 0.55, 0.0008), nailM);
+          nail.position.set(0, r1 * 0.82, -L * 0.62);
+          piv.add(nail);
+        }
+        parent.add(piv);
+        segs.push(piv);
+        parent = piv;
+      }
+      fingers.push(segs);
+    }
+    // 엄지 (2마디 + 손바닥 쪽 뿌리)
+    const thBase = new THREE.Group();
+    thBase.position.set(-0.034 * side, -0.004, -0.006);
+    root.add(thBase);
+    const thSegs = [];
+    let tp = thBase;
+    const thL = [0.03, 0.026, 0.022];
+    for (let s = 0; s < 3; s++) {
+      const piv = new THREE.Group();
+      if (s > 0) piv.position.z = -thL[s - 1];
+      const r = 0.0105 - s * 0.0009;
+      const seg = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.92, r, thL[s], 9), skin);
+      seg.rotation.x = Math.PI / 2;
+      seg.position.z = -thL[s] / 2;
+      piv.add(seg);
+      const j = new THREE.Mesh(new THREE.SphereGeometry(r * 0.92, 9, 7), skin);
+      j.position.z = -thL[s];
+      piv.add(j);
+      if (s === 2) {
+        const nail = new THREE.Mesh(soft(r * 1.5, 0.002, thL[s] * 0.6, 0.0008), nailM);
+        nail.position.set(0, r * 0.8, -thL[s] * 0.6);
+        piv.add(nail);
+      }
+      tp.add(piv);
+      thSegs.push(piv);
+      tp = piv;
+    }
+    // 손목 · 팔뚝 · 소매 (소매 끝단 접힘)
+    const wrist = new THREE.Mesh(new THREE.CylinderGeometry(0.027, 0.03, 0.06, 14), skin);
+    wrist.scale.set(1.2, 0.85, 1);
+    wrist.rotation.x = Math.PI / 2;
+    wrist.position.set(0, -0.002, 0.055);
+    root.add(wrist);
+    const fore = new THREE.Mesh(new THREE.CylinderGeometry(0.027, 0.032, 0.12, 14), skin);
+    fore.scale.set(1.15, 0.9, 1);
+    fore.rotation.x = Math.PI / 2;
+    fore.position.set(0, -0.004, 0.13);
+    root.add(fore);
+    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.046, 0.4, 16), sleeveM);
+    sleeve.rotation.x = Math.PI / 2;
+    sleeve.position.set(0, -0.006, 0.36);
+    root.add(sleeve);
+    const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.037, 0.007, 8, 18), sleeveM);
+    cuff.position.set(0, -0.006, 0.165);
+    root.add(cuff);
+    root.userData.fingers = fingers;
+    root.userData.thumb = thSegs;
+    root.userData.thBase = thBase;
+    root.userData.side = side;
+    root.userData.skin = skin;
+    window.UrbanFPS.poseFPHand(root, opts.pose || 'fist');
+    root.traverse((o) => { o.userData.fpOnly = true; });
+    return root;
+  };
+  // 손가락 굽힘 (pose 이름 또는 0~1 보간: a → b)
+  window.UrbanFPS.poseFPHand = function poseFPHand(hand, pose, pose2, k = 0) {
+    const A = HAND_POSES[pose] || HAND_POSES.fist;
+    const B = pose2 ? HAND_POSES[pose2] : A;
+    const U = hand.userData;
+    const side = U.side;
+    for (let f = 0; f < 4; f++) for (let s = 0; s < 3; s++) U.fingers[f][s].rotation.x = A.f[f][s] + (B.f[f][s] - A.f[f][s]) * k;
+    // 엄지: 뿌리에서 안쪽으로 돌고, 마디는 굽힘
+    // 엄지: 손바닥 아래쪽으로 내려가면서 안쪽(검지 앞)으로 감김
+    const thX = A.thX + (B.thX - A.thX) * k, thY = A.thY + (B.thY - A.thY) * k;
+    U.thBase.rotation.set(-thX, -thY * side, -0.35 * side);
+    for (let s = 0; s < 3; s++) {
+      const v = A.th[s] + (B.th[s] - A.th[s]) * k;
+      U.thumb[s].rotation.set(0, -v * side, 0);
+    }
+  };
 
   // ---------------------------------------------------------------------
   // 공격 동작 키프레임: [진행률 t, [px, py, pz, rx, ry, rz], 다음 구간 보간 방식]
@@ -25,9 +194,19 @@ window.UrbanFPS = window.UrbanFPS || {};
     knife: [0.2, -0.25, -0.38, -1.25, 0.2, 0.15],
     machete: [0.24, -0.28, -0.42, -0.45, 0.25, 0.35],
     axe: [0.26, -0.33, -0.44, -0.35, 0.3, 0.35],
-    bat: [0.27, -0.32, -0.42, -0.2, 0.35, 0.45]
+    bat: [0.27, -0.32, -0.42, -0.2, 0.35, 0.45],
+    fists: [0, -0.02, 0, 0, 0, 0],
+    spear: [0.17, -0.27, -0.12, -1.5, 0.06, 0.02]
   };
   const ANIM = {
+    // 나무창: 뒤로 당겼다가 멀리 찌르기
+    thrust: [
+      [0, null, 'out'],
+      [0.3, [0.2, -0.24, 0.04, -1.47, 0.1, 0.02], 'in'],
+      [0.44, [0.05, -0.19, -0.6, -1.56, 0.02, 0.0], 'out'],
+      [0.6, [0.05, -0.19, -0.57, -1.56, 0.02, 0.0], 'out'],
+      [1, null]
+    ],
     // 나이프 A: 뒤로 당겼다가 앞으로 찌르기
     knifeA: [
       [0, null, 'out'],
@@ -163,6 +342,15 @@ window.UrbanFPS = window.UrbanFPS || {};
         head.rotation.y = Math.PI / 2;
         for (const hp of headParts) { g.remove(hp); head.add(hp); }
         g.add(head);
+      } else if (id === 'fists') {
+        return this._buildFists();
+      } else if (id === 'spear') {
+        // 나무 자루 + 테이프로 묶은 고철 촉
+        add(new THREE.CylinderGeometry(0.017, 0.019, 1.5, 9), wood, 0, 0.12, 0);
+        for (const y of [0.74, 0.79, -0.02, 0.05, 0.3]) add(new THREE.CylinderGeometry(0.0205, 0.0205, 0.035, 9), dark, 0, y, 0);
+        const tip = new THREE.Shape();
+        tip.moveTo(-0.022, 0); tip.lineTo(0.022, 0); tip.lineTo(0.006, 0.17); tip.lineTo(0, 0.2); tip.lineTo(-0.006, 0.17); tip.closePath();
+        add(new THREE.ExtrudeGeometry(tip, { depth: 0.004, bevelEnabled: true, bevelThickness: 0.0015, bevelSize: 0.001, bevelSegments: 1 }), S(0x8d8f8c, 0.5, 0.75), 0, 0.84, -0.002);
       } else {
         // 야구 방망이 (나무, 테이프 손잡이)
         const prof = [[0, 0], [0.019, 0], [0.019, 0.02], [0.016, 0.03], [0.014, 0.2], [0.022, 0.34], [0.032, 0.5], [0.034, 0.6], [0.03, 0.625], [0, 0.63]];
@@ -201,7 +389,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         g.add(h);
         return h;
       };
-      const grips = { knife: [-0.05], machete: [-0.05], axe: [-0.16, 0.02], bat: [-0.14, 0.02] }[id];
+      const grips = { knife: [-0.05], machete: [-0.05], axe: [-0.16, 0.02], bat: [-0.14, 0.02], spear: [-0.12] }[id];
       hand(grips[0], 1);
       if (grips[1] !== undefined) {
         const lh = hand(grips[1], -1);
@@ -212,10 +400,86 @@ window.UrbanFPS = window.UrbanFPS || {};
       return g;
     }
 
+    // ---------- 맨주먹 (좀비 아포칼립스): 오른손 주먹 + 왼손 주먹 또는 손전등 ----------
+    _buildFists() {
+      const g = new THREE.Group();
+      const mkFist = (side) => {
+        const h = window.UrbanFPS.buildFPHand(side, { pose: 'fist', skin: 0xb08670, sleeve: 0x3b4450 });
+        // 주먹은 손등이 바깥 위쪽을 향하도록 살짝 세움
+        const holder = new THREE.Group();
+        h.rotation.set(0, 0, -0.5 * side);
+        holder.add(h);
+        holder.userData.hand = h;
+        holder.traverse((o) => { o.userData.fpOnly = true; });
+        g.add(holder);
+        return holder;
+      };
+      const R = mkFist(1);
+      const L = mkFist(-1);
+      R.userData.rest = new THREE.Vector3(0.17, -0.235, -0.36);
+      L.userData.rest = new THREE.Vector3(-0.17, -0.245, -0.38);
+      R.position.copy(R.userData.rest);
+      L.position.copy(L.userData.rest);
+      // 손전등 (왼손에 쥠) — 켜져 있으면 왼손이 손전등을 앞으로 비춤
+      const torch = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.17, 14), new THREE.MeshStandardMaterial({ color: 0x1b1d20, roughness: 0.4, metalness: 0.6 }));
+      body.rotation.x = Math.PI / 2;
+      torch.add(body);
+      const headM = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.019, 0.05, 14), new THREE.MeshStandardMaterial({ color: 0x2a2d31, roughness: 0.35, metalness: 0.7 }));
+      headM.rotation.x = Math.PI / 2;
+      headM.position.z = -0.1;
+      torch.add(headM);
+      const lens = new THREE.Mesh(new THREE.CircleGeometry(0.023, 16), new THREE.MeshBasicMaterial({ color: 0xfff6d8 }));
+      lens.position.z = -0.126;
+      lens.rotation.y = Math.PI;
+      torch.add(lens);
+      torch.position.set(0.006, -0.004, -0.03);
+      torch.visible = false;
+      torch.traverse((o) => { o.userData.fpOnly = true; });
+      L.userData.hand.add(torch);
+      g.userData = { R, L, torch, lens };
+      return g;
+    }
+
+    _updateFists(dt, adt, m) {
+      const g = this.game;
+      const U = this.models[this.idx].userData;
+      const now = performance.now() * 0.001;
+      const moving = g.keys && (g.keys.KeyW || g.keys.KeyA || g.keys.KeyS || g.keys.KeyD);
+      U.torch.visible = !!this.torchOn;
+      if (U._torchPose !== !!this.torchOn) { U._torchPose = !!this.torchOn; window.UrbanFPS.poseFPHand(U.L.userData.hand, this.torchOn ? 'grip' : 'fist'); }
+      const bob = moving ? Math.sin(now * 9) * 0.012 : Math.sin(now * 1.6) * 0.004;
+      const draw = this.drawT > 0 ? easeOut(Math.min(1, this.drawT / 0.35)) : 0;
+      this.root.position.set(0, -draw * 0.35, 0);
+      this.root.rotation.set(-draw * 0.5, 0, 0);
+      // 대기: 권투 자세 (손전등이 켜지면 왼손은 앞으로 뻗어 비춤)
+      const rR = U.R.userData.rest, rL = U.L.userData.rest;
+      U.R.position.set(rR.x, rR.y + bob, rR.z);
+      U.R.rotation.set(0.35, -0.2, 0.45);
+      if (this.torchOn) { U.L.position.set(-0.16, -0.17 + bob * 0.6, -0.42); U.L.rotation.set(0.04, 0.12, 0); }
+      else { U.L.position.set(rL.x, rL.y + bob, rL.z); U.L.rotation.set(0.35, 0.2, -0.45); }
+      if (this.t >= 0) {
+        this.t += adt;
+        const k = Math.min(1, this.t / m.time);
+        // 0~0.3: 앞으로 뻗기 · 0.3~1: 거둬들이기
+        const ext = k < 0.3 ? easeIn(k / 0.3) : 1 - easeOut((k - 0.3) / 0.7);
+        const hand = this.flip ? U.R : U.L;
+        const side = this.flip ? 1 : -1;
+        const rest = hand.userData.rest;
+        hand.position.set(rest.x - side * 0.15 * ext, rest.y + 0.06 * ext, rest.z - 0.34 * ext);
+        hand.rotation.set(0.35 - 0.3 * ext, -side * (0.2 + 0.1 * ext), side * 0.45 * (1 - ext) - side * 0.3 * ext);
+        if (!this.kicked && k >= m.hitAt - 0.05) { this.kicked = true; g.recoilOffsetYaw += 0.012 * side; }
+        if (!this.hitDone && k >= m.hitAt) { this.hitDone = true; this._strike(); }
+        if (this.t >= m.time) this.t = -1;
+      }
+    }
+
     // ---------- 꺼내기 / 집어넣기 / 교체 ----------
     toggle() {
-      if (!this.active) this.active = true;
-      else this.idx = (this.idx + 1) % MELEE.length;
+      // 순환 목록: 기본은 주먹을 뺀 4종 · 좀비 아포칼립스는 주운 근접무기만 (allowed)
+      const list = this.allowed || [0, 1, 2, 3];
+      if (!this.active) { this.active = true; if (!list.includes(this.idx)) this.idx = list[0]; }
+      else this.idx = list[(list.indexOf(this.idx) + 1) % list.length];
       this._equip();
     }
 
@@ -249,9 +513,20 @@ window.UrbanFPS = window.UrbanFPS || {};
     attack() {
       if (!this.active || this.t >= 0 || this.drawT > 0) return;
       const m = this.cur;
+      if (this.onSwing && this.onSwing(m) === false) return; // 좀비 아포칼립스: 스태미나 부족 시 휘두르지 못함
+      if (m.style === 'punch') {
+        this.flip = !this.flip;
+        if (this.torchOn) this.flip = true; // 손전등을 든 왼손은 쓰지 않음
+        this.anim = null;
+        this.t = 0;
+        this.hitDone = false;
+        this.kicked = false;
+        if (this.game.audio.playMeleeSwing) this.game.audio.playMeleeSwing('knife');
+        return;
+      }
       // 휘두를 동작 선택: 베기·스윙·나이프는 방향을 번갈아
       this.flip = !this.flip;
-      const name = m.style === 'stab' ? (this.flip ? 'knifeA' : 'knifeB')
+      const name = m.style === 'thrust' ? 'thrust' : m.style === 'stab' ? (this.flip ? 'knifeA' : 'knifeB')
         : m.style === 'slash' ? (this.flip ? 'slashA' : 'slashB')
           : m.style === 'swing' ? (this.flip ? 'swingA' : 'swingB') : 'chop';
       this.anim = ANIM[name];
@@ -337,6 +612,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       let adt = dt;
       if (this.hitStop > 0) { this.hitStop -= dt; adt = dt * 0.12; }
       let pose = rest;
+      if (m.style === 'punch') { this._updateFists(dt, adt, m); return; }
       if (this.t >= 0) {
         this.t += adt;
         const k = Math.min(1, this.t / m.time);
@@ -345,7 +621,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         if (!this.kicked && k >= m.hitAt - 0.08) {
           this.kicked = true;
           if (m.style === 'chop') g.recoilOffsetPitch -= 0.035;
-          else if (m.style !== 'stab') g.recoilOffsetYaw += 0.03 * this.animDir;
+          else if (m.style !== 'stab' && m.style !== 'thrust') g.recoilOffsetYaw += 0.03 * this.animDir;
           else g.recoilOffsetPitch += 0.012;
         }
         if (!this.hitDone && k >= m.hitAt) { this.hitDone = true; this._strike(); }

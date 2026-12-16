@@ -2598,6 +2598,9 @@ window.UrbanFPS = window.UrbanFPS || {};
         }
       }
 
+      // 좀비 아포칼립스: 보거나 소리를 듣기 전에는 추적하지 않고 배회 · 조사 (zsurv.steer)
+      if (this.zsurv && e.kind === 'zombie' && this.zsurv.steer(e, c, chosen, dist, sameLevel, dt)) return;
+
       if (e.attackCooldown > 0) e.attackCooldown -= dt;
 
       // 공격 진행: 팔을 들어올렸다가 내려침 → 타격 순간 사거리 안이면 피해 (피할 수 있음)

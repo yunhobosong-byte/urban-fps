@@ -9443,14 +9443,14 @@ window.UrbanFPS.WeaponController = class WeaponController {
     }
     this.lastShotFlash = { strength: fs, suppressed: w.id === 'vss' || !!w.suppressed };
     this.muzzleLight.position.set(w.adsPos.x * (1 - this.adsProgress), 0, w.muzzleZ);
-    this.muzzleLight.intensity = w.id === 'vss' ? 0.6 : 3.2;
+    this.muzzleLight.intensity = w.noFlash ? 0 : w.id === 'vss' ? 0.6 : 3.2;
 
     // 초고속 연사 총기는 소리를 한 발 걸러 재생 (오디오 과부하 방지)
     // 단발(단발 모드 · 연사 사이 간격이 긴 한 발)은 저격총처럼 묵직하고 긴 잔향으로
     const nowT = performance.now();
     const single = w.fireMode !== 'AUTO' || nowT - (this._lastShotT || 0) > 260;
     this._lastShotT = nowT;
-    if (w.rpm < 1500 || this.shotCounter % 2 === 0) this.audio.playShot(w.id, 0, null, single);
+    if (w.rpm < 1500 || this.shotCounter % 2 === 0) this.audio.playShot(w.soundId || w.id, 0, null, single);
 
     return {
       weapon: w,

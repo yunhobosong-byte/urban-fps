@@ -579,6 +579,21 @@ window.UrbanFPS.AudioEngine = class AudioEngine {
       return;
     }
     // 신규 총기는 비슷한 계열의 사운드 프로파일을 사용
+    // 활: 시위 튕기는 소리 (총성 없음)
+    if (weaponId === 'bow') {
+      const o = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      o.type = 'triangle';
+      o.frequency.setValueAtTime(190, now);
+      o.frequency.exponentialRampToValueAtTime(70, now + 0.18);
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.exponentialRampToValueAtTime(0.35 * distAtten, now + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+      o.connect(g); g.connect(this.masterGain);
+      o.start(now); o.stop(now + 0.25);
+      this._burst(now, 'bandpass', 2400, 1.5, 0.12 * distAtten, 0.08, 5000);
+      return;
+    }
     if (weaponId === 'plasma' || weaponId === 'spit') {
       this.playPlasma(distance, weaponId === 'spit');
       return;

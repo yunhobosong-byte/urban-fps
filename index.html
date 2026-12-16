@@ -187,6 +187,7 @@
         </div>
       </div>
       <div id="killfeed"></div>
+      <div id="fps-meter" class="fps-meter hidden">-- FPS</div>
     </div>
 
     <!-- 온라인 채팅 (Enter) -->
@@ -455,9 +456,14 @@
           <span>1944년 6월 6일 오마하 해변 스토리 작전. 병과(소총수 · 돌격병 · 자동소총수 · 기관총 사수 · 저격수)를 골라 12명 분대와 상륙정에서 내린 뒤, MG42 벙커와 철조망을 뚫고 해변 → 숲 → 생트 마리 → 다리 → 연료 보급창 → 레이더 기지 → 포병 진지 → 샤토까지 진격. 보급 투하 없이 현장에서 주운 탄약과 막대형 수류탄으로 싸우며, 샤토에 깃발을 올리면 승리.</span>
         </button>
         <button class="mode-card" data-mode="zombie" style="--mc:#84cc16">
-          <span class="mode-tag">SURVIVAL</span>
-          <strong>좀비 아포칼립스</strong>
+          <span class="mode-tag">SURVIVAL · WAVE</span>
+          <strong>좀비 웨이브</strong>
           <span>분대 없이 홀로 생존. 짙은 안개 속 야간, 느린 좀비 · 질주 좀비 · 거대 브루트 대군. 머리를 노려라.</span>
+        </button>
+        <button class="mode-card zapoc" data-mode="zapoc" style="--mc:#dc2626">
+          <span class="mode-tag">NEW · OPEN SURVIVAL</span>
+          <strong>좀비 아포칼립스</strong>
+          <span>미국 교외 주택가에서 혼자 살아남기. 주먹과 손전등으로 시작해 1~3층 집의 서랍·냉장고·약장을 뒤지고, 배고픔·목마름·감염을 관리하며 부품을 모아 총을 직접 조립. 하루 24분(낮 12분·밤 12분), 웨이브 없이 생존.</span>
         </button>
         <button class="mode-card" data-mode="alien" style="--mc:#22d3ee">
           <span class="mode-tag">INVASION</span>
@@ -518,6 +524,19 @@
         <label class="setting-row checkbox-row">
           <span>우클릭 조준 방식: 토글(켜기/끄기)</span>
           <input type="checkbox" id="opt-ads-toggle" />
+        </label>
+        <label class="setting-row">
+          <span>그래픽 품질 <small id="gfx-now" class="gfx-now"></small></span>
+          <select id="opt-gfx" class="gfx-select">
+            <option value="auto">자동 (끊기면 알아서 낮춤)</option>
+            <option value="low">낮음 (가장 부드러움)</option>
+            <option value="mid">보통</option>
+            <option value="high">높음 (가장 예쁨)</option>
+          </select>
+        </label>
+        <label class="setting-row checkbox-row">
+          <span>FPS(초당 프레임) 표시</span>
+          <input type="checkbox" id="opt-fps" />
         </label>
         <label class="setting-row checkbox-row">
           <span>고품질 그래픽 (블룸 · 컬러그레이딩 · 필름 효과)</span>
@@ -711,8 +730,10 @@
   <script src="js/weapons.js"></script>
   <script src="js/foliage.js"></script>
   <script src="js/map.js"></script>
+  <script src="js/suburb.js"></script>
   <script src="js/throwables.js"></script>
   <script src="js/enemy.js"></script>
+  <script src="js/zrig.js"></script>
   <script src="js/allies.js"></script>
   <script src="js/supply.js"></script>
   <script src="js/range.js"></script>
@@ -728,6 +749,8 @@
   <script src="js/melee.js"></script>
   <script src="js/binoc.js"></script>
   <script src="js/flame.js"></script>
+  <script src="js/zsurv.js"></script>
+  <script src="js/account.js"></script>
   <!-- 온라인 협동: WebRTC P2P 연결 라이브러리 -->
   <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script src="js/net.js"></script>

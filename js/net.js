@@ -10,6 +10,20 @@ window.UrbanFPS = window.UrbanFPS || {};
   const V3 = THREE.Vector3;
   const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   const ID_PREFIX = 'urbanops-room-';
+  // 연결 경로 찾기: 여러 STUN 서버로 공유기 바깥 주소를 확인 (하나가 막혀도 다른 것으로)
+  // 기본 설정은 구글 STUN 하나뿐이라 서로 다른 인터넷(집 ↔ 친구 집, 와이파이 ↔ 휴대폰 데이터)끼리 연결이 자주 실패했다
+  const PEER_OPTS = {
+    debug: 0,
+    config: {
+      iceServers: [
+        { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
+        { urls: 'stun:stun.cloudflare.com:3478' },
+        { urls: 'stun:global.stun.twilio.com:3478' }
+        // TURN 중계 서버를 쓰려면 여기에 { urls, username, credential } 를 추가 (무료 공개 TURN 은 2026년 현재 응답 없음)
+      ],
+      sdpSemantics: 'unified-plan'
+    }
+  };
   const COLORS = ['#38bdf8', '#f472b6', '#a3e635', '#fbbf24', '#c084fc', '#fb923c', '#2dd4bf', '#f87171'];
   const v3a = (v) => [Math.round(v.x * 100) / 100, Math.round(v.y * 100) / 100, Math.round(v.z * 100) / 100];
   const a3v = (a) => new V3(a[0], a[1], a[2]);
@@ -117,7 +131,9 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.name = this._myName();
       const code = forcedCode || Array.from({ length: 6 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
       this._status('방을 만드는 중…');
-      const peer = new window.Peer(ID_PREFIX + code, { debug: 0 });
+      clearTimeout(this._hostTimer);
+      this._hostTimer = setTimeout(() => { if (this.role !== 'host' && this.peer && !this.peer.open) this._status('온라인 서버에 연결하지 못했습니다. 인터넷 연결이나 방화벽(학교·회사망)을 확인한 뒤 다시 시도하세요.', true); }, 12000);
+      const peer = new window.Peer(ID_PREFIX + code, PEER_OPTS);
       this.peer = peer;
       peer.on('open', () => {
         this.role = 'host';
@@ -151,12 +167,19 @@ window.UrbanFPS = window.UrbanFPS || {};
       this._status(`방 ${code} 에 연결하는 중…`);
       // ID를 직접 지정 (지정하지 않으면 서버에 HTTP로 ID를 요청하는데, 파일로 연 페이지에서는 막힘)
       const myPeerId = `${ID_PREFIX}c-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
-      const peer = new window.Peer(myPeerId, { debug: 0 });
+      const peer = new window.Peer(myPeerId, PEER_OPTS);
       this.peer = peer;
+      clearTimeout(this._joinTimer);
+      // 서버 접속 · 방장 연결이 오래 걸리면 멈춘 것처럼 보이지 않게 이유를 알려 줌
+      this._joinTimer = setTimeout(() => {
+        if (this.peer !== peer || (this.hostConn && this.hostConn.open)) return;
+        if (!peer.open) this._status('온라인 서버에 연결하지 못했습니다. 인터넷 연결이나 방화벽(학교·회사망)을 확인한 뒤 다시 시도하세요.', true);
+        else this._status('방장과 직접 연결이 되지 않습니다. 같은 와이파이에서 하거나, 방장이 방을 새로 만든 뒤 다시 참가해 보세요. (학교·회사망은 막혀 있을 수 있어요)', true);
+      }, 15000);
       peer.on('open', () => {
         const conn = peer.connect(ID_PREFIX + code, { reliable: true, serialization: 'json' });
         this.hostConn = conn;
-        conn.on('open', () => conn.send({ t: 'hello', name: this.name }));
+        conn.on('open', () => { clearTimeout(this._joinTimer); conn.send({ t: 'hello', name: this.name }); });
         conn.on('data', (m) => this._onMessage(m, conn));
         conn.on('close', () => this._onHostLost());
         conn.on('error', () => this._onHostLost());

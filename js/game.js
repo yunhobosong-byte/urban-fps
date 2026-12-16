@@ -21,7 +21,9 @@ window.UrbanFPS = window.UrbanFPS || {};
     // 이라크 전쟁: 게임 규칙은 시가전 작전(ops)과 같고 맵만 이라크 사막 도시
     normandy: { name: '노르망디 상륙작전', hostiles: 'WEHRMACHT (독일군)', start: 'D-DAY 1944.6.6 — 해안 상륙 개시! 방어선을 돌파하라', loadout: ['garand', 'thompson', 'm1911'], map: 'normandy', play: 'ops' },
     iraq: { name: '이라크 전쟁', hostiles: 'INSURGENTS (AKM/SVD/RPG)', start: '이라크 전쟁 — 작전 개시', loadout: ['m4a1', 'ar15', 'p320'], map: 'iraq', play: 'ops' },
-    zombie: { name: '좀비 아포칼립스', hostiles: 'INFECTED (좀비)', start: '감염자 무리 접근 중 — 머리를 노려라', loadout: ['m4a1', 'benelli', 'p320'] },
+    zombie: { name: '좀비 웨이브', hostiles: 'INFECTED (좀비)', start: '감염자 무리 접근 중 — 머리를 노려라', loadout: ['m4a1', 'benelli', 'p320'] },
+    // 좀비 아포칼립스: 미국 교외 주택가에서 혼자 생존 (주먹 · 손전등으로 시작, 웨이브 없음)
+    zapoc: { name: '좀비 아포칼립스', hostiles: 'INFECTED', start: '1일째 오전 8시 — 집 안의 가구를 뒤져 물자를 모으세요 ([F 길게] 뒤지기 · [Tab] 가방 · [L] 손전등)', loadout: ['glock19'], map: 'suburb' },
     alien: { name: '외계인 침공', hostiles: 'INVADERS (외계인)', start: '외계 함대 강하 — 지구를 지켜라', loadout: ['scar', 'ar15', 'p320'] },
     range: { name: '사격장', hostiles: 'TARGETS', start: '사격장 — 모든 총기 시험 사격', loadout: ['m4a1', 'm240', 'p320'] }
   };
@@ -51,6 +53,10 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.renderer.setSize(window.innerWidth, window.innerHeight);
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
       this.renderer.shadowMap.enabled = true;
+      // 그래픽 품질: 저장된 선택(자동 · 낮음 · 보통 · 높음). 자동이면 컴퓨터 성능을 보고 처음 단계를 고름
+      this.gfxPref = 'auto';
+      try { const v = localStorage.getItem('urbanops-gfx'); if (['auto', 'low', 'mid', 'high'].includes(v)) this.gfxPref = v; } catch (e) { /* 저장소 사용 불가 */ }
+      this.gfxLevel = this.gfxPref === 'auto' ? this._detectGfx() : this.gfxPref;
       this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       this.container.appendChild(this.renderer.domElement);
 
@@ -59,6 +65,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.camera.rotation.order = 'YXZ';
       this.scene.add(this.camera);
 
+      UrbanMap.prototype.gfxLevel = this.gfxLevel; // 맵이 풀밭을 만들 때 바로 이 품질로
       this.map = new UrbanMap(this.scene);
       window.UrbanFPS.weaponEnvMap = window.UrbanFPS.createWeaponEnvMap(this.renderer);
       this.weapons = new WeaponController(this.camera, this.audio);
@@ -80,6 +87,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.binoc = window.UrbanFPS.BinocManager ? new window.UrbanFPS.BinocManager(this) : null;
       this.flame = window.UrbanFPS.FlameManager ? new window.UrbanFPS.FlameManager(this) : null;
       this.grenadeView = new window.UrbanFPS.GrenadeThrowView(this.camera);
+      this.zs = window.UrbanFPS.ZSurvival ? new window.UrbanFPS.ZSurvival(this) : null; // 좀비 아포칼립스 전용
       // 온라인 협동: 네트워크 관리자 + 동기화 고리
       this.net = new window.UrbanFPS.NetManager(this);
       this.enemyManager.onPuppetHit = (e, dmg, hit) => this.net.sendHit(e, dmg, hit);
@@ -94,6 +102,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.playerKills = 0;
       this.playerHeadshots = 0;
       this.postfx = new PostFX(this.renderer, this.scene, this.camera);
+      this._applyGfx(this.gfxLevel, true);
       this.mode = 'ops';
       this.selectedMode = 'ops';
       this.difficulty = 'normal';
@@ -362,7 +371,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       });
       let savedMode = 'ops';
       try { const m = localStorage.getItem('urbanops-mode'); if (m && (MODES[m] || m === 'online')) savedMode = m; } catch (e) { /* 무시 */ }
-      if (needMap(savedMode) !== curMap) savedMode = curMap === 'city' ? 'ops' : curMap;
+      if (needMap(savedMode) !== curMap) savedMode = curMap === 'city' ? 'ops' : curMap === 'suburb' ? 'zapoc' : curMap;
       selectMode(savedMode);
 
       // 난이도 선택
@@ -466,6 +475,20 @@ window.UrbanFPS = window.UrbanFPS || {};
       fxBox.checked = this.postfx.enabled;
       fxBox.disabled = !this.postfx.available;
       fxBox.addEventListener('change', (e) => this.postfx.setEnabled(e.target.checked));
+      const gfxSel = document.getElementById('opt-gfx');
+      gfxSel.value = this.gfxPref;
+      gfxSel.addEventListener('change', (e) => {
+        this.gfxPref = e.target.value;
+        try { localStorage.setItem('urbanops-gfx', this.gfxPref); } catch (er) { /* 저장소 사용 불가 */ }
+        this._applyGfx(this.gfxPref === 'auto' ? this._detectGfx() : this.gfxPref);
+      });
+      const fpsBox = document.getElementById('opt-fps');
+      try { fpsBox.checked = localStorage.getItem('urbanops-fps') === '1'; } catch (er) { /* 저장소 사용 불가 */ }
+      document.getElementById('fps-meter').classList.toggle('hidden', !fpsBox.checked);
+      fpsBox.addEventListener('change', (e) => {
+        document.getElementById('fps-meter').classList.toggle('hidden', !e.target.checked);
+        try { localStorage.setItem('urbanops-fps', e.target.checked ? '1' : '0'); } catch (er) { /* 저장소 사용 불가 */ }
+      });
 
       const sensSlider = document.getElementById('opt-sens');
       const sensVal = document.getElementById('sens-val');
@@ -577,6 +600,8 @@ window.UrbanFPS = window.UrbanFPS || {};
           return;
         }
         if (this.state !== 'playing' || this.playerDowned) return;
+        // 좀비 아포칼립스: 전용 키 (가방 · 손전등 · 치료 · 먹기 · 총 칸)
+        if (this.zs && this.zs.active && this.zs.onKey(e.code, wasDown)) return;
 
         // Supply crate selection screen: F / Esc / Tab closes
         if (this.supplyCrate) {
@@ -715,6 +740,7 @@ window.UrbanFPS = window.UrbanFPS || {};
           this.builder.cycle(e.deltaY > 0 ? 1 : -1);
           return;
         }
+        if (this.zs && this.zs.active && !(this.weapons.isAds && this.weapons.getCurrentWeapon().opticType === 'scope')) { this.zs.onWheel(e.deltaY > 0 ? 1 : -1); return; }
         const curW = this.weapons.getCurrentWeapon();
         if (curW.opticType === 'scope' && this.weapons.isAds) {
           this.weapons.stepScopeZoom(e.deltaY < 0 ? 1 : -1);
@@ -834,6 +860,7 @@ window.UrbanFPS = window.UrbanFPS || {};
 
     startNewGame(mode) {
       this.audio.init();
+      if (this.zs) this.zs.stop();
       if (this.melee) this.melee.exit();
       if (this.binoc) this.binoc.exit();
       if (this.flame) this.flame.reset();
@@ -846,7 +873,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       const isRange = this.mode === 'range';
       // 좀비 모드는 분대 없이 혼자 생존
       // 좀비 모드는 분대 없이 혼자 생존 · 온라인에서는 친구들이 분대 (AI 분대원 없음)
-      const solo = isRange || this.mode === 'zombie' || this.net.inGame;
+      const solo = isRange || this.mode === 'zombie' || this.mode === 'zapoc' || this.net.inGame;
       this.onlinePause = false;
       this.chatOpen = false;
       document.getElementById('chat-box').classList.toggle('hidden', !this.net.inGame);
@@ -896,7 +923,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.mountedM2 = null;
       this.playerDowned = false;
       this.playerDownedTimer = 0;
-      this.map.setNightMode(this.mode === 'zombie' || this.mode === 'story', true);
+      if (this.mode !== 'zapoc') this.map.setNightMode(this.mode === 'zombie' || this.mode === 'story', true);
       this._setVision('off');
       this.storyFailReason = null;
       this.closeHack(false);
@@ -969,11 +996,12 @@ window.UrbanFPS = window.UrbanFPS || {};
         // 온라인 참가자는 적을 직접 만들지 않고 방장의 스냅샷을 받음
         // 노르망디: 긴 맵이라 첫 방어 병력은 해안 방어선(스토리) · 해안~숲(온라인 웨이브)에만 배치
         this.enemyManager.spawnFilter = this.map.theme === 'normandy' ? (sp) => sp.z > -45 : null;
-        if (this.mode !== 'story' && !(this.net.inGame && !this.net.isHost)) this.enemyManager.spawnWave(this.wave, this.playerPos);
+        if (this.mode !== 'story' && this.mode !== 'zapoc' && !(this.net.inGame && !this.net.isHost)) this.enemyManager.spawnWave(this.wave, this.playerPos);
         if (solo) this.allyManager.clearAll();
         else this.allyManager.spawnSquad(this.playerPos);
         this.allyManager.setRallyPoint(null);
-        this.map.spawnWorldPickups();
+        if (this.mode !== 'zapoc') this.map.spawnWorldPickups();
+        if (this.mode === 'zapoc') this.supplyManager.enabled = false; // 보급 투하 없음 · 물건은 집 안 가구에서만
         if (this.mode !== 'ops') {
           // 특수 모드: 첫 보급은 1분 뒤 (중화기 보급)
           this.supplyManager.timer = 60;
@@ -985,6 +1013,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         m2.meshData.flash.visible = false;
       }
 
+      if (this.mode === 'zapoc' && this.zs) this.zs.start();
       this.dom.startScreen.classList.add('hidden');
       this.dom.pauseScreen.classList.add('hidden');
       this.dom.gameoverScreen.classList.add('hidden');
@@ -1017,6 +1046,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       }
       if (this.map.setLandingRamp) this.map.setLandingRamp(1);
       if (this.map.openBarricade) this.map.openBarricade();
+      if (this.mode === 'zapoc') { this._showBanner(M.start, 4.5); if (!(this.zs && this.zs.modalOpen)) this.renderer.domElement.requestPointerLock(); return; }
       this._showBanner(isRange ? `${M.start} · [Tab] 무기고 · [F] 진열대 · [Y] 기록 초기화` : `WAVE ${this.wave} // ${M.start} · 난이도 ${this.diff.name}${this.mode === 'zombie' ? ' · 단독 생존' : ''}`, 3.2);
       this.renderer.domElement.requestPointerLock();
     }
@@ -1423,8 +1453,10 @@ window.UrbanFPS = window.UrbanFPS || {};
     // 노르망디: 위에서 내려다본 항공 사진 (전체 지도 · 레이더 배경). 처음 필요할 때 한 번만 렌더링
     _aerialMap() {
       const m = this.map;
-      if (!m || m.theme !== 'normandy') return null;
+      if (!m || (m.theme !== 'normandy' && m.theme !== 'suburb')) return null;
       if (m._aerial !== undefined) return m._aerial;
+      const sb = m.theme === 'suburb'; // 교외(좀비 아포칼립스): 1080m 월드 → 항공 사진 + 지명 (밤이어도 낮 조명으로 찍음)
+      const litSave = sb ? [m.hemiLight.intensity, m.hemiLight.color.getHex(), m.sunLight.intensity, m.sunLight.color.getHex()] : null;
       m._aerial = null;
       const R = this.renderer;
       const scene = this.scene;
@@ -1453,6 +1485,7 @@ window.UrbanFPS = window.UrbanFPS || {};
           if (o.visible && (skip.has(o) || o.isPoints || o.isLineSegments || o.position.y > 60)) { o.visible = false; hidden.push(o); }
         }
         scene.fog = null;
+        if (sb && m.palette && m.palette.day) { const D = m.palette.day; m.hemiLight.intensity = D.hemi; m.hemiLight.color.setHex(D.hemiCol); m.sunLight.intensity = D.sun; m.sunLight.color.setHex(D.sunCol); }
         const rt = new THREE.WebGLRenderTarget(W, H);
         R.setRenderTarget(rt);
         R.clear();
@@ -1474,7 +1507,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         out.width = W;
         out.height = H;
         const o2 = out.getContext('2d');
-        o2.filter = 'brightness(1.6) contrast(1.15) saturate(0.95)';
+        o2.filter = sb ? 'brightness(1.08) contrast(1.08) saturate(1.05)' : 'brightness(1.6) contrast(1.15) saturate(0.95)';
         o2.drawImage(c, 0, 0);
         o2.filter = 'none';
         m._aerial = { canvas: out, ppm, x0: B.minX, z0: B.minZ };
@@ -1483,6 +1516,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       } finally {
         for (const o of hidden) o.visible = true;
         scene.fog = prevFog;
+        if (litSave) { m.hemiLight.intensity = litSave[0]; m.hemiLight.color.setHex(litSave[1]); m.sunLight.intensity = litSave[2]; m.sunLight.color.setHex(litSave[3]); }
         R.setRenderTarget(prevRT);
         R.shadowMap.autoUpdate = prevAuto;
       }
@@ -2063,7 +2097,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       const imt = document.querySelector('.inv-melee-title');
       if (imt) imt.style.display = window.UrbanFPS.MAP_THEME === 'normandy' ? 'none' : '';
       if (this.dom.invMelee && this.melee && window.UrbanFPS.MAP_THEME !== 'normandy') {
-        this.dom.invMelee.innerHTML = window.UrbanFPS.MELEE_WEAPONS.map((m, i) => `
+        this.dom.invMelee.innerHTML = window.UrbanFPS.MELEE_WEAPONS.map((m, i) => m.id === 'fists' ? '' : `
           <div class="inv-melee-card${i === this.melee.idx ? ' equipped' : ''}" data-act="melee" data-idx="${i}">
             <img src="${this.thumbs.meleeImage(m.id, this.melee.models[i])}" alt="${m.name}">
             <span class="mname">${m.name}</span>
@@ -2272,6 +2306,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       document.getElementById('go-kills').textContent = this.kills;
       document.getElementById('go-headshots').textContent = this.headshots;
       document.getElementById('go-score').textContent = this.score;
+      if (this.zs && this.zs.active) this.zs.onGameOver(badge, reason);
       this.dom.gameoverScreen.classList.remove('hidden');
     }
 
@@ -2524,7 +2559,8 @@ window.UrbanFPS = window.UrbanFPS || {};
       if (this.state !== 'playing' || this.playerDowned) return;
 
       let hpDmg = damage;
-      if (this.armor > 0) {
+      if (this.zs && this.zs.active) hpDmg = this.zs.absorbHit(hpDmg); // 좀비 아포칼립스: 두꺼운 옷이 먼저 막음
+      if (this.armor > 0 && hpDmg > 0) {
         const absorbed = Math.min(this.armor, Math.ceil(damage * 0.6));
         this.armor -= absorbed;
         hpDmg = Math.max(1, damage - absorbed);
@@ -2532,6 +2568,7 @@ window.UrbanFPS = window.UrbanFPS || {};
 
       if (this.mode === 'range') hpDmg = Math.min(hpDmg, Math.max(0, this.hp - 1)); // 사격장에서는 사망하지 않음
       this.hp = Math.max(0, this.hp - hpDmg);
+      if (this.zs && this.zs.active && hpDmg > 0) this.zs.onPlayerHit(hpDmg);
       this.damageFlashTimer = 0.28;
       this.hitPulse = Math.min(1, this.hitPulse + damage / 40);
       this.shake = Math.max(this.shake, Math.min(0.6, damage / 60));
@@ -2662,6 +2699,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       for (let k = 0; k < 6; k++) {
         const shot = this.weapons.tryShoot(this.mouseDownLeft, justPressed && k === 0);
         if (!shot) break;
+        if (this.zs && this.zs.active) this.zs.onShot(this.weapons.getCurrentWeapon());
         this._handlePlayerShot(shot);
       }
       if (!this.mouseDownLeft) {
@@ -2942,7 +2980,7 @@ window.UrbanFPS = window.UrbanFPS || {};
     }
 
     _uiOpen() {
-      return this.inventoryOpen || !!this.supplyCrate || this.armoryOpen || this.fullMapOpen || !!this.hackOpen || !!this.chatOpen || !!this.onlinePause;
+      return this.inventoryOpen || !!(this.zs && this.zs.uiOpen) || !!this.supplyCrate || this.armoryOpen || this.fullMapOpen || !!this.hackOpen || !!this.chatOpen || !!this.onlinePause;
     }
 
     // 탄피 배출 (물리: 중력 · 바닥 튕김 · 회전)
@@ -3402,15 +3440,17 @@ window.UrbanFPS = window.UrbanFPS || {};
       // 스태미나: 바닥나면 탈진 → 35%까지 회복될 때까지 달리기 불가
       const adren = this.adrenalineTimer > 0;
       if (adren) this.exhausted = false;
-      if (wantsSprint && !this.exhausted && (this.stamina > 0 || adren)) {
+      const stMax = this.staminaMax || 100; // 좀비 아포칼립스: 스태미나 2배 (200)
+      const zSprintOk = !(this.zs && this.zs.active) || this.zs.canSprint();
+      if (wantsSprint && zSprintOk && !this.exhausted && (this.stamina > 0 || adren)) {
         isSprinting = true;
         if (!adren) {
           this.stamina = Math.max(0, this.stamina - 22 * dt);
           if (this.stamina <= 0) this.exhausted = true; // 문구 없이 조용히 탈진 처리
         }
       } else {
-        this.stamina = Math.min(100, this.stamina + (this.exhausted ? 11 : 16) * dt);
-        if (this.exhausted && this.stamina >= 35) this.exhausted = false;
+        this.stamina = Math.min(stMax, this.stamina + (this.exhausted ? 11 : 16) * (stMax / 100) * (this.staminaRegenMul || 1) * dt);
+        if (this.exhausted && this.stamina >= stMax * 0.35) this.exhausted = false;
       }
 
       const curWeapon = this.weapons.getCurrentWeapon();
@@ -3421,6 +3461,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       if (this.stance === 'crouch') speed *= 0.6;
       else if (this.stance === 'prone') speed *= 0.34;
       if (this.weapons.adsProgress > 0.2) speed *= 0.65;
+      if (this.zs && this.zs.active) speed *= this.zs.speedMul();
 
       // 발 높이는 "현재 실제 눈높이(eyeCur)" 기준으로 계산.
       // (자세를 바꾼 순간 목표 눈높이로 계산하면 발 위치가 바닥 아래로 잡혀 옥상에서 건물 외벽 충돌로
@@ -3566,6 +3607,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         this.justPressedInteract = false;
         return;
       }
+      if (this.zs && this.zs.active) { this.zs.interact(dt); return; } // 좀비 아포칼립스: 가구 뒤지기만
       // 사격장: 무기 진열대
       if (this.mode === 'range') {
         const rack = this.range.findNearbyRack(this.playerPos, 1.4);
@@ -3920,6 +3962,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       const opticTag = (wi) => (wi.opticType === 'scope' ? `${wi.scopeZoom.toFixed(1)}x` : wi.opticType === 'greencircle' ? 'GREEN' : wi.opticType === 'ironsight' ? 'IRON' : wi.opticType === 'none' ? 'HIP' : 'DOT');
       for (let i = 0; i < 3; i++) {
         const wi = this.weapons.weapons[i];
+        if (!wi || wi.zDummy) { this.dom.slots[i].style.borderLeftColor = '#444'; continue; } // 좀비 아포칼립스: 빈 총 칸
         const c = WEAPON_CATEGORIES[wi.category];
         const nameEl = document.getElementById(`slot-${i}-name`);
         nameEl.textContent = wi.shortName;
@@ -4411,7 +4454,7 @@ window.UrbanFPS = window.UrbanFPS || {};
     }
 
     _checkWaveProgression(dt) {
-      if (this.mode === 'range' || this.mode === 'story' || this.playerDead) return;
+      if (this.mode === 'range' || this.mode === 'story' || this.mode === 'zapoc' || this.playerDead) return;
       if (this.dday.active && this.dday.story) return; // 노르망디 스토리: 장(章) 전개로 진행
       if (this.net.inGame && !this.net.isHost) return; // 웨이브는 방장이 관리
       // NO automatic HP heal or ammo refill between waves!
@@ -4459,8 +4502,67 @@ window.UrbanFPS = window.UrbanFPS || {};
       }
     }
 
+    // ---------- 그래픽 품질 ----------
+    // 컴퓨터 성능 추정: 그래픽카드 없이 CPU 로 그리는 중이면 낮음, 코어·메모리가 넉넉하면 높음
+    _detectGfx() {
+      try {
+        const gl = this.renderer.getContext();
+        const ext = gl.getExtension('WEBGL_debug_renderer_info');
+        const name = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : '';
+        if (/swiftshader|llvmpipe|software|basic render|microsoft basic/i.test(name)) return 'low';
+        if (/intel/i.test(name) && !/arc/i.test(name)) return 'mid'; // 내장 그래픽
+      } catch (e) { /* 정보 없음 */ }
+      const cores = navigator.hardwareConcurrency || 4, mem = navigator.deviceMemory || 4;
+      if (cores >= 8 && mem >= 8) return 'high';
+      return cores >= 4 ? 'mid' : 'low';
+    }
+
+    _applyGfx(level, first = false) {
+      this.gfxLevel = level;
+      const dpr = window.devicePixelRatio || 1;
+      // 좀비 아포칼립스(교외 맵): 낮음에서도 해상도를 깎지 않음 → 픽셀처럼 뭉개진 느낌 없이 선명하게
+      const crisp = window.UrbanFPS.MAP_THEME === 'suburb';
+      const pr = level === 'low' ? Math.min(dpr, 1) * (crisp ? 1 : 0.7) : level === 'mid' ? Math.min(dpr, 1) : Math.min(dpr, 2);
+      this.renderer.setPixelRatio(pr);
+      this.renderer.setSize(window.innerWidth, window.innerHeight);
+      if (this.postfx) this.postfx.setSize(window.innerWidth, window.innerHeight);
+      this.camera.far = level === 'low' ? 420 : level === 'mid' ? 540 : 650;
+      this.camera.updateProjectionMatrix();
+      if (this.map && this.map.setGfx) this.map.setGfx(level);
+      // 낮음: 후처리(블룸 · 필름 효과)도 끔 — 체크박스로 다시 켤 수 있음
+      if (level === 'low' && this.postfx && this.postfx.enabled) {
+        this.postfx.setEnabled(false);
+        const fx = document.getElementById('opt-postfx'); if (fx) fx.checked = false;
+      }
+      const names = { low: '낮음', mid: '보통', high: '높음' };
+      const now = document.getElementById('gfx-now');
+      if (now) now.textContent = this.gfxPref === 'auto' ? `(지금: ${names[level]})` : '';
+      this._fpsAcc = { t: 0, n: 0, wait: first ? 6 : 3 };
+    }
+
+    // 초당 프레임 재기: FPS 표시 + 자동 모드에서 계속 끊기면 한 단계씩 낮춤 (다시 올리지는 않아 오락가락하지 않음)
+    _trackFps(rawDt) {
+      const a = this._fpsAcc || (this._fpsAcc = { t: 0, n: 0, wait: 6 });
+      if (rawDt <= 0 || rawDt > 1) return; // 탭 전환 등
+      a.t += rawDt; a.n++;
+      if (a.t < 1) return;
+      const fps = a.n / a.t;
+      a.t = 0; a.n = 0;
+      const meter = document.getElementById('fps-meter');
+      if (meter && !meter.classList.contains('hidden')) meter.textContent = `${Math.round(fps)} FPS · ${{ low: '낮음', mid: '보통', high: '높음' }[this.gfxLevel]}`;
+      if (this.state !== 'playing' || this.gfxPref !== 'auto') { a.slow = 0; return; }
+      if (a.wait > 0) { a.wait--; return; } // 시작 직후 로딩 끊김은 무시
+      a.slow = fps < 40 ? (a.slow || 0) + 1 : 0;
+      if (a.slow >= 4 && this.gfxLevel !== 'low') {
+        const next = this.gfxLevel === 'high' ? 'mid' : 'low';
+        this._applyGfx(next);
+        this._addKillfeed(`[그래픽] 끊김이 감지되어 품질을 '${next === 'mid' ? '보통' : '낮음'}'(으)로 낮췄습니다 (ESC → 그래픽 품질)`, 'supply');
+      }
+    }
+
     _loop(now) {
       requestAnimationFrame((t) => this._loop(t));
+      this._trackFps((now - this.lastTime) / 1000);
       const dt = Math.max(0, Math.min(0.05, (now - this.lastTime) / 1000));
       this.lastTime = Math.max(this.lastTime, now);
 
@@ -4481,6 +4583,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         }
         this.hitPulse = Math.max(0, this.hitPulse - dt * 2.5);
         const { weaponVis, isMoving, isSprinting } = this._updatePlayer(dt);
+        if (this.zs && this.zs.active) this.zs.update(dt, isMoving, isSprinting);
         this._firePlayerOrM2(dt);
         this._updateCasings(dt);
         this._updateAirstrikes(dt);
@@ -4577,7 +4680,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         }
         this._updateGrenadeThrow(dt);
         this._updateSelfBody(dt);
-        if (this.mode !== 'range' && this.mode !== 'story' && !(this.dday.active && this.dday.story)) this._updateDayNightCycle(dt);
+        if (this.mode !== 'range' && this.mode !== 'story' && this.mode !== 'zapoc' && !(this.dday.active && this.dday.story)) this._updateDayNightCycle(dt);
         if (this.mode === 'story') this.campaign.update(dt);
         else if (this.dday.active) this.dday.update(dt);
         if (this.supplyCrate && (this.supplyCrate.collected || Math.hypot(this.supplyCrate.x - this.playerPos.x, this.supplyCrate.z - this.playerPos.z) > 5)) this.closeSupply(true);
@@ -4588,6 +4691,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         this._updateEffects(dt);
         this._checkWaveProgression(dt);
         this._updateHUD(dt, weaponVis, isMoving, isSprinting);
+        if (this.zs && this.zs.active) this.zs.hud(dt);
       }
 
       const deathT = this.deathCam ? Math.min(1, this.deathCam.t / this.deathCam.dur) : (this.state === 'gameover' ? 1 : 0);

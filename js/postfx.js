@@ -142,9 +142,13 @@ window.UrbanFPS = window.UrbanFPS || {};
         ops: { contrast: 0.22, sat: 0.9, sh: [0.0, 0.012, 0.03], hi: [0.03, 0.015, -0.01], vig: 0.32, bloom: 0.55 },
         zombie: { contrast: 0.3, sat: 0.62, sh: [0.0, 0.03, 0.012], hi: [0.02, 0.025, -0.02], vig: 0.48, bloom: 0.5 },
         alien: { contrast: 0.26, sat: 1.0, sh: [0.03, 0.0, 0.06], hi: [0.0, 0.03, 0.02], vig: 0.38, bloom: 0.85 },
-        range: { contrast: 0.18, sat: 1.0, sh: [0.0, 0.008, 0.02], hi: [0.03, 0.02, 0.0], vig: 0.22, bloom: 0.45 }
+        range: { contrast: 0.18, sat: 1.0, sh: [0.0, 0.008, 0.02], hi: [0.03, 0.02, 0.0], vig: 0.22, bloom: 0.45 },
+        // 좀비 아포칼립스: 깨끗하고 선명한 화면 (필름 그레인 · 색수차 없음 → 픽셀처럼 지글거리지 않게)
+        zapoc: { contrast: 0.2, sat: 0.86, sh: [0.0, 0.01, 0.025], hi: [0.025, 0.015, -0.01], vig: 0.3, bloom: 0.42, grain: 0, ab: 0 }
       }[look] || null;
       if (!L) return;
+      u.uGrain.value = L.grain != null ? L.grain : 0.035;
+      this.baseAb = L.ab != null ? L.ab : 0.0012;
       u.uContrast.value = L.contrast;
       u.uSaturation.value = L.sat;
       u.uShadowTint.value.set(...L.sh);
@@ -164,7 +168,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       u.uLowHp.value += ((state.lowHp || 0) - u.uLowHp.value) * Math.min(1, dt * 4);
       u.uDeath.value = state.death || 0;
       u.uSuppress.value = state.suppress || 0;
-      u.uAberration.value = 0.0012 + (state.hitPulse || 0) * 0.006;
+      u.uAberration.value = (this.baseAb != null ? this.baseAb : 0.0012) + (state.hitPulse || 0) * 0.006;
       this.composer.render(dt);
     }
   };

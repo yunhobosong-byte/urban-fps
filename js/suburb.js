@@ -624,6 +624,8 @@ window.UrbanFPS = window.UrbanFPS || {};
     // 방치된 차 (진입로)
     if (rng() < 0.45) this._buildAbandonedCar(dwX, lotFront + side * 4.2, side > 0 ? 0 : Math.PI, [0x7a1f1f, 0x1f3a5f, 0x2e2e2e, 0xb8b8b0][Math.floor(rng() * 4)]);
 
+    // 숲 나무가 집 · 현관 · 차고 · 진입로 위에 심어지지 않게: 앞마당부터 집 뒤 4m 까지 점유 표시 (뒷마당은 나무 허용)
+    this._sbOccMark(lx - lotW / 2, lotFront, lx + lotW / 2, hz - fz * (D / 2 + 4));
     this._sbLots.push({ x: lx, z: cz, side, street: street !== undefined ? street : lotFront, doorX, doorZ: doorFrontZ, hx, hz, W, D, floors });
   };
 
@@ -1863,6 +1865,8 @@ window.UrbanFPS = window.UrbanFPS || {};
         const px = x + (rng() - 0.5) * sp * 0.9, pz = z + (rng() - 0.5) * sp * 0.9;
         if (Math.hypot(px, pz) < MTN.R1 + 6) continue; // 산은 따로
         if (this._sbOccAt(px, pz)) continue;
+        // 잎 · 줄기가 건물에 걸치지 않게 둘레(3m)도 비어 있어야 함
+        if (this._sbOccAt(px + 3, pz) || this._sbOccAt(px - 3, pz) || this._sbOccAt(px, pz + 3) || this._sbOccAt(px, pz - 3)) continue;
         if (px > 224 && pz < -224) continue; // 시가지
         // 빈터(초원)가 군데군데 남도록 저주파 잡음으로 솎음
         const dn = Math.sin(px * 0.021 + 1.3) * Math.sin(pz * 0.017 - 0.7) + Math.sin(px * 0.007 - pz * 0.009) * 0.6;

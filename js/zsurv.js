@@ -198,6 +198,10 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.floorGroup = new THREE.Group();
       game.scene.add(this.floorGroup);
       window.addEventListener('beforeunload', () => { if (this.on && !this.game.playerDead) this.save(true); });
+      // 가방이 열린 뒤 F를 한 번 떼야 제작대 전환 (길게 눌러 뒤진 F가 그대로 넘어가지 않게)
+      this._fHeld = false; this._fDown = false;
+      window.addEventListener('keydown', (e) => { if (e.code === 'KeyF' && !e.repeat) this._fDown = true; });
+      window.addEventListener('keyup', (e) => { if (e.code === 'KeyF') { this._fDown = false; this._fHeld = false; } });
     }
 
     get active() { return this.on; }
@@ -564,7 +568,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       if (this.uiOpen) {
         if (wasDown) return true;
         if (code === 'Escape' || code === 'Tab' || code === 'KeyI') this._closeInv();
-        else if (code === 'KeyF') { this.page = this.page === 'gear' ? 'craft' : 'gear'; this._renderInv(); }
+        else if (code === 'KeyF' && !this._fHeld) { this.page = this.page === 'gear' ? 'craft' : 'gear'; this._renderInv(); }
         return true;
       }
       if (wasDown) return ['Tab', 'KeyI', 'KeyL', 'KeyH', 'KeyJ', 'KeyK', 'KeyU', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'KeyN', 'KeyX', 'KeyG', 'KeyT', 'KeyV', 'KeyB'].includes(code);
@@ -1914,6 +1918,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.uiOpen = true;
       this.loot = lootSrc || null;
       this.page = 'gear';
+      this._fHeld = this._fDown;
       g.mouseDownLeft = false;
       g.weapons.isAds = false;
       for (const o of this.guns) if (o.inst) o.mag = o.inst.mag;

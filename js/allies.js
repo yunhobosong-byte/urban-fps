@@ -379,7 +379,7 @@ window.UrbanFPS.AllyManager = class AllyManager {
         if (!o.isMesh || skip.has(o) || !o.material || !o.material.emissive) return;
         const m = o.material;
         if (m.userData.origEmissive === undefined) m.userData.origEmissive = m.emissive.getHex();
-        m.emissive.setHex(on ? 0xd6d6d6 : m.userData.origEmissive);
+        m.emissive.setHex(on ? (this.thermalColor ? 0x9c9c9c : 0xd6d6d6) : m.userData.origEmissive);
       });
     }
   }

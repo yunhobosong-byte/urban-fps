@@ -42,8 +42,32 @@ html, body {
 
 /* 열감지 모드: 녹색 틴트 없이 흑백(백열) */
 #nvg-overlay.thermal .nvg-tint { display: none; }
+#nvg-overlay.thermal .nvg-scanlines,
+#nvg-overlay.thermal .nvg-tubes,
+#nvg-overlay.thermal .nvg-aim { display: none !important; }
 #nvg-overlay.thermal .nvg-badge { color: #f8fafc; border-color: rgba(248, 250, 252, 0.5); background: rgba(10, 10, 10, 0.75); }
-#game-container.thermal canvas { filter: grayscale(1) contrast(1.25) brightness(0.95); }
+/* 야간투시경: 원형 튜브 없이 화면 전체를 녹색 단색 증폭 영상으로 */
+#game-container.nvg canvas,
+#game-container.nvg .urgi-pip { filter: url(#nvg-green) brightness(1.08) contrast(1.05) blur(0.35px); }
+#nvg-overlay.nvg .nvg-tint,
+#nvg-overlay.nvg .nvg-scanlines,
+#nvg-overlay.nvg .nvg-tubes,
+#nvg-overlay.nvg .nvg-aim { display: none !important; }
+#nvg-overlay.nvg::before {
+  content: ''; position: absolute; inset: -40px; opacity: 0.22; mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.5  0 0 0 0 0.9  0 0 0 0 0.5  0 0 0 1.4 -0.2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  animation: nvg-grain 0.25s steps(4) infinite;
+}
+#nvg-overlay.nvg::after {
+  content: ''; position: absolute; inset: 0;
+  background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0) 62%, rgba(0, 18, 4, 0.38) 100%);
+}
+@keyframes nvg-grain { 0% { transform: translate(0, 0); } 25% { transform: translate(-17px, 11px); } 50% { transform: translate(13px, -19px); } 75% { transform: translate(-9px, -7px); } 100% { transform: translate(0, 0); } }
+#game-container.thermal canvas,
+#game-container.thermal .urgi-pip { filter: grayscale(1) brightness(1.15) contrast(1.1); }
+/* 컬러 열화상 (개발자 모드): 백열 화면을 무지개 팔레트로 */
+#game-container.thermal.thermal-color canvas,
+#game-container.thermal.thermal-color .urgi-pip { filter: brightness(1.6) contrast(1.15) url(#thermal-palette); }
 
 .nvg-tubes,
 .nvg-aim {
@@ -2226,6 +2250,10 @@ html, body {
 /* 체력 · 방탄 · 기력 · 분대원 체력 막대 → 숫자만 */
 #hud .hp-panel .bar-track, #hud .squad-hp-track { display: none !important; }
 #hud .stamina-row .stamina-label { display: none; }
+/* 스태미나는 숫자가 없으니 막대를 보이게 */
+#hud .hp-panel .stamina-row .bar-track { display: block !important; flex: 1; height: 5px; min-width: 120px; background: rgba(255, 255, 255, 0.14); border-radius: 3px; overflow: hidden; }
+#hud .hp-panel .stamina-row .stamina-fill { height: 100%; background: linear-gradient(90deg, #67e8f9, #a5f3fc); transition: width 0.1s linear; }
+#hud .hp-panel.exhausted .stamina-row .stamina-fill { background: linear-gradient(90deg, #f97316, #fb923c); }
 #hud .hp-header { margin-bottom: 0; }
 /* 선택된 무기 칸은 글자색으로 표시 */
 #hud .slot { opacity: 0.55; }
@@ -2293,7 +2321,6 @@ html, body {
 #hud[data-mode="zapoc"] .slot-hammer,
 #hud[data-mode="zapoc"] .hp-panel .hp-header,
 #hud[data-mode="zapoc"] .hp-panel .bar-track,
-#hud[data-mode="zapoc"] .hp-panel .stamina-row,
 #hud[data-mode="zapoc"] .hp-panel .nvg-tag { display: none !important; }
 #hud[data-mode="zapoc"] .hud-bottom-left { bottom: 196px; }
 #hud[data-mode="zapoc"] .hp-panel { background: none; border: none; box-shadow: none; padding: 0; }
@@ -2422,3 +2449,18 @@ html, body {
 #acct-badge { position: fixed; top: 14px; right: 16px; z-index: 150; display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px; background: rgba(12, 14, 16, 0.75); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 20px; color: #e5e7eb; font: 13px 'Segoe UI', 'Malgun Gothic', sans-serif; }
 #acct-badge button { padding: 4px 10px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.2); background: rgba(255, 255, 255, 0.08); color: #fff; cursor: pointer; font-size: 12px; }
 .mode-card.zapoc { box-shadow: 0 0 0 1px rgba(220, 38, 38, 0.4) inset; }
+
+/* 개발자 모드: 전 세계 방 목록 */
+.lobby-rooms { margin: 12px 0 4px; padding: 10px 12px; border: 1px solid rgba(234, 88, 12, 0.55); border-radius: 10px; background: rgba(234, 88, 12, 0.08); }
+.lobby-rooms .lr-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.lobby-rooms .lr-head h3 { margin: 0; font-size: 15px; }
+.lobby-rooms .lr-list { max-height: 220px; overflow-y: auto; margin-top: 8px; }
+.lobby-rooms .lr-row { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 8px; background: rgba(255, 255, 255, 0.05); margin-bottom: 6px; }
+.lobby-rooms .lr-main { flex: 1; font-size: 13px; line-height: 1.45; }
+.lobby-rooms .lr-main code { padding: 1px 6px; border-radius: 6px; background: rgba(255, 255, 255, 0.12); letter-spacing: 1px; }
+.lobby-rooms .lr-main small { color: #cbd5e1; }
+.lobby-rooms .lr-tag { font-size: 11px; padding: 1px 7px; border-radius: 8px; background: #475569; color: #fff; }
+.lobby-rooms .lr-tag.on { background: #16a34a; }
+.lobby-rooms .lr-join { padding: 6px 14px; font-size: 13px; }
+.lobby-rooms .lr-empty { margin: 6px 0; font-size: 13px; color: #cbd5e1; text-align: center; }
+.lobby-rooms .lr-empty.bad { color: #fca5a5; }

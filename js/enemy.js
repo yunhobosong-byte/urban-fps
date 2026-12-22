@@ -125,7 +125,7 @@ window.UrbanFPS = window.UrbanFPS || {};
     }
 
     _applyHeat(e, on) {
-      const heat = e.kind === 'zombie' ? 0x6a6a6a : e.kind === 'alien' ? 0xffffff : 0xdedede;
+      const heat = this.thermalColor ? (e.kind === 'zombie' ? 0x4a4a4a : 0x9c9c9c) : e.kind === 'zombie' ? 0x6a6a6a : e.kind === 'alien' ? 0xffffff : 0xdedede;
       const skip = new Set();
       if (e.weaponMesh) e.weaponMesh.traverse((o) => skip.add(o));
       if (e.droppedWeapon) e.droppedWeapon.mesh.traverse((o) => skip.add(o));

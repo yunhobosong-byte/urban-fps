@@ -1381,11 +1381,14 @@ window.UrbanFPS = window.UrbanFPS || {};
 
       // 열감지(백열): 환경은 차갑고 균일한 어두운 회색 → 체온을 가진 대상만 밝게 보이도록
       if (this.isThermal) {
-        sky.setHex(0x262626);
-        fogD = 0.0065;
-        hemiI = 0.66;
-        hemiCol.setHex(0x7a7a7a);
-        sunI = 0.14;
+        // 열화상(흑백·컬러): 햇볕 받은 벽·바닥은 뜨겁게, 그늘은 차갑게, 하늘은 가장 차갑게 — 주변이 단색이 되지 않도록
+        // 하늘: 낮(아침)에는 화면에서 가장 밝게, 밤에는 가장 어둡게
+        sky.setHex(0xf4f4f4).lerp(this._colB.setHex(0x0b0b0b), b);
+        fogD = 0.0026;
+        hemiI = 0.5;
+        hemiCol.setHex(0x8c8c8c);
+        sunI = 2.1;
+        sunCol.setHex(0xffffff);
       }
       // 모드별 대기 색 (좀비: 탁한 녹갈색 안개 / 외계인: 보랏빛 하늘)
       if (this.modeTint && !this.isNvg && !this.isThermal) {
@@ -1394,6 +1397,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       }
       this.scene.background.copy(sky);
       this.scene.fog.color.copy(sky);
+      if (this.isThermal) this.scene.fog.color.setHex(0x161616); // 먼 건물은 하늘색이 아니라 차갑게(어둡게) 흐려짐
       this.scene.fog.density = fogD * (this.fogScale || 1) * (this.gfxFog || 1);
       this.hemiLight.intensity = hemiI;
       this.hemiLight.color.copy(hemiCol);

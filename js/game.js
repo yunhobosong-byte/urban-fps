@@ -641,6 +641,10 @@ window.UrbanFPS = window.UrbanFPS || {};
           this._useAdrenaline();
           return;
         }
+        // URG-I: Z = 3배 배율기 접기/펴기
+        if (e.code === 'KeyZ' && !wasDown && !this.mountedM2 && this._toggleUrgiMag()) return;
+        // URG-I: L = 표적 지시기 (꺼짐 → 레이저 → 플래시 → 레이저+플래시)
+        if (e.code === 'KeyL' && !wasDown && !this.mountedM2 && this._cycleUrgiTac()) return;
         if (e.code === 'KeyX' && !wasDown && !this.mountedM2) {
           this._callAirstrike();
           return;
@@ -656,9 +660,14 @@ window.UrbanFPS = window.UrbanFPS || {};
           this._showBanner('1944년 — 야간투시경 · 열상 장비가 없습니다', 1.4);
           return;
         }
+        if ((e.code === 'KeyQ' || e.code === 'KeyE') && !wasDown) {
+          const d = e.code === 'KeyE' ? 1 : -1;
+          this.leanHold = this.leanHold === d ? 0 : d;
+        }
         if (e.code === 'KeyN' && !wasDown) {
-          // 끔 → 야간투시(증폭) → 열감지(백열) → 끔
-          const next = this.visionMode === 'off' ? 'nvg' : this.visionMode === 'nvg' ? 'thermal' : 'off';
+          // 끔 → 야간투시(증폭) → 열감지(백열) → [개발자 모드: 컬러 열화상] → 끔
+          const next = this.visionMode === 'off' ? 'nvg' : this.visionMode === 'nvg' ? 'thermal'
+            : this.visionMode === 'thermal' && window.UrbanFPS.dev ? 'thermalc' : 'off';
           this._setVision(next);
           this.audio.playNvgToggle(next !== 'off');
           return;
@@ -764,6 +773,7 @@ window.UrbanFPS = window.UrbanFPS || {};
           this.justPressedLeft = true;
         } else if (e.button === 1) {
           this.mouseDownMiddle = true;
+          this._toggleUrgiMag();
           e.preventDefault();
         } else if (e.button === 2 && this.builder.active) {
           this.builder.dismantleTarget();
@@ -798,7 +808,7 @@ window.UrbanFPS = window.UrbanFPS || {};
 
         const zoomScale = (!this.mountedM2 && w.opticType === 'scope')
           ? THREE.MathUtils.lerp(1, 1 / w.scopeZoom, this.weapons.adsProgress)
-          : THREE.MathUtils.lerp(1, w.adsFov / 75, this.weapons.adsProgress);
+          : THREE.MathUtils.lerp(1, (w.id === 'urgi' && w.magUp ? w.adsFov * 0.6 : w.adsFov) / 75, this.weapons.adsProgress);
         const sens = 0.0021 * this.mouseSens * Math.max(0.08, zoomScale);
         if (!this.mountedM2) this.weapons.addLookDelta(e.movementX, e.movementY);
 
@@ -812,16 +822,24 @@ window.UrbanFPS = window.UrbanFPS || {};
     _setVision(mode) {
       this.visionMode = mode;
       this.nvgOn = mode !== 'off';
-      const thermal = mode === 'thermal';
+      const thermal = mode === 'thermal' || mode === 'thermalc';
       this.map.setNightVision(mode === 'nvg');
+      this.map.thermalColor = mode === 'thermalc';
+      if (this.enemyManager) this.enemyManager.thermalColor = mode === 'thermalc';
+      if (this.allyManager) this.allyManager.thermalColor = mode === 'thermalc';
       this.map.setThermal(thermal);
+      if (this.range && this.range.setThermal) this.range.setThermal(thermal, mode === 'thermalc');
       this.enemyManager.setThermal(thermal);
       this.allyManager.setThermal(thermal);
       this.dom.nvgOverlay.classList.toggle('hidden', mode === 'off');
       this.dom.nvgOverlay.classList.toggle('thermal', thermal);
       this.container.classList.toggle('thermal', thermal);
+      this.container.classList.toggle('thermal-color', mode === 'thermalc');
+      this.container.classList.toggle('nvg', mode === 'nvg');
+      this.dom.nvgOverlay.classList.toggle('nvg', mode === 'nvg');
       const badge = document.getElementById('nvg-badge');
-      if (badge) badge.textContent = thermal ? '열감지 모드 (백열) // [N: 끄기]' : '4안 야간투시경 // 증폭 모드 [N: 열감지 전환]';
+      if (badge) badge.textContent = mode === 'thermalc' ? '컬러 열화상 (개발자) // [N: 끄기]'
+        : thermal ? (window.UrbanFPS.dev ? '열감지 모드 (백열) // [N: 컬러 열화상]' : '열감지 모드 (백열) // [N: 끄기]') : '야간투시경 // 증폭 모드 [N: 열감지 전환]';
     }
 
     _exitBuild() {
@@ -860,6 +878,8 @@ window.UrbanFPS = window.UrbanFPS || {};
 
     startNewGame(mode) {
       this.audio.init();
+      // 혼자 하는 게임도 방으로 열어 둠 → 개발자 모드 방 목록에 뜨고 다른 사람이 들어올 수 있음
+      if (!this.net.inGame) setTimeout(() => { if (this.state === 'playing' && !this.net.inGame) this.net.hostSolo(this.mode); }, 0);
       if (this.zs) this.zs.stop();
       if (this.melee) this.melee.exit();
       if (this.binoc) this.binoc.exit();
@@ -910,6 +930,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       }
       this.airstrikes = [];
       this.toggleArmory(false);
+      this.maxHp = this.mode === 'range' ? 50 : 150; // 사격장(CQB): 체력 50
       this.hp = this.maxHp;
       this.armor = 25;
       this.stamina = 100;
@@ -968,6 +989,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.stance = 'stand';
       this._setSelfBody(null); // 노르망디는 병과를 고른 뒤(dday._applyClass) 다시 입힘
       this.leanValue = 0;
+      this.leanHold = 0;
       this.yaw = 0;
       this.pitch = 0;
       this.recoilOffsetPitch = 0;
@@ -975,7 +997,9 @@ window.UrbanFPS = window.UrbanFPS || {};
 
       // 모드별 시작 무장
       const loadoutIds = window.UrbanFPS.MAP_THEME === 'normandy' ? (window.UrbanFPS.nmClass ? window.UrbanFPS.nmClass().loadout : MODES.normandy.loadout) : M.loadout;
-      this.weapons.weapons = loadoutIds.map((id) => this.weapons.instantiateWeapon(id));
+      // 개발자 모드: 시작 소총 M4A1 → URG-I 14.5 (개발자 전용 총)
+      const devIds = window.UrbanFPS.dev ? loadoutIds.map((id) => (id === 'm4a1' ? 'urgi' : id)) : loadoutIds;
+      this.weapons.weapons = devIds.map((id) => this.weapons.instantiateWeapon(id));
       this.weapons.currentIndex = 0;
       this.weapons.isAds = false;
       this.weapons.adsProgress = 0;
@@ -1253,6 +1277,162 @@ window.UrbanFPS = window.UrbanFPS || {};
     // =====================================================================
     // 사격장 무기고 (모든 총기 즉시 장착)
     // =====================================================================
+    _cycleUrgiTac() {
+      const w = this.weapons && this.weapons.getCurrentWeapon && this.weapons.getCurrentWeapon();
+      if (!w || w.id !== 'urgi') return false;
+      w.tac = ((w.tac || 0) + 1) % 4;
+      const label = ['표적 지시기 꺼짐', '레이저 켜짐', '플래시 켜짐', '레이저 + 플래시 켜짐'][w.tac];
+      this._showBanner(label + ' [L]', 0.9);
+      if (this.audio && this.audio.playReloadStage) this.audio.playReloadStage('magIn');
+      return true;
+    }
+
+    // URG-I 표적 지시기: 녹색 레이저(빔 + 맞은 곳 점) · 플래시(카메라 스포트라이트)
+    _updateUrgiTac() {
+      const w = this.weapons && this.weapons.getCurrentWeapon && this.weapons.getCurrentWeapon();
+      const on = w && w.id === 'urgi' && !this.playerDowned && !this.mountedM2 && this.weapons.swappingTimer <= 0 ? (w.tac || 0) : 0;
+      const laser = (on & 1) !== 0, flash = (on & 2) !== 0;
+      const T = this._tac || (this._tac = {});
+      // 3배 배율기를 펴고 조준: 배율기 접안렌즈 안에만 확대 화면 (_renderUrgiPip)
+      this.weapons.urgiMagView = !!(w && w.id === 'urgi' && w.magUp && (w.magT || 0) > 0.9 && !this.mountedM2 && this.weapons.adsProgress > 0.6);
+      const root = w && w.meshData && w.meshData.group;
+      // 플래시: 레이저처럼 총의 라이트 앞에서 총이 향한 방향으로 (처음 켤 때 한 번만 만듦 — 이후엔 밝기만 바꿔 셰이더 재컴파일 방지)
+      if (flash && !T.light) {
+        T.light = new THREE.SpotLight(0xf4f7ff, 0, 60, 0.36, 0.5, 1.4);
+        T.lightTarget = new THREE.Object3D();
+        T.lightTarget.position.set(0, 0, -10);
+        T.light.target = T.lightTarget;
+      }
+      if (T.light) {
+        const lp = root && w.id === 'urgi' ? root.getObjectByName('urgiLightPt') : null;
+        if (lp && T.light.parent !== lp) { lp.add(T.light); lp.add(T.lightTarget); }
+        T.light.intensity = flash && lp ? 3.6 : 0;
+      }
+      if (root && w.id === 'urgi') {
+        const lens = root.getObjectByName('urgiLightLens');
+        if (lens) lens.material.color.setHex(flash ? 0xfffbea : 0xbfc6cc);
+        const glow = root.getObjectByName('urgiLaserGlow');
+        if (glow) glow.material.opacity = laser ? 1 : 0;
+      }
+      // 레이저 빔 + 점
+      if (!T.beam) {
+        const bm = new THREE.MeshBasicMaterial({ color: 0x3dff6a, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false });
+        bm.side = THREE.DoubleSide;
+        T.beam = new THREE.Mesh(new THREE.CylinderGeometry(0.0012, 0.0012, 1, 4, 1, true), bm);
+        T.beam.geometry.translate(0, -0.5, 0);
+        T.beam.geometry.rotateX(Math.PI / 2); // 지시기 앞(-z) 방향으로 길이 1 — 지시기 부품에 붙여 함께 움직임
+        T.beam.frustumCulled = false;
+        T.dot = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 6), new THREE.MeshBasicMaterial({ color: 0x7dff9a, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false }));
+        this.scene.add(T.dot);
+        T.from = new THREE.Vector3(); T.dir = new THREE.Vector3(); T.hit = new THREE.Vector3();
+      }
+      T.beam.visible = T.dot.visible = laser && this.state === 'playing';
+      if (!laser) return;
+      // 레이저: 지시기 앞(발사 위치)에서 총이 향한 방향(-z)으로 — 빔은 지시기 부품에 붙어 함께 움직임
+      const cam = this.camera;
+      const src = root && root.getObjectByName('urgiLaser');
+      if (!src) { T.beam.visible = T.dot.visible = false; return; }
+      if (T.beam.parent !== src) src.add(T.beam);
+      cam.updateMatrixWorld(true);
+      src.updateWorldMatrix(true, false);
+      src.getWorldPosition(T.from);
+      src.getWorldQuaternion(T.q || (T.q = new THREE.Quaternion()));
+      T.dir.set(0, 0, -1).applyQuaternion(T.q).normalize();
+      let dist = 150;
+      const env = this.map && this.map.raycast ? this.map.raycast(T.from, T.dir, 150) : null;
+      if (env) dist = Math.min(dist, env.distance);
+      if (this.enemyManager && this.enemyManager.hitMeshes) {
+        this.raycaster.set(T.from, T.dir);
+        this.raycaster.far = dist;
+        const eh = this.raycaster.intersectObjects(this.enemyManager.hitMeshes, false);
+        if (eh.length) dist = eh[0].distance;
+      }
+      T.hit.copy(T.from).addScaledVector(T.dir, Math.max(0.05, dist - 0.03));
+      T.dot.position.copy(T.hit);
+      T.dot.scale.setScalar(Math.max(0.25, Math.min(2.5, T.hit.distanceTo(cam.position) / 12)));
+      // 빔 길이 (부품의 월드 배율로 나눠 로컬 길이로)
+      src.getWorldScale(T.ws || (T.ws = new THREE.Vector3()));
+      T.beam.scale.set(1, 1, Math.max(0.05, dist - 0.03) / (T.ws.z || 1));
+    }
+
+    // 배율기 화면 속 화면: 접안렌즈가 보이는 자리에 3배 확대한 장면 + 작은 URG-I 레티클
+    _renderUrgiPip() {
+      const w = this.weapons && this.weapons.getCurrentWeapon && this.weapons.getCurrentWeapon();
+      const on = this.state === 'playing' && this.weapons.urgiMagView && w && w.meshData;
+      if (!on) { if (this._pip) { this._pip.ov.style.display = 'none'; } return; }
+      const root = w.meshData.group;
+      const eye = root.getObjectByName('urgiEye');
+      if (!eye) return;
+      let P = this._pip;
+      if (!P) {
+        P = this._pip = {};
+        P.rt = new THREE.WebGLRenderTarget(768, 768);
+        P.cam = new THREE.PerspectiveCamera(20, 1, 0.05, 650);
+        P.oScene = new THREE.Scene();
+        P.oCam = new THREE.OrthographicCamera(0, 1, 1, 0, -1, 1);
+        P.disc = new THREE.Mesh(new THREE.CircleGeometry(1, 64), new THREE.MeshBasicMaterial({ map: P.rt.texture, depthTest: false, depthWrite: false }));
+        P.oScene.add(P.disc);
+        P.v = new THREE.Vector3(); P.v2 = new THREE.Vector3(); P.q = new THREE.Quaternion(); P.s = new THREE.Vector3();
+        const ov = document.createElement('div');
+        ov.className = 'urgi-pip';
+        ov.style.cssText = 'position:fixed;left:0;top:0;pointer-events:none;display:none;transform:translate(-50%,-50%)';
+        const arc = (a0, a1, r) => {
+          const p = (a) => `${(r * Math.cos(a * Math.PI / 180)).toFixed(2)} ${(-r * Math.sin(a * Math.PI / 180)).toFixed(2)}`;
+          return `<path d="M ${p(a0)} A ${r} ${r} 0 0 0 ${p(a1)}" fill="none" stroke="#ff2a2a" stroke-width="5"/>`;
+        };
+        let lad = '<line x1="0" y1="6" x2="0" y2="52" stroke="#141414" stroke-width="1.5"/><line x1="-5" y1="6" x2="5" y2="6" stroke="#141414" stroke-width="1.6"/>';
+        for (const [y, dx] of [[15, 6], [28, 8.5], [42, 11]]) lad += `<line x1="-2.5" y1="${y}" x2="2.5" y2="${y}" stroke="#141414" stroke-width="1.4"/><circle cx="${-dx}" cy="${y}" r="1.4" fill="#141414"/><circle cx="${dx}" cy="${y}" r="1.4" fill="#141414"/>`;
+        ov.innerHTML = `<svg viewBox="-100 -100 200 200" style="width:100%;height:100%;overflow:visible"><defs><radialGradient id="pipv"><stop offset="82%" stop-color="#000" stop-opacity="0"/><stop offset="100%" stop-color="#000" stop-opacity="0.75"/></radialGradient></defs><circle r="100" fill="url(#pipv)"/><g transform="scale(0.62)">${arc(52, 128, 34)}${arc(158, 215, 34)}${arc(-35, 22, 34)}<circle r="2" fill="#ff2a2a"/>${lad}</g><circle r="99" fill="none" stroke="#050505" stroke-width="2.5"/></svg>`;
+        this.container.appendChild(ov); // 게임 화면과 같은 필터(열감지 등)가 걸리게
+        P.ov = ov;
+      }
+      const cv = this.renderer.domElement;
+      const W = cv.clientWidth || window.innerWidth, H = cv.clientHeight || window.innerHeight;
+      // 접안렌즈 중심 · 가장자리를 화면에 투영 → 원 위치 · 반지름
+      root.updateMatrixWorld(true);
+      eye.getWorldPosition(P.v);
+      P.v2.set(0.0175, 0, 0); eye.localToWorld(P.v2);
+      P.v.project(this.camera); P.v2.project(this.camera);
+      const cx = (P.v.x * 0.5 + 0.5) * W, cy = (1 - (P.v.y * 0.5 + 0.5)) * H;
+      const ex = (P.v2.x * 0.5 + 0.5) * W, ey = (1 - (P.v2.y * 0.5 + 0.5)) * H;
+      const R = Math.max(20, Math.hypot(ex - cx, ey - cy));
+      // 확대 카메라: 같은 위치 · 방향, 원 안의 시야각을 1/3 로
+      this.camera.updateMatrixWorld(true);
+      this.camera.matrixWorld.decompose(P.cam.position, P.cam.quaternion, P.s);
+      const halfTan = (R / (H / 2)) * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) / 3;
+      P.cam.fov = THREE.MathUtils.radToDeg(2 * Math.atan(halfTan));
+      P.cam.updateProjectionMatrix();
+      const wasVis = this.weapons.weaponRoot.visible;
+      this.weapons.weaponRoot.visible = false;
+      this.renderer.setRenderTarget(P.rt);
+      this.renderer.clear();
+      this.renderer.render(this.scene, P.cam);
+      this.renderer.setRenderTarget(null);
+      this.weapons.weaponRoot.visible = wasVis;
+      // 원판에 확대 장면을 붙여 화면 위에 덧그림
+      P.oCam.right = W; P.oCam.top = H; P.oCam.updateProjectionMatrix();
+      P.disc.position.set(cx, H - cy, 0);
+      P.disc.scale.set(R, R, 1);
+      const ac = this.renderer.autoClear;
+      this.renderer.autoClear = false;
+      this.renderer.render(P.oScene, P.oCam);
+      this.renderer.autoClear = ac;
+      // 레티클 (원 크기에 맞춤)
+      P.ov.style.display = 'block';
+      P.ov.style.left = cx + 'px';
+      P.ov.style.top = cy + 'px';
+      P.ov.style.width = P.ov.style.height = (2 * R) + 'px';
+    }
+
+    _toggleUrgiMag() {
+      const w = this.weapons && this.weapons.getCurrentWeapon && this.weapons.getCurrentWeapon();
+      if (!w || w.id !== 'urgi') return false;
+      w.magUp = !w.magUp;
+      this._showBanner(w.magUp ? '3배 배율기 펴짐 (3x)' : '배율기 접힘 (1x 홀로)', 0.9);
+      if (this.audio && this.audio.playReloadStage) this.audio.playReloadStage('magIn');
+      return true;
+    }
+
     toggleArmory(force) {
       const open = typeof force === 'boolean' ? force : !this.armoryOpen;
       if (open === this.armoryOpen) return;
@@ -1272,6 +1452,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       const order = ['AR', 'BR', 'DMR', 'SR', 'SMG', 'LMG', 'GPMG', 'MINIGUN', 'SG', 'PISTOL'];
       const byCat = {};
       for (const id of Object.keys(WEAPON_CATALOG)) {
+        if (WEAPON_CATALOG[id].devOnly && !window.UrbanFPS.dev) continue; // 개발자 전용 총은 개발자 모드에서만
         const c = WEAPON_CATALOG[id].category;
         (byCat[c] = byCat[c] || []).push(id);
       }
@@ -2555,6 +2736,27 @@ window.UrbanFPS = window.UrbanFPS || {};
       while (box.children.length > 12) box.firstChild.remove();
     }
 
+    _rangeRespawn() {
+      const rs = this.range.getSpawn();
+      this.playerPos.set(rs.x, 1.72, rs.z);
+      this.velocityY = 0;
+      this.isGrounded = true;
+      this.stance = 'stand';
+      this.leanHold = 0;
+      this.yaw = rs.yaw || 0;
+      this.pitch = 0;
+      this.hp = this.maxHp;
+      this.armor = 25;
+      this.stamina = this.staminaMax || 100;
+      this.exhausted = false;
+      this.hitTint = 0;
+      this.hitPulse = 0;
+      this.damageFlashTimer = 0;
+      for (const wpn of this.weapons.weapons) { wpn.mag = wpn.magSize; wpn.reserve = wpn.reserveMax; }
+      this._showBanner('사망 — 사격장에서 다시 시작', 2.2);
+      this._updateWeaponUI();
+    }
+
     _onPlayerHit(damage, attackerPos) {
       if (this.state !== 'playing' || this.playerDowned) return;
 
@@ -2566,7 +2768,6 @@ window.UrbanFPS = window.UrbanFPS || {};
         hpDmg = Math.max(1, damage - absorbed);
       }
 
-      if (this.mode === 'range') hpDmg = Math.min(hpDmg, Math.max(0, this.hp - 1)); // 사격장에서는 사망하지 않음
       this.hp = Math.max(0, this.hp - hpDmg);
       if (this.zs && this.zs.active && hpDmg > 0) this.zs.onPlayerHit(hpDmg);
       this.damageFlashTimer = 0.28;
@@ -2608,6 +2809,9 @@ window.UrbanFPS = window.UrbanFPS || {};
         setTimeout(() => glow.remove(), 950);
       }
       this._spawnBloodSplat(relAngle, sev);
+
+      // 사격장(CQB 더미에게 맞음): 죽으면 사격장 시작 위치에서 다시
+      if (this.hp <= 0 && this.mode === 'range') { this._rangeRespawn(); return; }
 
       if (this.hp <= 0) {
         this.closeHack(false);
@@ -2925,12 +3129,14 @@ window.UrbanFPS = window.UrbanFPS || {};
       const finalSpread = spread * stanceFactor * breathFactor * (1 + heat * (weapon.opticType === 'scope' ? 0.6 : 1.4)) + longSpread * stanceFactor;
 
       // 반동 억제 없음: 총구 상승량이 시점에 그대로 누적되고 자동으로 돌아오지 않음
-      //  · 연사할수록 상승폭이 커지고(최대 1.45배), 총기별로 한쪽으로 쏠리는 수평 반동
+      //  · 연사할수록 상승폭이 커지고(최대 1.45배), 수평 반동은 좌우 대칭
       const climb = 1 + Math.min(0.45, this.sprayCount * 0.03);
       const firstShot = this.sprayCount <= 1 ? 1.25 : 1;
       const vKick = weapon.recoilPitch * stanceFactor * climb * firstShot * (0.85 + Math.random() * 0.3);
-      const bias = ((weapon.id.charCodeAt(0) + weapon.id.length) % 2 === 0 ? 1 : -1) * 0.35;
-      const hKick = (Math.random() - 0.5 + bias * Math.min(1, this.sprayCount / 6)) * 2 * weapon.recoilYaw * stanceFactor;
+      // 수평 반동: 한쪽으로 쏠리지 않고 좌우로 번갈아 흔들리며 대칭 (연사할수록 흔들림 폭이 조금 커짐)
+      const sway = Math.sin(this.sprayCount * 0.85 + (this._recoilPhase || 0)) * 0.3 * Math.min(1, this.sprayCount / 5);
+      if (this.sprayCount <= 1) this._recoilPhase = Math.random() < 0.5 ? 0 : Math.PI;
+      const hKick = (Math.random() - 0.5 + sway) * 2 * weapon.recoilYaw * stanceFactor;
       this.pitch = Math.min(Math.PI / 2 - 0.05, this.pitch + vKick);
       this.yaw += hKick;
       this.recoilOffsetPitch += vKick * 0.35; // 순간적인 화면 펀치 (영구 상승분과 별개)
@@ -3382,7 +3588,7 @@ window.UrbanFPS = window.UrbanFPS || {};
     }
 
     _collide(pos, radius, height, feetY) {
-      if (this.mode === 'range') this.range.resolveCollision(pos, radius);
+      if (this.mode === 'range') this.range.resolveCollision(pos, radius, feetY || 0);
       else this.map.resolveCircleCollision(pos, radius, height, feetY);
     }
 
@@ -3422,8 +3628,8 @@ window.UrbanFPS = window.UrbanFPS || {};
         return { weaponVis, isMoving: false, isSprinting: false };
       }
 
-      // Q/E Lean
-      const targetLean = (this.keys['KeyE'] ? 1 : 0) - (this.keys['KeyQ'] ? 1 : 0);
+      // Q/E 기울이기 — 한 번 누르면 유지, 같은 키를 다시 누르면 해제, 반대 키는 반대쪽으로
+      const targetLean = this.leanHold || 0;
       this.leanValue += (targetLean - this.leanValue) * Math.min(1, dt * 12);
 
       let moveF = 0;
@@ -3611,7 +3817,33 @@ window.UrbanFPS = window.UrbanFPS || {};
       // 사격장: 무기 진열대
       if (this.mode === 'range') {
         const rack = this.range.findNearbyRack(this.playerPos, 1.4);
-        if (rack) {
+        const cqbCon = !rack && this.range.findCqbConsole && this.range.findCqbConsole(this.playerPos);
+        const feetNow = this.playerPos.y - this.eyeCur;
+        const cqbBtn = !rack && !cqbCon && this.range.findCqbButton && this.range.findCqbButton(this.playerPos, feetNow);
+        const cqbDoor = !rack && !cqbCon && !cqbBtn && feetNow < 1.2 && this.range.findCqbDoor && this.range.findCqbDoor(this.playerPos);
+        if (cqbBtn) {
+          this.dom.interactPrompt.classList.remove('hidden');
+          this.dom.interactKey.textContent = 'F';
+          this.dom.interactText.textContent = '더미 일으키기';
+          if (this.justPressedInteract) {
+            const n = this.range.resetCqbDummies(cqbBtn, this.playerPos);
+            this._showBanner(`더미 ${n}개 · 새 위치에서 다시 세움`, 1.4);
+          }
+        } else if (cqbDoor) {
+          this.dom.interactPrompt.classList.remove('hidden');
+          this.dom.interactKey.textContent = 'F';
+          this.dom.interactText.textContent = cqbDoor.target !== 0 ? '문 닫기' : '문 열기';
+          if (this.justPressedInteract) this.range.toggleCqbDoor(cqbDoor, this.playerPos);
+        } else if (cqbCon) {
+          this.dom.interactPrompt.classList.remove('hidden');
+          this.dom.interactKey.textContent = 'F';
+          this.dom.interactText.textContent = `CQB 맵 교체 (지금: ${this.range.cqbLayoutName()})`;
+          if (this.justPressedInteract) {
+            const nm = this.range.nextCqbLayout();
+            this._showBanner(`CQB 훈련장 · ${nm}`, 1.6);
+            this.fullMapStatic = null;
+          }
+        } else if (rack) {
           const cfg = WEAPON_CATALOG[rack.id];
           const slot = this.weapons.slotFor(rack.id);
           this.dom.interactPrompt.classList.remove('hidden');
@@ -4085,13 +4317,14 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.dom.hpBar.style.width = `${(this.hp / this.maxHp) * 100}%`;
       this.dom.armorBar.style.width = `${this.armor}%`;
       this.dom.hpBar.style.background = this.hp > this.maxHp * 0.4 ? 'linear-gradient(90deg, #16a34a, #4ade80)' : 'linear-gradient(90deg, #dc2626, #f87171)';
-      this.dom.staminaBar.style.width = `${this.stamina}%`;
+      this.dom.staminaBar.style.width = `${Math.max(0, Math.min(100, this.stamina / (this.staminaMax || 100) * 100))}%`;
+      { const hp = this.dom.staminaBar.closest('.hp-panel'); if (hp) hp.classList.toggle('exhausted', !!this.exhausted); }
 
       const leanLabel = this.leanValue < -0.25 ? ' · LEAN L' : this.leanValue > 0.25 ? ' · LEAN R' : '';
       const stanceLabel = this.stance === 'prone' ? 'PRONE (포복)' : this.stance === 'crouch' ? 'CROUCH (앉기)' : isSprinting ? 'SPRINT' : 'STAND';
       this.dom.stance.textContent = stanceLabel + leanLabel;
 
-      this.dom.nvgTag.textContent = this.visionMode === 'thermal' ? 'THERMAL [N]' : this.nvgOn ? 'NVG ON [N]' : 'NVG OFF [N]';
+      this.dom.nvgTag.textContent = this.visionMode === 'thermalc' ? 'THERMAL COLOR [N]' : this.visionMode === 'thermal' ? 'THERMAL [N]' : this.nvgOn ? 'NVG ON [N]' : 'NVG OFF [N]';
       this.dom.nvgTag.classList.toggle('active', this.nvgOn);
 
       this.dom.frag.textContent = this.fragCount;
@@ -4565,6 +4798,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       this._trackFps((now - this.lastTime) / 1000);
       const dt = Math.max(0, Math.min(0.05, (now - this.lastTime) / 1000));
       this.lastTime = Math.max(this.lastTime, now);
+      if (this.state !== 'playing' && this._pip) this._pip.ov.style.display = 'none'; // 메뉴 · 일시정지에선 배율 시야 숨김
 
       if (this.state === 'playing') {
         this.elapsedTime += dt;
@@ -4579,8 +4813,8 @@ window.UrbanFPS = window.UrbanFPS || {};
         if (this.mode === 'range') {
           // 사격장: 예비탄 무한 (재장전은 직접)
           for (const wpn of this.weapons.weapons) wpn.reserve = wpn.reserveMax;
-          this.hp = Math.min(this.maxHp, this.hp + dt * 10);
         }
+        if (window.UrbanFPS.devTick) window.UrbanFPS.devTick(this); // 개발자 모드 (js/devmode.js)
         this.hitPulse = Math.max(0, this.hitPulse - dt * 2.5);
         const { weaponVis, isMoving, isSprinting } = this._updatePlayer(dt);
         if (this.zs && this.zs.active) this.zs.update(dt, isMoving, isSprinting);
@@ -4594,6 +4828,7 @@ window.UrbanFPS = window.UrbanFPS || {};
           this.vfx.barrelWisps(dt, this._muzzleWorld());
         }
         this.range.update(dt, this.elapsedTime);
+        if (this.range.updateCqbDummies && this.state === 'playing') this.range.updateCqbDummies(dt, this.camera.position, (dmg, pos) => this._onPlayerHit(dmg, pos));
         this.map.updateShadowFocus(this.playerPos);
         if (this.mothership) {
           this.mothership.rotation.y += dt * 0.02;
@@ -4695,12 +4930,15 @@ window.UrbanFPS = window.UrbanFPS || {};
       }
 
       const deathT = this.deathCam ? Math.min(1, this.deathCam.t / this.deathCam.dur) : (this.state === 'gameover' ? 1 : 0);
+      // URG-I 레이저 · 플래시: 이 프레임의 카메라 · 총 위치가 다 정해진 뒤 계산 (빔이 지시기에서 떨어지지 않게)
+      if (this.state === 'playing') this._updateUrgiTac();
       this.postfx.render(dt, {
         lowHp: this._lowHpK(),
         suppress: this.suppress || 0,
         death: this.playerDowned && !this.playerDead ? 0.25 : deathT,
         hitPulse: this.hitPulse
       });
+      this._renderUrgiPip();
     }
   }
 

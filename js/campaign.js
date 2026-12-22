@@ -638,7 +638,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       g.weapons.currentIndex = 0;
       g.weapons._attachCurrentMesh();
       g.allyManager.spawnSquad(g.playerPos);
-      g.allyManager.setThermal(g.visionMode === 'thermal');
+      g.allyManager.setThermal(g.visionMode === 'thermal' || g.visionMode === 'thermalc');
       // 장 내부 상태 되돌리기
       if (this.chapter === 2) {
         this.hostagesSaved = 0;

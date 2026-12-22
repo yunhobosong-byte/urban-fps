@@ -430,8 +430,12 @@ window.UrbanFPS = window.UrbanFPS || {};
         w.noiseMul = diy ? 0.45 : 0.3;
       }
       if (mnt && A.grip) {
-        const gp = box(0.026, 0.07, 0.03, dark, 0, mnt.gy - 0.035, mnt.gz);
-        gp.rotation.x = 0.08;
+        if (window.UrbanFPS.buildVerticalGrip) {
+          const gp = window.UrbanFPS.buildVerticalGrip(dark, dark);
+          gp.position.set(0, mnt.gy + 0.003, mnt.gz);
+          gp.scale.setScalar(0.85);
+          grp.add(gp);
+        } else box(0.026, 0.07, 0.03, dark, 0, mnt.gy - 0.035, mnt.gz);
         w.recoilPitch *= 0.72;
         w.recoilYaw *= 0.62;
       }

@@ -10,6 +10,7 @@ window.UrbanFPS = window.UrbanFPS || {};
   const V3 = THREE.Vector3;
   const RX = 1100;
   const RZ = 150; // 사선(firing line)
+  const RM_AREAS = () => window.UrbanFPS.RangeManager.CQB_AREAS || [{ minX: RX - 30.5, maxX: RX + 30.5, minZ: RZ - 324, maxZ: RZ + 13.5 }];
 
   window.UrbanFPS.RangeManager = class RangeManager {
     constructor(scene, map, audio) {
@@ -35,7 +36,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         const blocks = this.colliders.map((c) => ({ x: c.minX, z: c.minZ, w: c.maxX - c.minX, d: c.maxZ - c.minZ, color: c.maxY > 2 ? '#6b5f45' : '#8a8f98' }));
         blocks.push({ x: RX - 31, z: RZ - 330, w: 62, d: 330, color: '#4a5a36', under: true });
         this._mapData = {
-          bounds: { minX: RX - 42, maxX: RX + 42, minZ: RZ - 342, maxZ: RZ + 26 },
+          bounds: { minX: RX - 42, maxX: RX + 98, minZ: RZ - 342, maxZ: RZ + 26 },
           blocks,
           targets: this.targets.filter((t) => t.x != null).map((t) => ({ x: t.x, z: t.z, dist: t.dist, type: t.type })),
           racks: this.racks.map((r) => ({ x: r.x, z: r.z }))
@@ -218,7 +219,9 @@ window.UrbanFPS = window.UrbanFPS || {};
       }
       // 측면 방탄 둑 + 후방 피탄지(백스톱)
       this._box(6, 5, 440, berm, RX - 34, 2.5, RZ - 170, true);
-      this._box(6, 5, 440, berm, RX + 34, 2.5, RZ - 170, true);
+      // 오른쪽 둑: 사선 뒤쪽에 CQB 훈련장으로 가는 통로를 냄
+      this._box(6, 5, 393, berm, RX + 34, 2.5, RZ - 193.5, true);
+      this._box(6, 5, 37, berm, RX + 34, 2.5, RZ + 31.5, true);
       this._box(80, 16, 10, berm, RX, 8, RZ - 330, true);
       this._box(80, 3, 4, berm, RX, 1.5, RZ + 16, true);
       // 중간 방호벽(배플)
@@ -239,6 +242,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       title.position.set(RX, 4.55, RZ - 2.65);
       title.rotation.y = 0;
       this.root.add(title);
+      if (this._buildCqb) this._buildCqb();
     }
 
     // ---------- 표적 ----------
@@ -276,7 +280,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         board.add(outline);
         inner.position.z = -0.009;
         body.castShadow = true;
-        this.root.add(g);
+        (this._tParent || this.root).add(g);
         const target = { type: t.type, group: g, board, dist, x, z, laneX: x, phase: Math.random() * 6, swing: 0, swingV: 0 };
         head.userData = { target, zone: 'head' };
         inner.userData = { target, zone: 'A' };
@@ -317,7 +321,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         plate.position.y = -0.35 - size;
         plate.castShadow = true;
         pivot.add(plate);
-        this.root.add(g);
+        (this._tParent || this.root).add(g);
         const target = { type: 'steel', group: g, pivot, plate, dist, x, z, swing: 0, swingV: 0, flash: 0 };
         plate.userData = { target, zone: 'steel' };
         this.hitMeshes.push(plate);
@@ -341,7 +345,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         head.position.y = 0.88;
         hinge.add(body, head);
         body.castShadow = true;
-        this.root.add(g);
+        (this._tParent || this.root).add(g);
         const target = { type: 'popper', group: g, hinge, dist, x, z, down: 0, downTimer: 0, mat: pm };
         body.userData = { target, zone: 'steel' };
         head.userData = { target, zone: 'head' };
@@ -413,8 +417,10 @@ window.UrbanFPS = window.UrbanFPS || {};
       return y;
     }
 
-    resolveCollision(pos, radius) {
+    resolveCollision(pos, radius, feetY = 0) {
       for (const c of this.colliders) {
+        if (c.off || feetY >= c.maxY - 0.35) continue; // 열린 문 · 위에 올라서 있으면(캣워크 · 계단) 아래 벽은 무시
+        if (c.minY && feetY < c.minY - 0.4) continue; // 발보다 높이 있는 것(캣워크 난간)은 무시 — 아래층에서 점프해도 걸리지 않게
         const cx = Math.max(c.minX, Math.min(pos.x, c.maxX));
         const cz = Math.max(c.minZ, Math.min(pos.z, c.maxZ));
         const dx = pos.x - cx;
@@ -430,8 +436,16 @@ window.UrbanFPS = window.UrbanFPS || {};
           }
         }
       }
-      pos.x = Math.max(RX - 30.5, Math.min(RX + 30.5, pos.x));
-      pos.z = Math.max(RZ - 324, Math.min(RZ + 13.5, pos.z));
+      // 이동 가능 구역: 사격장 · CQB 통로 · CQB 마당 중 가장 가까운 곳으로
+      const areas = RM_AREAS();
+      let best = null, bd = Infinity;
+      for (const A of areas) {
+        const x = Math.max(A.minX, Math.min(A.maxX, pos.x)), z = Math.max(A.minZ, Math.min(A.maxZ, pos.z));
+        const d = (x - pos.x) ** 2 + (z - pos.z) ** 2;
+        if (d < bd) { bd = d; best = { x, z }; }
+      }
+      pos.x = best.x;
+      pos.z = best.z;
     }
 
     // 표적 + 구조물 레이캐스트
@@ -443,6 +457,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       let best = hits.length ? { distance: hits[0].distance, point: hits[0].point, object: hits[0].object, target: hits[0].object.userData.target, zone: hits[0].object.userData.zone, face: hits[0].face } : null;
       // 둑/벽 (AABB 슬랩)
       for (const c of this.colliders) {
+        if (c.off || c.noShot) continue; // 열린 문 · 캣워크 난간
         const t = this._slab(origin, dir, c);
         if (t >= 0 && (!best || t < best.distance) && t < far) {
           best = { distance: t, point: origin.clone().addScaledVector(dir, t), env: true, normal: this._lastNormal.clone() };
@@ -498,12 +513,34 @@ window.UrbanFPS = window.UrbanFPS || {};
         hole.position.set(local.x, local.y, local.z < 0 ? -0.012 : 0.008);
         hole.rotation.y = local.z < 0 ? Math.PI : 0;
         t.board.add(hole);
-        this.holes.push({ hole, board: t.board });
+        this.holes.push({ hole, board: t.board, cqb: !!t.cqb });
         if (this.holes.length > 400) {
           const old = this.holes.shift();
           old.board.remove(old.hole);
         }
         t.swingV += 1.2 * (weapon.damage / 40);
+      } else if (t.type === 'dummy') {
+        zoneLabel = hit.zone === 'head' ? '더미 머리 (HEAD)' : hit.zone === 'A' ? '더미 가슴 (치명)' : '더미 팔다리';
+        if (hit.zone === 'head') this.stats.heads += 1;
+        // 표면에 탄흔
+        if (hit.face && hit.object) {
+          const hole = new THREE.Mesh(this._holeGeo || (this._holeGeo = new THREE.CircleGeometry(0.009, 8)), this._holeMat || (this._holeMat = new THREE.MeshBasicMaterial({ color: 0x0a0a0a })));
+          const n = hit.face.normal.clone();
+          const local = hit.object.worldToLocal(hit.point.clone());
+          hole.position.copy(local).addScaledVector(n, 0.003);
+          hole.lookAt(local.clone().add(n));
+          hole.scale.setScalar(1.6);
+          hit.object.add(hole);
+          this.holes.push({ hole, board: hit.object, cqb: true });
+          if (this.holes.length > 400) { const old = this.holes.shift(); old.board.remove(old.hole); }
+        }
+        t.hits += 1;
+        t.swayV += 1.5 * (weapon.damage / 40);
+        if (t.down < 0.01 && t.downTimer <= 0 && (hit.zone === 'head' || (hit.zone === 'A' && t.hits >= 2) || t.hits >= 4)) {
+          t.downTimer = Infinity; // 버튼을 누를 때까지 쓰러진 채로
+          t.hits = 0;
+          zoneLabel += ' · 제압';
+        }
       } else if (t.type === 'steel') {
         zoneLabel = '강철 표적 (명중음)';
         t.swingV += (0.8 + weapon.damage / 40) * 1.5;
@@ -527,6 +564,7 @@ window.UrbanFPS = window.UrbanFPS || {};
 
     update(dt, elapsed) {
       if (!this.built || !this.root.visible) return;
+      if (this._updateCqbDoors) this._updateCqbDoors(dt);
       for (const t of this.targets) {
         if (t.type === 'flag') {
           t.phase += dt * 2.2;
@@ -550,6 +588,12 @@ window.UrbanFPS = window.UrbanFPS || {};
             t.phase += dt * 0.45;
             t.group.position.x = t.laneX + Math.sin(t.phase) * 6;
           }
+        } else if (t.type === 'dummy') {
+          // 맞으면 흔들리고, 제압되면 뒤로 넘어졌다가 3초 뒤 다시 일어섬
+          t.swayV += (-40 * t.sway - t.swayV * 6) * dt;
+          t.sway += t.swayV * dt;
+          if (t.downTimer > 0) { t.downTimer -= dt; t.down = Math.min(1, t.down + dt * 4); } else t.down = Math.max(0, t.down - dt * 1.6);
+          t.pivot.rotation.x = -t.down * 1.45 - t.sway * 0.08;
         } else if (t.type === 'popper') {
           if (t.downTimer > 0) {
             t.downTimer -= dt;

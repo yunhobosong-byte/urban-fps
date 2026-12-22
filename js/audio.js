@@ -82,6 +82,7 @@ window.UrbanFPS.AudioEngine = class AudioEngine {
       magnum: { cuts: ['B'], rate: 1.18, head: 0.6, gain: 0.95, crack: true, mech: true },
       smg: { cuts: ['A', 'C'], rate: 1.2, head: 0.26, gain: 0.66, auto: true },
       rifle: { cuts: ['A', 'C'], rate: 1.0, head: 0.36, gain: 0.82, auto: true },
+      rifleSupp: { cuts: ['A', 'C'], rate: 1.12, head: 0.22, gain: 0.5, auto: true },
       battle: { cuts: ['B', 'C'], rate: 0.94, head: 0.42, gain: 0.9, auto: true },
       dmr: { cuts: ['B', 'A'], rate: 0.95, head: 0.9, gain: 0.92 },
       sniper: { cuts: ['B'], rate: 0.86, head: 1.1, gain: 1.0 },
@@ -94,7 +95,7 @@ window.UrbanFPS.AudioEngine = class AudioEngine {
     const map = {
       p320: 'pistol', glock19: 'pistol', m1911: 'pistol', deagle: 'magnum',
       uzi: 'smg', ump45: 'smg', mpx: 'smg', mp5: 'smg', vector: 'smg',
-      m4a1: 'rifle', hk416: 'rifle', m16: 'rifle', ar15: 'dmr', m249: 'mg',
+      m4a1: 'rifle', hk416: 'rifle', urgi: 'rifleSupp', m16: 'rifle', ar15: 'dmr', m249: 'mg',
       akm: 'battle', sks: 'dmr', scar: 'battle', mk14: 'dmr', rpk: 'mg',
       psg1: 'dmr', svd: 'dmr', m24: 'sniper', cheytac: 'anti', m82: 'anti',
       benelli: 'shotgun', pkm: 'mg', m240: 'mg', m60: 'mg', mg3: 'mg', m134: 'minigun',
@@ -602,7 +603,7 @@ window.UrbanFPS.AudioEngine = class AudioEngine {
     if (weaponId !== 'vss' && this._playSampledShot(weaponId, distance, single)) return;
     const SOUND_ALIAS = {
       m82: 'cheytac', benelli: 'cheytac', deagle: 'psg1', mk14: 'scar',
-      m1911: 'p320', mp5: 'mpx', vector: 'ump45', hk416: 'm4a1',
+      m1911: 'p320', mp5: 'mpx', vector: 'ump45', hk416: 'm4a1', urgi: 'm4a1',
       rpk: 'akm', pkm: 'scar', m240: 'scar', m60: 'scar', mg3: 'scar', m134: 'm4a1',
       garand: 'scar', m1903: 'm24', kar98k: 'm24', m1carbine: 'm4a1', thompson: 'ump45', mp40: 'mpx',
       stg44: 'akm', bar: 'scar', mg42: 'scar', luger: 'p320'
@@ -1494,6 +1495,24 @@ window.UrbanFPS.AudioEngine = class AudioEngine {
   }
 
   // 사격장 강철 표적 피격음 (금속 '팅')
+  // 문 여닫는 소리 (경첩 끼익 + 닫힐 때 쿵)
+  playDoor(open) {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    this._playFilteredNoise(now, 'bandpass', open ? 900 : 500, 2.5, 0.05, 0.18);
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(open ? 420 : 360, now);
+    osc.frequency.linearRampToValueAtTime(open ? 610 : 300, now + 0.22);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.025, now + 0.05);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.26);
+    osc.connect(g); g.connect(this.masterGain);
+    osc.start(now); osc.stop(now + 0.28);
+    if (!open) this._playFilteredNoise(now + 0.24, 'lowpass', 220, 1, 0.22, 0.12);
+  }
+
   playSteelPing(distance = 0) {
     if (!this.ctx) return;
     const a = Math.max(0.15, 1 / (1 + distance * 0.012));

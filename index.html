@@ -8,6 +8,26 @@
 </head>
 <body>
   <div id="game-container"></div>
+  <!-- 컬러 열화상 팔레트 (개발자 모드): 밝기 → 남색 · 파랑 · 청록 · 초록 · 노랑 · 주황 · 빨강 · 흰색 -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <filter id="thermal-palette" color-interpolation-filters="sRGB">
+      <feColorMatrix type="matrix" values="0.3 0.59 0.11 0 0  0.3 0.59 0.11 0 0  0.3 0.59 0.11 0 0  0 0 0 1 0"/>
+      <feComponentTransfer>
+        <feFuncR type="table" tableValues="0.05 0.0 0.0 0.15 0.95 1.0 0.95 1.0"/>
+        <feFuncG type="table" tableValues="0.0 0.2 0.75 0.9 0.95 0.55 0.15 0.92"/>
+        <feFuncB type="table" tableValues="0.25 0.85 0.95 0.4 0.1 0.05 0.1 0.95"/>
+      </feComponentTransfer>
+    </filter>
+    <!-- 야간투시경: 밝기만 남기고 단색 녹색 인광으로 (어두운 곳을 끌어올림) -->
+    <filter id="nvg-green" color-interpolation-filters="sRGB">
+      <feColorMatrix type="matrix" values="0.3 0.59 0.11 0 0  0.3 0.59 0.11 0 0  0.3 0.59 0.11 0 0  0 0 0 1 0"/>
+      <feComponentTransfer>
+        <feFuncR type="table" tableValues="0.03 0.24 0.50 0.72 0.90"/>
+        <feFuncG type="table" tableValues="0.06 0.48 0.78 0.94 1.0"/>
+        <feFuncB type="table" tableValues="0.01 0.06 0.16 0.32 0.60"/>
+      </feComponentTransfer>
+    </filter>
+  </svg>
 
   <!-- Night Vision Goggles Overlay (N key) -->
   <div id="nvg-overlay" class="hidden">
@@ -591,6 +611,7 @@
             <button class="secondary-btn" id="btn-lobby-join">참가하기</button>
           </div>
         </div>
+        <div id="lobby-rooms" class="lobby-rooms hidden"></div>
         <p id="lobby-status" class="lobby-status"></p>
         <p class="hint-text">브라우저끼리 직접 연결(P2P)합니다. 처음 연결할 때만 공개 PeerJS 중계 서버를 사용합니다.</p>
       </div>
@@ -737,6 +758,7 @@
   <script src="js/allies.js"></script>
   <script src="js/supply.js"></script>
   <script src="js/range.js"></script>
+  <script src="js/cqb.js"></script>
   <script src="js/postfx.js"></script>
   <script src="js/thumbs.js"></script>
   <script src="js/campaign.js"></script>
@@ -751,8 +773,10 @@
   <script src="js/flame.js"></script>
   <script src="js/zsurv.js"></script>
   <script src="js/account.js"></script>
+  <script src="js/devmode.js"></script>
   <!-- 온라인 협동: WebRTC P2P 연결 라이브러리 -->
   <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script src="js/netconfig.js"></script>
   <script src="js/net.js"></script>
   <script src="js/menubg.js"></script>
   <script src="js/game.js"></script>

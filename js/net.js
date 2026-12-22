@@ -10,6 +10,12 @@ window.UrbanFPS = window.UrbanFPS || {};
   const V3 = THREE.Vector3;
   const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   const ID_PREFIX = 'urbanops-room-';
+  // 방 목록 (서버 없이): 방장은 'urbanops-pub-0..39' 중 빈 번호 하나를 더 잡아 두고,
+  // 누가 그 번호로 연결해 오면 방 정보(코드 · 방장 · 모드 · 인원)를 알려 줌.
+  // 개발자 모드 로비는 40개 번호에 모두 연결해 보고 답이 온 방들을 목록으로 보여 줌.
+  const PUB_PREFIX = 'urbanops-pub-';
+  const PUB_SLOTS = 40;
+  const MODE_KO = { ops: '시가전 작전', iraq: '이라크 전쟁', normandy: '노르망디', zombie: '좀비 생존', zapoc: '좀비 아포칼립스', alien: '외계인 침공', story: '스토리', range: '사격장' };
   // 연결 경로 찾기: 여러 STUN 서버로 공유기 바깥 주소를 확인 (하나가 막혀도 다른 것으로)
   // 기본 설정은 구글 STUN 하나뿐이라 서로 다른 인터넷(집 ↔ 친구 집, 와이파이 ↔ 휴대폰 데이터)끼리 연결이 자주 실패했다
   const PEER_OPTS = {
@@ -24,6 +30,32 @@ window.UrbanFPS = window.UrbanFPS || {};
       sdpSemantics: 'unified-plan'
     }
   };
+  // TURN 중계 서버 (와이파이만 되면 어디서든 연결): js/netconfig.js 의 TURN_URL 에서 임시 자격 증명을 받아 옴
+  //  · TURN_URL 이 비어 있으면 지금처럼 STUN 만 사용
+  const ICE_BASE = PEER_OPTS.config.iceServers.slice();
+  let iceExp = 0, icePending = null;
+  function refreshIce() {
+    const url = window.UrbanFPS.TURN_URL;
+    if (!url || Date.now() < iceExp) return Promise.resolve();
+    if (icePending) return icePending;
+    icePending = fetch(url, { cache: 'no-store' }).then((r) => r.json()).then((j) => {
+      let list = j && j.iceServers;
+      if (!Array.isArray(list)) list = list ? [list] : [];
+      // 53번 포트는 브라우저가 막아서 시간만 끎 → 뺌
+      list = list.map((sv) => ({ ...sv, urls: [].concat(sv.urls || []).filter((u) => !/:53(\?|$)/.test(u)) })).filter((sv) => sv.urls.length);
+      PEER_OPTS.config.iceServers = ICE_BASE.concat(list);
+      window.UrbanFPS.turnOn = list.some((sv) => sv.urls.some((u) => /^turns?:/.test(u)));
+      iceExp = Date.now() + 6 * 3600 * 1000;
+    }).catch(() => { iceExp = Date.now() + 60 * 1000; }).then(() => { icePending = null; });
+    return icePending;
+  }
+  const withIce = (fn) => {
+    if (!window.UrbanFPS.TURN_URL) { fn(); return; }
+    let ran = false; const go = () => { if (!ran) { ran = true; fn(); } };
+    refreshIce().then(go); setTimeout(go, 2500); // 중계 서버가 늦으면 기다리지 않고 진행
+  };
+  // 자주 보내는 상태 정보는 "늦으면 버리는" 빠른 통로로 (순서가 밀려 멈칫하는 현상 방지)
+  const FAST = new Set(['ps', 'es', 'clk']);
   const COLORS = ['#38bdf8', '#f472b6', '#a3e635', '#fbbf24', '#c084fc', '#fb923c', '#2dd4bf', '#f87171'];
   const v3a = (v) => [Math.round(v.x * 100) / 100, Math.round(v.y * 100) / 100, Math.round(v.z * 100) / 100];
   const a3v = (a) => new V3(a[0], a[1], a[2]);
@@ -45,6 +77,11 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.snapT = 0;
       this.lastShotSent = 0;
       this.chatLog = [];
+      this.fastConns = new Map(); // 방장: 참가자 id → 빠른 통로
+      this.hostFast = null;       // 참가자: 방장 빠른 통로
+      this._seq = 0;
+      this._lastQ = new Map();
+      refreshIce();
       this.dom = {};
       ['lobby-screen', 'lobby-step1', 'lobby-step2', 'lobby-name', 'lobby-code-input', 'lobby-status', 'lobby-code', 'lobby-players',
         'lobby-mode', 'lobby-diff', 'lobby-chat-log', 'lobby-chat-input', 'btn-lobby-start', 'lobby-wait', 'chat-box', 'chat-log', 'chat-input'
@@ -120,13 +157,17 @@ window.UrbanFPS = window.UrbanFPS || {};
     }
 
     _myName() {
-      const n = (this.dom['lobby-name'].value || '').trim().slice(0, 14) || `대원${Math.floor(Math.random() * 900 + 100)}`;
+      const acct = window.UrbanFPS.Account && !window.UrbanFPS.Account.guest && window.UrbanFPS.Account.user;
+      const n = (this.dom['lobby-name'].value || '').trim().slice(0, 14) || (acct ? String(acct).slice(0, 14) : '') || `대원${Math.floor(Math.random() * 900 + 100)}`;
       try { localStorage.setItem('urbanops-name', n); } catch (e) { /* 무시 */ }
       return n;
     }
 
     host(forcedCode = null) {
       if (!this._ensureLib()) return;
+      withIce(() => this._hostNow(forcedCode));
+    }
+    _hostNow(forcedCode = null) {
       this.leave(true);
       this.name = this._myName();
       const code = forcedCode || Array.from({ length: 6 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
@@ -143,6 +184,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         this.players.set(this.myId, { id: this.myId, name: this.name, color: COLORS[0], state: null });
         this._sys(`방이 만들어졌습니다. 친구에게 코드 ${code} 를 알려주세요.`);
         this._showLobby2();
+        this._publish();
       });
       peer.on('connection', (conn) => this._onHostConnection(conn));
       peer.on('error', (err) => {
@@ -160,6 +202,9 @@ window.UrbanFPS = window.UrbanFPS || {};
 
     join(codeRaw) {
       if (!this._ensureLib()) return;
+      withIce(() => this._joinNow(codeRaw));
+    }
+    _joinNow(codeRaw) {
       const code = String(codeRaw || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
       if (code.length !== 6) { this._status('방 코드 6자리를 입력하세요.', true); return; }
       this.leave(true);
@@ -181,8 +226,8 @@ window.UrbanFPS = window.UrbanFPS || {};
         this.hostConn = conn;
         conn.on('open', () => { clearTimeout(this._joinTimer); conn.send({ t: 'hello', name: this.name }); });
         conn.on('data', (m) => this._onMessage(m, conn));
-        conn.on('close', () => this._onHostLost());
-        conn.on('error', () => this._onHostLost());
+        conn.on('close', () => this._hostDropped(conn));
+        conn.on('error', () => this._hostDropped(conn));
       });
       peer.on('error', (err) => {
         if (err.type === 'peer-unavailable' && this._joinRetries > 0) {
@@ -195,9 +240,111 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.code = code;
     }
 
+    // ---- 혼자 하는 게임도 방으로 열어 둠 (아무도 안 들어오면 평소와 똑같이 혼자 플레이) ----
+    hostSolo(mode) {
+      if (this.inGame || (this.role && !this.solo) || typeof window.Peer === 'undefined') return;
+      if (mode === 'story') { if (this.solo) this.leave(true); return; } // 스토리는 혼자만
+      this.lobby = { mode, difficulty: this.game.difficulty || 'normal' };
+      if (this.solo && (this.role === 'host' || this.peer)) return; // 이미 열려 있음
+      this.solo = true;
+      this.host();
+      this.solo = true; // host() 안의 leave() 가 지운 표시를 다시 켬
+    }
+    // ---- 방 목록에 내 방 올리기 (방장) ----
+    _roomInfo() {
+      const live = this.inGame || this.solo;
+      const mode = live ? this.game.mode : this.lobby.mode;
+      return { t: 'roominfo', code: this.code, host: this.name, mode, modeName: MODE_KO[mode] || mode, diff: live ? this.game.difficulty : this.lobby.difficulty,
+        players: [...this.players.values()].map((p) => p.name), inGame: !!live, solo: !!this.solo && !this.inGame, map: this.mapTheme };
+    }
+    _publish() {
+      this._unpublish();
+      if (typeof window.Peer === 'undefined') return;
+      const order = Array.from({ length: PUB_SLOTS }, (_, i) => i).sort(() => Math.random() - 0.5);
+      const tryNext = () => {
+        if (this.role !== 'host' || !order.length) return;
+        const slot = order.shift();
+        const pp = new window.Peer(PUB_PREFIX + slot, PEER_OPTS);
+        this.pubPeer = pp;
+        pp.on('open', () => { this.pubSlot = slot; });
+        pp.on('connection', (c) => {
+          c.on('open', () => { try { c.send(this._roomInfo()); } catch (e) { /* 무시 */ } setTimeout(() => { try { c.close(); } catch (e) { /* 무시 */ } }, 3000); });
+        });
+        pp.on('error', (err) => {
+          if (err.type === 'unavailable-id') { try { pp.destroy(); } catch (e) { /* 무시 */ } if (this.pubPeer === pp) { this.pubPeer = null; tryNext(); } }
+        });
+        pp.on('disconnected', () => { if (this.pubPeer === pp && !pp.destroyed) pp.reconnect(); });
+      };
+      tryNext();
+    }
+    _unpublish() {
+      if (this.pubPeer) { try { this.pubPeer.destroy(); } catch (e) { /* 무시 */ } }
+      this.pubPeer = null; this.pubSlot = null;
+    }
+    // ---- 전 세계 방 목록 찾기 (개발자 모드) ----
+    scanRooms(done) {
+      if (typeof window.Peer === 'undefined') { done(null, '온라인 라이브러리(PeerJS)를 불러오지 못했습니다'); return; }
+      if (this._scanPeer) { try { this._scanPeer.destroy(); } catch (e) { /* 무시 */ } }
+      const rooms = new Map();
+      const sp = new window.Peer(`urbanops-scan-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`, PEER_OPTS);
+      this._scanPeer = sp;
+      let finished = false;
+      const finish = (err) => {
+        if (finished) return; finished = true;
+        try { sp.destroy(); } catch (e) { /* 무시 */ }
+        if (this._scanPeer === sp) this._scanPeer = null;
+        done([...rooms.values()].sort((a, b) => (a.inGame - b.inGame) || b.players.length - a.players.length), err);
+      };
+      sp.on('open', () => {
+        for (let i = 0; i < PUB_SLOTS; i++) {
+          const c = sp.connect(PUB_PREFIX + i, { reliable: true, serialization: 'json' });
+          c.on('data', (m) => { if (m && m.t === 'roominfo' && m.code) rooms.set(m.code, m); try { c.close(); } catch (e) { /* 무시 */ } });
+        }
+        setTimeout(() => finish(null), 7000);
+      });
+      sp.on('error', (err) => { if (err.type !== 'peer-unavailable') { if (!sp.open) finish('온라인 서버에 연결하지 못했습니다'); } });
+      setTimeout(() => finish(sp.open ? null : '온라인 서버에 연결하지 못했습니다'), 12000);
+    }
+    renderRoomList() {
+      const box = document.getElementById('lobby-rooms');
+      if (!box) return;
+      const dev = !!window.UrbanFPS.dev;
+      box.classList.toggle('hidden', !dev);
+      if (!dev) return;
+      box.innerHTML = '<div class="lr-head"><h3>🌍 지금 열린 방 (개발자 모드)</h3><button class="secondary-btn" id="btn-lobby-scan">🔄 새로고침</button></div><div class="lr-list"><p class="lr-empty">방을 찾는 중… (약 7초)</p></div>';
+      const list = box.querySelector('.lr-list');
+      box.querySelector('#btn-lobby-scan').onclick = () => this.renderRoomList();
+      this.scanRooms((rooms, err) => {
+        if (!document.body.contains(list)) return;
+        if (!rooms) { list.innerHTML = `<p class="lr-empty bad">${esc(err || '찾지 못했습니다')}</p>`; return; }
+        if (!rooms.length) { list.innerHTML = `<p class="lr-empty">지금 열린 방이 없습니다${err ? ' · ' + esc(err) : ''}</p>`; return; }
+        list.innerHTML = '';
+        for (const r of rooms) {
+          const row = document.createElement('div');
+          row.className = 'lr-row';
+          const mine = this.code === r.code && this.role;
+          row.innerHTML = `<div class="lr-main"><b>${esc(r.host || '방장')}</b> 님의 방 <code>${esc(r.code)}</code> <span class="lr-tag ${r.inGame ? 'on' : ''}">${r.solo ? '혼자 플레이 중' : r.inGame ? '게임 중' : '대기 중'}</span><br><small>${esc(r.modeName || r.mode || '')} · ${esc({ easy: '쉬움', normal: '보통', hard: '어려움', real: '현실' }[r.diff] || r.diff || '')} · ${r.players.length}/8명 — ${r.players.map(esc).join(', ')}</small></div>`;
+          const b = document.createElement('button');
+          b.className = 'primary-btn lr-join';
+          b.textContent = mine ? '내 방' : r.players.length >= 8 ? '가득 참' : '들어가기';
+          b.disabled = !!mine || r.players.length >= 8;
+          b.onclick = () => { this.game.audio.init(); document.getElementById('lobby-code-input').value = r.code; this.join(r.code); };
+          row.appendChild(b);
+          list.appendChild(row);
+        }
+      });
+    }
+
     leave(silent = false) {
+      this._unpublish();
+      this.solo = false;
+      this._resumeUntil = 0;
       if (this.role === 'client' && this.hostConn) { try { this.hostConn.send({ t: 'bye' }); } catch (e) { /* 무시 */ } }
+      if (this.role === 'host') for (const c of this.conns.values()) { try { if (c.open) c.send({ t: 'hostbye' }); } catch (e) { /* 무시 */ } } // 방장이 나감 → 참가자는 기다리지 않고 바로 메뉴로
       for (const c of this.conns.values()) { try { c.close(); } catch (e) { /* 무시 */ } }
+      for (const c of this.fastConns.values()) { try { c.close(); } catch (e) { /* 무시 */ } }
+      if (this.hostFast) { try { this.hostFast.close(); } catch (e) { /* 무시 */ } }
+      this.fastConns.clear(); this.hostFast = null; this._lastQ.clear();
       if (this.peer) { try { this.peer.destroy(); } catch (e) { /* 무시 */ } }
       this._clearAvatars();
       this.peer = null;
@@ -227,7 +374,63 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.dom['lobby-step2'].classList.add('hidden');
     }
 
+    // 참가자: 방장 연결이 끊김 → 게임 중이면 15초 동안 자동으로 다시 연결
+    _hostDropped(conn) {
+      if (conn !== this.hostConn || this.role !== 'client') return;
+      if (!this.inGame) { this._onHostLost(); return; }
+      this._tryResume();
+    }
+    _tryResume() {
+      if (this._resumeUntil) return;
+      this._resumeUntil = Date.now() + 15000;
+      this.hostConn = null;
+      this.game._addKillfeed('[온라인] 연결이 잠깐 끊겼습니다 — 다시 연결하는 중…', 'supply');
+      const attempt = () => {
+        if (this.role !== 'client' || !this._resumeUntil) { this._resumeUntil = 0; return; }
+        if (Date.now() > this._resumeUntil) { this._resumeUntil = 0; this._onHostLost(); return; }
+        const peer = this.peer;
+        if (!peer || peer.destroyed) { this._resumeUntil = 0; this._onHostLost(); return; }
+        if (peer.disconnected) { try { peer.reconnect(); } catch (e) { /* 무시 */ } setTimeout(attempt, 1500); return; }
+        const c = peer.connect(ID_PREFIX + this.code, { reliable: true, serialization: 'json' });
+        let done = false;
+        c.on('open', () => c.send({ t: 'hello', name: this.name, resume: this.myId }));
+        c.on('data', (m) => {
+          if (!done && m && m.t === 'welcome') {
+            done = true;
+            this.hostConn = c;
+            c.on('close', () => this._hostDropped(c));
+            c.on('error', () => this._hostDropped(c));
+            this._resumeUntil = 0;
+            this._openFast();
+            this.game._addKillfeed('[온라인] 다시 연결됐습니다', 'supply');
+          }
+          this._onMessage(m, c);
+        });
+        setTimeout(() => { if (!done) { try { c.close(); } catch (e) { /* 무시 */ } attempt(); } }, 3500);
+      };
+      attempt();
+    }
+    // 참가자: 방장에게 빠른 통로를 하나 더 엶 (순서 보장 없음 · 늦은 건 버림)
+    _openFast() {
+      if (this.role !== 'client' || !this.peer || this.peer.destroyed) return;
+      if (this.hostFast) { try { this.hostFast.close(); } catch (e) { /* 무시 */ } }
+      const f = this.peer.connect(ID_PREFIX + this.code, { reliable: false, serialization: 'json', metadata: { fast: 1, uid: this.myId } });
+      this.hostFast = f;
+      f.on('data', (m) => this._onMessage(m, f));
+      f.on('close', () => { if (this.hostFast === f) this.hostFast = null; });
+      f.on('error', () => { if (this.hostFast === f) this.hostFast = null; });
+    }
+
     _onHostConnection(conn) {
+      if (conn.metadata && conn.metadata.fast) {
+        // 참가자의 빠른 통로
+        conn._uid = conn.metadata.uid; conn._fast = true;
+        conn.on('open', () => { const old = this.fastConns.get(conn._uid); if (old && old !== conn) { try { old.close(); } catch (e) { /* 무시 */ } } this.fastConns.set(conn._uid, conn); });
+        conn.on('data', (m) => { if (this.conns.has(conn._uid)) this._onMessage(m, conn); });
+        const gone = () => { if (this.fastConns.get(conn._uid) === conn) this.fastConns.delete(conn._uid); };
+        conn.on('close', gone); conn.on('error', gone);
+        return;
+      }
       conn.on('data', (m) => this._onMessage(m, conn));
       conn.on('close', () => this._dropPeer(conn));
       conn.on('error', () => this._dropPeer(conn));
@@ -235,8 +438,15 @@ window.UrbanFPS = window.UrbanFPS || {};
 
     _dropPeer(conn) {
       const id = conn._uid;
-      if (!id || !this.conns.has(id)) return;
+      if (!id || this.conns.get(id) !== conn) return; // 이미 새 연결로 바뀜
+      // 게임 중에 갑자기 끊긴 거면 15초 동안 자리를 남겨 둠 (다시 연결되면 그대로 이어서)
+      if (this.inGame && !conn._bye && !conn._grace) {
+        conn._grace = true;
+        setTimeout(() => { if (this.conns.get(id) === conn) this._dropPeer(conn); }, 15000);
+        return;
+      }
       this.conns.delete(id);
+      const fc = this.fastConns.get(id); if (fc) { try { fc.close(); } catch (e) { /* 무시 */ } this.fastConns.delete(id); }
       const p = this.players.get(id);
       if (p) {
         this._removeAvatar(p);
@@ -252,10 +462,17 @@ window.UrbanFPS = window.UrbanFPS || {};
     // -----------------------------------------------------------------
     // 방장: 모두에게 (except 제외) / 참가자: 방장에게 (방장이 중계)
     broadcast(m, except = null) {
+      const fast = FAST.has(m.t);
+      if (fast && m.q == null) m.q = ++this._seq;
       if (this.isHost) {
-        for (const [id, c] of this.conns) if (id !== except && c.open) c.send(m);
-      } else if (this.hostConn && this.hostConn.open) {
-        this.hostConn.send(m);
+        for (const [id, c] of this.conns) {
+          if (id === except) continue;
+          const f = fast && this.fastConns.get(id);
+          if (f && f.open) f.send(m); else if (c.open) c.send(m);
+        }
+      } else {
+        const f = fast && this.hostFast;
+        if (f && f.open) f.send(m); else if (this.hostConn && this.hostConn.open) this.hostConn.send(m);
       }
     }
 
@@ -274,16 +491,28 @@ window.UrbanFPS = window.UrbanFPS || {};
     _onMessage(m, conn) {
       if (!m || typeof m !== 'object') return;
       const g = this.game;
+      if (FAST.has(m.t) && m.q != null) {
+        // 빠른 통로는 순서가 바뀔 수 있음 → 이미 더 새 것을 받았으면 버림
+        const key = ((conn && conn._uid) || m.id || m.from || 'H') + ':' + m.t;
+        const last = this._lastQ.get(key) || 0;
+        if (m.q <= last) return;
+        this._lastQ.set(key, m.q);
+      }
       // 방장: 참가자 메시지 중계
       if (this.isHost && conn) {
         if (m.t === 'hello') return this._hostHello(m, conn);
-        if (m.t === 'bye') { this._dropPeer(conn); return; }
+        if (m.t === 'bye') { conn._bye = true; this._dropPeer(conn); return; }
         m.from = conn._uid;
         if (m.to && m.to !== this.myId) { const c = this.conns.get(m.to); if (c && c.open) c.send(m); return; }
         if (!m.to && ['chat', 'ps', 'shot', 'revive', 'build', 'unbuild'].includes(m.t)) this.broadcast(m, conn._uid);
       }
       switch (m.t) {
         case 'welcome':
+          if (m.resume) {
+            // 끊겼다가 다시 연결됨: 게임은 그대로 이어서
+            for (const p of m.players) if (!this.players.has(p.id)) { this.players.set(p.id, { ...p, state: null }); if (this.inGame && p.id !== this.myId) this._ensureAvatar(this.players.get(p.id)); }
+            break;
+          }
           if (m.map && m.map !== this.mapTheme) { this._rejoinAfterReload(m.map); break; } // 방장과 맵이 다름
           this._joinRetries = 0;
           this.role = 'client';
@@ -294,6 +523,10 @@ window.UrbanFPS = window.UrbanFPS || {};
           g.builder.sidPrefix = this.myId;
           this._sys(`방 ${this.code} 에 참가했습니다.`);
           this._showLobby2();
+          this._openFast();
+          break;
+        case 'hostbye':
+          if (!this.isHost) { this._resumeUntil = 0; const hc = this.hostConn; this.hostConn = null; this._onHostLost(); if (hc) { try { hc.close(); } catch (e) { /* 무시 */ } } }
           break;
         case 'pjoin':
           if (!this.players.has(m.p.id)) this.players.set(m.p.id, { ...m.p, state: null });
@@ -410,6 +643,18 @@ window.UrbanFPS = window.UrbanFPS || {};
     }
 
     _hostHello(m, conn) {
+      if (m.resume && this.players.has(m.resume) && m.resume !== this.myId) {
+        // 잠깐 끊겼던 참가자가 다시 연결: 같은 자리 · 같은 색으로 이어서
+        const id = m.resume, old = this.conns.get(id);
+        conn._uid = id;
+        this.conns.set(id, conn);
+        if (old && old !== conn) { try { old.close(); } catch (e) { /* 무시 */ } }
+        for (const k of [...this._lastQ.keys()]) if (k.startsWith(id + ':')) this._lastQ.delete(k);
+        conn.send({ t: 'welcome', id, resume: true, players: [...this.players.values()].map((q) => ({ id: q.id, name: q.name, color: q.color })), lobby: this.lobby, map: this.mapTheme });
+        if (this.inGame) conn.send(this._clockMsg());
+        this._sys(`${this.players.get(id).name} 님이 다시 연결됐습니다.`);
+        return;
+      }
       const n = this.players.size;
       if (n >= 8) { conn.send({ t: 'full' }); setTimeout(() => conn.close(), 200); return; }
       const id = `P${Math.random().toString(36).slice(2, 7)}`;
@@ -421,6 +666,16 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.broadcast({ t: 'pjoin', p }, id);
       this._sys(`${p.name} 님이 들어왔습니다.`);
       this._renderPlayers();
+      if (this.solo && !this.inGame && this.game.state !== 'menu') {
+        // 혼자 하던 게임에 누가 들어옴 → 지금 게임 그대로 온라인 방이 됨
+        this.inGame = true;
+        this.game.enemyManager.puppet = false;
+        this.game.builder.sidPrefix = this.myId;
+        this.lobby = { mode: this.game.mode, difficulty: this.game.difficulty };
+        this.dom['chat-box'].classList.remove('hidden');
+        this.game._addKillfeed(`[온라인] ${p.name} 님이 내 게임에 들어왔습니다 (Enter 채팅)`, 'supply');
+        if (this.game._renderSquadUI) this.game._renderSquadUI();
+      }
       if (this.inGame) {
         // 게임 중 입장: 같은 모드로 바로 합류
         conn.send({ t: 'start', mode: this.game.mode, difficulty: this.game.difficulty, map: window.UrbanFPS.MAP_THEME || 'city' });
@@ -439,6 +694,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         this.dom['lobby-step1'].classList.remove('hidden');
         this.dom['lobby-step2'].classList.add('hidden');
       }
+      this.renderRoomList();
     }
 
     closeLobby() {
@@ -465,7 +721,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       const el = this.dom['lobby-players'];
       if (!el) return;
       el.innerHTML = [...this.players.values()].map((p) => `<div class="lp-row"><i style="background:${p.color}"></i><span>${esc(p.name)}</span>${p.id === 'H' ? '<em>방장</em>' : ''}${p.id === this.myId ? '<em class="me">나</em>' : ''}</div>`).join('');
-      if (this.game.state === 'playing' && this.online) this.game._renderSquadUI();
+      if (this.game.state === 'playing' && this.online && this.inGame) this.game._renderSquadUI();
     }
 
     _renderLobby() {

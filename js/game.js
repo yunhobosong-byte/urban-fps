@@ -3827,7 +3827,7 @@ window.UrbanFPS = window.UrbanFPS || {};
           this.dom.interactText.textContent = '더미 일으키기';
           if (this.justPressedInteract) {
             const n = this.range.resetCqbDummies(cqbBtn, this.playerPos);
-            this._showBanner(`더미 ${n}개 · 새 위치에서 다시 세움`, 1.4);
+            this._showBanner(`더미 ${n}개 새 위치에서 다시 세움 · 문 모두 닫힘`, 1.6);
           }
         } else if (cqbDoor) {
           this.dom.interactPrompt.classList.remove('hidden');

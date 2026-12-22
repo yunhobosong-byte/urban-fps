@@ -401,7 +401,7 @@ window.UrbanFPS = window.UrbanFPS || {};
     },
 
     // 버튼: 더미를 모두 다시 세움 — 매번 다른 방 · 다른 자리에서 (가장 가까운 문을 바라봄)
-    resetCqbDummies(b, playerPos) {
+    resetCqbDummies(b, playerPos, quiet) {
       let n = 0;
       const S = this._cqbSpots;
       const taken = S ? S.props.map((q) => ({ x: q.x, z: q.z, r: q.r })) : [];
@@ -423,6 +423,7 @@ window.UrbanFPS = window.UrbanFPS || {};
           if (S.doors.some((d) => Math.hypot(d.x - x, d.z - z) < 1.7)) continue;
           if (taken.some((q) => Math.hypot(q.x - x, q.z - z) < q.r + 0.8)) continue;
           if (playerPos && Math.hypot(playerPos.x - x, playerPos.z - z) < 4) continue;
+          if (k < 30 && Math.hypot(t.x - x, t.z - z) < 4) continue; // 원래 자리와 확실히 다른 곳으로
           taken.push({ x, z, r: 0.45 });
           let best = null, bd = Infinity;
           for (const d of S.doors) { const dd = Math.hypot(d.x - x, d.z - z); if (dd < bd) { bd = dd; best = d; } }
@@ -432,8 +433,17 @@ window.UrbanFPS = window.UrbanFPS || {};
           break;
         }
       }
+      // 문도 모두 닫음
+      let closed = 0;
+      for (const d of this.cqbDoors || []) {
+        if (d.target !== 0) closed++;
+        d.target = 0;
+        d.collider.off = false;
+        if (d.openCol) d.openCol.off = true;
+      }
+      if (closed && !quiet && this.audio.playDoor) this.audio.playDoor(false);
       if (b) b.press = 1;
-      if (this.audio.playSteelPing) this.audio.playSteelPing(0);
+      if (!quiet && this.audio.playSteelPing) this.audio.playSteelPing(0);
       return n;
     },
 
@@ -1029,6 +1039,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       this._mapData = null;
       // 더미를 다시 세울 때 무작위 자리 고르기용
       this._cqbSpots = { cells: [...cellsOf.values()].flat(), doors: doorList, props: placed.filter((q) => !q.dummy) };
+      this.resetCqbDummies(null, null, true); // 맵을 불러올 때마다 더미 자리도 무작위
     }
   });
 })();

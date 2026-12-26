@@ -16,7 +16,12 @@ window.UrbanFPS = window.UrbanFPS || {};
     // 좀비 아포칼립스 전용: 맨주먹 (다른 모드의 5번 순환에는 나오지 않음)
     { id: 'fists', name: '주먹', short: 'FISTS', dmg: 20, head: 1.5, range: 1.55, time: 0.46, hitAt: 0.3, arc: 0.6, style: 'punch', desc: '맨주먹 — 칼·도끼를 찾아보세요' },
     // 좀비 아포칼립스 제작 무기: 나무창 (길게 찌르기)
-    { id: 'spear', name: '나무창', short: 'SPEAR', dmg: 62, head: 2.2, range: 2.9, time: 0.72, hitAt: 0.42, arc: 0.42, style: 'thrust', desc: '멀리서 찌르기' }
+    { id: 'spear', name: '나무창', short: 'SPEAR', dmg: 62, head: 2.2, range: 2.9, time: 0.72, hitAt: 0.42, arc: 0.42, style: 'thrust', desc: '멀리서 찌르기' },
+    // 판타지 (잿빛 숲) 전용
+    { id: 'sword', name: '장검', short: 'SWORD', dmg: 90, head: 1.8, range: 2.5, time: 0.6, hitAt: 0.5, arc: 0.85, style: 'slash', desc: '균형 잡힌 베기' },
+    { id: 'dagger', name: '단검', short: 'DAGGER', dmg: 60, head: 2.4, range: 1.9, time: 0.42, hitAt: 0.38, arc: 0.6, style: 'stab', desc: '빠른 찌르기 · 머리에 치명적' },
+    { id: 'battleaxe', name: '전투 도끼', short: 'B.AXE', dmg: 150, head: 1.7, range: 2.5, time: 0.95, hitAt: 0.6, arc: 0.7, style: 'chop', desc: '느리지만 묵직한 일격' },
+    { id: 'warhammer', name: '전투 망치', short: 'HAMMER', dmg: 175, head: 1.6, range: 2.4, time: 1.1, hitAt: 0.62, arc: 0.75, style: 'chop', desc: '가장 강하지만 가장 느림' }
   ];
   window.UrbanFPS.MELEE_WEAPONS = MELEE;
 
@@ -196,7 +201,11 @@ window.UrbanFPS = window.UrbanFPS || {};
     axe: [0.26, -0.33, -0.44, -0.35, 0.3, 0.35],
     bat: [0.27, -0.32, -0.42, -0.2, 0.35, 0.45],
     fists: [0, -0.02, 0, 0, 0, 0],
-    spear: [0.17, -0.27, -0.12, -1.5, 0.06, 0.02]
+    spear: [0.17, -0.27, -0.12, -1.5, 0.06, 0.02],
+    sword: [0.25, -0.3, -0.42, -0.4, 0.25, 0.35],
+    dagger: [0.2, -0.25, -0.38, -1.25, 0.2, 0.15],
+    battleaxe: [0.26, -0.34, -0.44, -0.3, 0.3, 0.35],
+    warhammer: [0.26, -0.35, -0.44, -0.3, 0.3, 0.35]
   };
   const ANIM = {
     // 나무창: 뒤로 당겼다가 멀리 찌르기
@@ -351,6 +360,49 @@ window.UrbanFPS = window.UrbanFPS || {};
         const tip = new THREE.Shape();
         tip.moveTo(-0.022, 0); tip.lineTo(0.022, 0); tip.lineTo(0.006, 0.17); tip.lineTo(0, 0.2); tip.lineTo(-0.006, 0.17); tip.closePath();
         add(new THREE.ExtrudeGeometry(tip, { depth: 0.004, bevelEnabled: true, bevelThickness: 0.0015, bevelSize: 0.001, bevelSegments: 1 }), S(0x8d8f8c, 0.5, 0.75), 0, 0.84, -0.002);
+      } else if (id === 'sword') {
+        // 장검: 가죽 감은 손잡이 · 둥근 폼멜 · 십자 날밑 · 가운데 홈이 있는 긴 날
+        const leather = S(0x4a3020, 0.8, 0.05), gold = S(0xb8923a, 0.35, 0.85);
+        add(new THREE.CylinderGeometry(0.017, 0.017, 0.16, 10), leather, 0, -0.06, 0);
+        add(new THREE.SphereGeometry(0.026, 12, 10), gold, 0, -0.155, 0);
+        add(soft(0.2, 0.022, 0.03), gold, 0, 0.03, 0);
+        const s = new THREE.Shape();
+        s.moveTo(-0.022, 0); s.lineTo(0.022, 0); s.lineTo(0.019, 0.62); s.lineTo(0, 0.7); s.lineTo(-0.019, 0.62); s.closePath();
+        add(new THREE.ExtrudeGeometry(s, { depth: 0.004, bevelEnabled: true, bevelThickness: 0.0025, bevelSize: 0.002, bevelSegments: 1 }), S(0xc9cdd3, 0.28, 0.5), 0, 0.04, -0.002);
+        add(soft(0.006, 0.5, 0.0095), S(0x8a9098, 0.3, 0.6), 0, 0.33, 0);
+      } else if (id === 'dagger') {
+        const leather = S(0x3a2618, 0.8, 0.05), brass = S(0xa8823a, 0.35, 0.85);
+        add(new THREE.CylinderGeometry(0.015, 0.016, 0.11, 10), leather, 0, -0.04, 0);
+        add(new THREE.SphereGeometry(0.02, 10, 8), brass, 0, -0.1, 0);
+        add(soft(0.1, 0.016, 0.024), brass, 0, 0.022, 0);
+        const s = new THREE.Shape();
+        s.moveTo(-0.016, 0); s.lineTo(0.016, 0); s.lineTo(0.004, 0.2); s.lineTo(0, 0.215); s.lineTo(-0.004, 0.2); s.closePath();
+        add(new THREE.ExtrudeGeometry(s, { depth: 0.004, bevelEnabled: true, bevelThickness: 0.002, bevelSize: 0.0015, bevelSegments: 1 }), steel, 0, 0.03, -0.002);
+      } else if (id === 'battleaxe') {
+        // 양날 전투 도끼
+        add(new THREE.CylinderGeometry(0.017, 0.02, 0.74, 10), wood, 0, 0.13, 0);
+        for (const y of [-0.17, -0.12, -0.07]) add(new THREE.CylinderGeometry(0.021, 0.021, 0.03, 10), S(0x3a2618, 0.8, 0.05), 0, y, 0);
+        const head = new THREE.Group();
+        head.position.set(0, 0.44, 0);
+        head.rotation.y = Math.PI / 2;
+        g.add(head);
+        const blade = new THREE.Shape();
+        blade.moveTo(0, -0.03); blade.lineTo(0.06, -0.05); blade.quadraticCurveTo(0.13, -0.09, 0.12, 0); blade.quadraticCurveTo(0.13, 0.09, 0.06, 0.05); blade.lineTo(0, 0.03); blade.closePath();
+        for (const sx of [1, -1]) {
+          const m = new THREE.Mesh(new THREE.ExtrudeGeometry(blade, { depth: 0.01, bevelEnabled: true, bevelThickness: 0.004, bevelSize: 0.003, bevelSegments: 1 }), steel);
+          m.position.set(0.012 * sx, 0, -0.005); m.scale.x = sx;
+          head.add(m);
+        }
+        head.add(new THREE.Mesh(soft(0.05, 0.075, 0.045), dark));
+      } else if (id === 'warhammer') {
+        // 전투 망치: 네모난 쇠머리 + 뒤쪽 갈고리
+        add(new THREE.CylinderGeometry(0.018, 0.021, 0.72, 10), wood, 0, 0.12, 0);
+        for (const y of [-0.17, -0.12, -0.07, 0.3]) add(new THREE.CylinderGeometry(0.022, 0.022, 0.03, 10), S(0x3a2618, 0.8, 0.05), 0, y, 0);
+        const iron = S(0x6a6e72, 0.4, 0.85);
+        add(soft(0.08, 0.08, 0.16), iron, 0, 0.47, -0.02);
+        add(soft(0.1, 0.1, 0.03), iron, 0, 0.47, -0.11);
+        add(new THREE.ConeGeometry(0.02, 0.1, 6), iron, 0, 0.47, 0.1, Math.PI / 2, 0, 0);
+        add(new THREE.ConeGeometry(0.018, 0.08, 6), iron, 0, 0.55, -0.02);
       } else {
         // 야구 방망이 (나무, 테이프 손잡이)
         const prof = [[0, 0], [0.019, 0], [0.019, 0.02], [0.016, 0.03], [0.014, 0.2], [0.022, 0.34], [0.032, 0.5], [0.034, 0.6], [0.03, 0.625], [0, 0.63]];
@@ -389,7 +441,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         g.add(h);
         return h;
       };
-      const grips = { knife: [-0.05], machete: [-0.05], axe: [-0.16, 0.02], bat: [-0.14, 0.02], spear: [-0.12] }[id];
+      const grips = { knife: [-0.05], machete: [-0.05], axe: [-0.16, 0.02], bat: [-0.14, 0.02], spear: [-0.12], sword: [-0.04], dagger: [-0.04], battleaxe: [-0.16, 0.02], warhammer: [-0.16, 0.02] }[id];
       hand(grips[0], 1);
       if (grips[1] !== undefined) {
         const lh = hand(grips[1], -1);

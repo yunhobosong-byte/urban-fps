@@ -144,6 +144,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         alien: { contrast: 0.26, sat: 1.0, sh: [0.03, 0.0, 0.06], hi: [0.0, 0.03, 0.02], vig: 0.38, bloom: 0.85 },
         range: { contrast: 0.18, sat: 1.0, sh: [0.0, 0.008, 0.02], hi: [0.03, 0.02, 0.0], vig: 0.22, bloom: 0.45 },
         // 좀비 아포칼립스: 깨끗하고 선명한 화면 (필름 그레인 · 색수차 없음 → 픽셀처럼 지글거리지 않게)
+        outpost: { contrast: 0.26, sat: 0.6, sh: [0.02, 0.012, 0.0], hi: [0.035, 0.02, -0.015], vig: 0.42, bloom: 0.5 },
         zapoc: { contrast: 0.2, sat: 0.86, sh: [0.0, 0.01, 0.025], hi: [0.025, 0.015, -0.01], vig: 0.3, bloom: 0.42, grain: 0, ab: 0 }
       }[look] || null;
       if (!L) return;

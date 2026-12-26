@@ -95,6 +95,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.structures = [];
       this.materials = unlimited ? 9999 : 150;
       this.unlimited = unlimited;
+      this.noRegen = false;
       this.regenT = 0;
       for (const d of this.debris) this.scene.remove(d.mesh);
       this.debris = [];
@@ -698,7 +699,7 @@ window.UrbanFPS = window.UrbanFPS || {};
           this.debris.splice(i, 1);
         }
       }
-      if (!this.unlimited) {
+      if (!this.unlimited && !this.noRegen) {
         this.regenT = (this.regenT || 0) + dt;
         if (this.regenT >= 1) {
           this.regenT -= 1;

@@ -15,14 +15,17 @@ window.UrbanFPS = window.UrbanFPS || {};
   // ---------- Uniform spatial hash for colliders / walkables / ray boxes ----------
   // 노르망디는 남북으로 긴 맵(x ±328, z -1520 ~ 216)이라 격자 범위를 따로 잡음
   // 교외(좀비 아포칼립스)는 1080m 정사각형(±540) 이라 격자를 넓게 잡음
-  let BIG_NM = false, BIG_SB = false;
-  try { BIG_NM = localStorage.getItem('urbanops-map') === 'normandy'; BIG_SB = localStorage.getItem('urbanops-map') === 'suburb'; } catch (e) { /* 저장소 사용 불가 */ }
+  // 숲(잿빛 전초기지)은 600m 정사각형(±300)
+  // 백룸은 2200m 정사각형(±1100)
+  let BIG_NM = false, BIG_SB = false, BIG_FR = false, BIG_BR = false;
+  try { const mv = localStorage.getItem('urbanops-map'); BIG_NM = mv === 'normandy'; BIG_SB = mv === 'suburb'; BIG_FR = mv === 'forest'; BIG_BR = mv === 'backrooms'; } catch (e) { /* 저장소 사용 불가 */ }
   const SB_HALF = 540;
-  const GRID_OX = BIG_NM ? -344 : BIG_SB ? -568 : -264;
-  const GRID_OZ = BIG_NM ? -1536 : BIG_SB ? -568 : -264;
+  const FR_HALF = 420;
+  const GRID_OX = BIG_BR ? -1128 : BIG_NM ? -344 : BIG_SB ? -568 : BIG_FR ? -448 : -264;
+  const GRID_OZ = BIG_BR ? -1128 : BIG_NM ? -1536 : BIG_SB ? -568 : BIG_FR ? -448 : -264;
   const GRID_CELL = 8;
-  const GRID_NX = BIG_NM ? 86 : BIG_SB ? 142 : 66;
-  const GRID_NZ = BIG_NM ? 222 : BIG_SB ? 142 : 66;
+  const GRID_NX = BIG_BR ? 282 : BIG_NM ? 86 : BIG_SB ? 142 : BIG_FR ? 112 : 66;
+  const GRID_NZ = BIG_BR ? 282 : BIG_NM ? 222 : BIG_SB ? 142 : BIG_FR ? 112 : 66;
   const EMPTY = [];
 
   function gIdxX(v) {
@@ -111,8 +114,21 @@ window.UrbanFPS = window.UrbanFPS || {};
     if (v === 'iraq' || v === 'afghan') MAP_THEME = 'iraq';
     else if (v === 'normandy') MAP_THEME = 'normandy';
     else if (v === 'suburb') MAP_THEME = 'suburb';
+    else if (v === 'forest') MAP_THEME = 'forest';
+    else if (v === 'backrooms') MAP_THEME = 'backrooms';
   } catch (e) { /* 저장소 사용 불가 */ }
   window.UrbanFPS.MAP_THEME = MAP_THEME;
+  // 잿빛 전초기지 원정: 원정마다 다른 시드로 다른 폐허 도시를 만듦 (기지는 기본 도시)
+  let MAP_SEED = 20261129;
+  window.UrbanFPS.MAP_SEEDED = false;
+  try {
+    if (MAP_THEME === 'forest' && localStorage.getItem('urbanops-mode') === 'outpost') {
+      const o = JSON.parse(localStorage.getItem('urbanops-outpost') || 'null');
+      if (o && o.phase === 'run' && o.run && o.run.seed) { MAP_SEED = o.run.seed >>> 0; window.UrbanFPS.MAP_SEEDED = true; }
+    }
+  } catch (e) { /* 저장소 사용 불가 */ }
+  // 백룸: 불러올 때마다 다른 미로
+  if (MAP_THEME === 'backrooms') { MAP_SEED = (Date.now() * 2654435761) >>> 0; window.UrbanFPS.MAP_SEEDED = false; }
   // 노르망디: 해변 물가(상륙정 앞)에서 시작
   // 노르망디 해변은 다른 맵보다 길어서(방파제 z60 ~ 물가 z164) 맵 경계를 남쪽으로 넓힘
   const NM_HALF = 328;             // 노르망디 좌우 경계 (폭 656m)
@@ -162,8 +178,10 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.bounds = MAP_THEME === 'normandy'
         ? { minX: -NM_HALF, maxX: NM_HALF, minZ: NM_NORTH, maxZ: NM_SEA }
         : MAP_THEME === 'suburb' ? { minX: -SB_HALF, maxX: SB_HALF, minZ: -SB_HALF, maxZ: SB_HALF }
+        : MAP_THEME === 'forest' ? { minX: -FR_HALF, maxX: FR_HALF, minZ: -FR_HALF, maxZ: FR_HALF }
+        : MAP_THEME === 'backrooms' ? { minX: -1100, maxX: 1100, minZ: -1100, maxZ: 1100 }
         : { minX: -MAP_HALF, maxX: MAP_HALF, minZ: -MAP_HALF, maxZ: MAP_HALF };
-      this.mapHalfSize = MAP_THEME === 'normandy' ? -NM_NORTH : MAP_THEME === 'suburb' ? SB_HALF : MAP_HALF;
+      this.mapHalfSize = MAP_THEME === 'normandy' ? -NM_NORTH : MAP_THEME === 'suburb' ? SB_HALF : MAP_THEME === 'forest' ? FR_HALF : MAP_THEME === 'backrooms' ? 1100 : MAP_HALF;
       this.nmS = NM_HALF;
       this.nmN = NM_NORTH;
 
@@ -196,12 +214,12 @@ window.UrbanFPS = window.UrbanFPS || {};
         manhole: new THREE.CylinderGeometry(0.48, 0.48, 0.03, 12)
       };
 
-      this.rng = mulberry32(20261129);
+      this.rng = mulberry32(MAP_SEED);
       this.textures = this._createProceduralTextures();
       this.mats = this._createMaterials();
 
       this.theme = MAP_THEME;
-      this.palette = this.theme === 'iraq' ? PALETTE_IRAQ : this.theme === 'normandy' ? PALETTE_NORMANDY : this.theme === 'suburb' ? window.UrbanFPS.PALETTE_SUBURB : PALETTE;
+      this.palette = this.theme === 'iraq' ? PALETTE_IRAQ : this.theme === 'normandy' ? PALETTE_NORMANDY : this.theme === 'suburb' ? window.UrbanFPS.PALETTE_SUBURB : this.theme === 'forest' ? window.UrbanFPS.PALETTE_FOREST : this.theme === 'backrooms' ? window.UrbanFPS.PALETTE_BACKROOMS : PALETTE;
 
       this._buildSkyAndLighting();
       this._terrainFn = null; // 노르망디만 지형 높이 사용
@@ -211,6 +229,10 @@ window.UrbanFPS = window.UrbanFPS || {};
         this._buildNormandyMap();
       } else if (this.theme === 'suburb') {
         this._buildSuburbMap();
+      } else if (this.theme === 'forest') {
+        this._buildForestMap();
+      } else if (this.theme === 'backrooms') {
+        this._buildBackroomsMap();
       } else {
         this._defineDropZones();
         this._buildGroundAndDetails();
@@ -244,7 +266,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         isGrass = (x, z) => {
           for (const r of this.grassRects) {
             if (x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1) {
-              if (this.theme === 'suburb') {
+              if (this.theme === 'suburb' || this.theme === 'forest') {
                 // 교외: 진입로 · 보도 · 집 바닥 위는 제외 (산에서는 지형 높이 기준)
                 const ty = this.terrainY(x, z);
                 const gy = this.getGroundHeightAt(x, z, ty + 2);
@@ -465,7 +487,7 @@ window.UrbanFPS = window.UrbanFPS || {};
     // =====================================================================
     _batch(geometry, matrix, material, castShadow = true) {
       const e = matrix.elements;
-      const CH = this.theme === 'suburb' ? 180 : 110; // 넓은 교외 맵은 덩어리를 크게 (그리기 호출 수 줄임)
+      const CH = this.theme === 'suburb' || this.theme === 'forest' ? 180 : 110; // 넓은 교외 맵은 덩어리를 크게 (그리기 호출 수 줄임)
       const chunkX = Math.floor((e[12] + 264) / CH);
       const chunkZ = Math.floor((e[14] + 264) / CH);
       const key = `${material.uuid}|${castShadow ? 1 : 0}|${chunkX},${chunkZ}`;
@@ -877,8 +899,16 @@ window.UrbanFPS = window.UrbanFPS || {};
     }
 
     // z 범위 [z0, z1] 에서의 최저 · 최고 지형 높이 (높이는 z 에만 의존, z 가 클수록 낮음)
-    _liftRange(z0, z1) {
-      return { lo: this._terrainFn(0, z1), hi: this._terrainFn(0, z0) };
+    _liftRange(z0, z1, x0, x1) {
+      if (this.theme !== 'forest' || x0 === undefined) return { lo: this._terrainFn(0, z1), hi: this._terrainFn(0, z0) };
+      // 숲: 지형이 x · z 모두에 따라 바뀜 → 상자 바닥 영역을 격자로 훑어 최저 · 최고 높이
+      const nx = Math.min(6, 1 + Math.ceil((x1 - x0) / 6)), nz = Math.min(6, 1 + Math.ceil((z1 - z0) / 6));
+      let lo = Infinity, hi = -Infinity;
+      for (let i = 0; i <= nx; i++) for (let j = 0; j <= nz; j++) {
+        const h = this._terrainFn(x0 + (x1 - x0) * i / nx, z0 + (z1 - z0) * j / nz);
+        if (h < lo) lo = h; if (h > hi) hi = h;
+      }
+      return { lo, hi };
     }
 
     // 배치 행렬을 지형만큼 올림. 축 정렬 상자가 경사를 가로지르면 아래로 늘려 공중에 뜨지 않게 함
@@ -887,8 +917,8 @@ window.UrbanFPS = window.UrbanFPS || {};
       const x = e[12];
       const z = e[14];
       if (isBox && Math.abs(e[1]) < 1e-6 && Math.abs(e[2]) < 1e-6 && Math.abs(e[4]) < 1e-6 && Math.abs(e[6]) < 1e-6 && Math.abs(e[8]) < 1e-6 && Math.abs(e[9]) < 1e-6) {
-        const hz = Math.abs(e[10]) / 2;
-        const r = this._liftRange(z - hz, z + hz);
+        const hz = Math.abs(e[10]) / 2, hx = Math.abs(e[0]) / 2;
+        const r = this._liftRange(z - hz, z + hz, x - hx, x + hx);
         if (r.hi - r.lo > 0.05) {
           // 윗면은 높은 쪽(hi)에 맞추고 아랫면은 낮은 쪽(lo)까지 내림
           const sy = Math.abs(e[5]);
@@ -992,7 +1022,7 @@ window.UrbanFPS = window.UrbanFPS || {};
     // Ray boxes (custom fast raycasting through spatial grid)
     // =====================================================================
     _addRayAABB(minX, maxX, minY, maxY, minZ, maxZ) {
-      if (this._liftOn && !this._noLift) { const r = this._liftRange(minZ, maxZ); minY += r.lo; maxY += r.hi; }
+      if (this._liftOn && !this._noLift) { const r = this._liftRange(minZ, maxZ, minX, maxX); minY += r.lo; maxY += r.hi; }
       const e = { minX, maxX, minY, maxY, minZ, maxZ, inv: null, _rs: 0 };
       this.rayGrid.insert(e);
       return e;
@@ -1322,6 +1352,15 @@ window.UrbanFPS = window.UrbanFPS || {};
         this.fogScale = 1.15;
         this.modeTint = new THREE.Color(0x5b3a7a);
         this.modeTintAmt = 0.5;
+      } else if (mode === 'outpost') {
+        // 잿빛 전초기지: 재가 날리는 회갈색 하늘 · 옅은 안개 (멀리 산이 보이게)
+        this.fogScale = 0.85;
+        this.modeTint = new THREE.Color(0x6b6258);
+        this.modeTintAmt = 0.42;
+      } else if (mode === 'backrooms') {
+        this.fogScale = 1;
+        this.modeTint = null;
+        this.modeTintAmt = 0;
       } else if (mode === 'range') {
         this.fogScale = 0.28;
         this.modeTint = new THREE.Color(0x8fb4d9);
@@ -1459,7 +1498,7 @@ window.UrbanFPS = window.UrbanFPS || {};
     // Primitive placement helpers
     // =====================================================================
     _addCollider(minX, maxX, minY, maxY, minZ, maxZ, tag = 'wall') {
-      if (this._liftOn && !this._noLift) { const r = this._liftRange(minZ, maxZ); minY += r.lo; maxY += r.hi; }
+      if (this._liftOn && !this._noLift) { const r = this._liftRange(minZ, maxZ, minX, maxX); minY += r.lo; maxY += r.hi; }
       const c = { minX, maxX, minY, maxY, minZ, maxZ, tag };
       this.colliders.push(c);
       // Height-banded grids (6m bands) so tall towers don't slow down street-level checks
@@ -6039,7 +6078,7 @@ window.UrbanFPS = window.UrbanFPS || {};
 
     _buildNavGrid() {
       const cell = 1.5;
-      const B = this.bounds;
+      const B = this.navBounds || this.bounds; // 백룸: 거대한 맵이라 기본 길찾기 격자는 작게 (전용 길찾기 사용)
       const ox = B.minX;
       const oz = B.minZ;
       const N = Math.ceil((B.maxX - B.minX) / cell); // 가로 칸 수 (행 길이)
@@ -6065,7 +6104,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         dist: new Uint16Array(N * H).fill(65535),
         queue: new Int32Array(N * H),
         // 넓은 교외 맵: 플레이어에서 너무 먼 칸까지는 퍼지지 않게 (멀리 있는 좀비는 직접 걸어옴)
-        maxD: this.theme === 'suburb' ? 120 : 65534,
+        maxD: this.theme === 'suburb' || this.theme === 'forest' ? 120 : 65534,
         ready: false
       };
     }

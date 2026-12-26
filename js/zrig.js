@@ -182,7 +182,7 @@ window.UrbanFPS = window.UrbanFPS || {};
   }
 
   const matCache = {};
-  const M = (key, make) => matCache[key] || (matCache[key] = make());
+  const M = (key, make) => matCache[key] || (matCache[key] = (() => { const m = make(); m.name = m.name || key; return m; })());
 
   // 둥근 팔다리 (위아래가 둥근 원통)
   function limbGeo(rTop, rBot, len, seg = 12) {

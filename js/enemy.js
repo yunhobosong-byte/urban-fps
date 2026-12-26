@@ -1428,6 +1428,8 @@ window.UrbanFPS = window.UrbanFPS || {};
       if (enemy.torsoMat && enemy.torso) enemy.torso.material = this.flashMat;
       if (!enemy.noFlinch) enemy.flinch = Math.min(1, enemy.flinch + (hit.zone === 'head' ? 0.9 : 0.55));
       if (hit.zone === 'head' && enemy.headGroup) enemy.headSnap = 0.6;
+      if (enemy.faType && this.onFaHit) this.onFaHit(enemy, hit, dmg); // 판타지 몬스터 피격 모션 (js/fantasy.js)
+      else if (!enemy.flying && window.UrbanFPS.FANTASY) window.UrbanFPS.FANTASY.onMonsterHit(enemy, hit, dmg, this._listener || enemy.group.position); // 모든 모드: 피격 모션
 
       if (enemy.hp <= 0) {
         enemy.alive = false;
@@ -1581,6 +1583,7 @@ window.UrbanFPS = window.UrbanFPS || {};
 
       // 사망 비명/신음
       if (e.kind === 'alien') this.audio.playScreech(this._distToListener(pos));
+      else if (e.faType && this.monsterSound) this.monsterSound(e, this._distToListener(pos), 'death'); // 판타지 몬스터 (잿빛 전초기지)
       else if (e.kind === 'zombie' && Math.random() < 0.5) this.audio.playGroan(this._distToListener(pos), e.role === 'brute');
 
       // 시신 수 제한 (성능): 오래된 시신부터 빠르게 정리
@@ -1728,8 +1731,8 @@ window.UrbanFPS = window.UrbanFPS || {};
     }
 
     _spawnBloodPool(e) {
-      // 사망 시 피 웅덩이 표현 비활성화 (요청에 따라 제거)
-      if (!this.deathBlood || e.flying) return;
+      // 사망 시 바닥에 피가 고임 (모든 모드)
+      if (this.deathBlood === false || e.flying || e.bloodPool || e.faType === 'skeleton') return;
       const tp = new V3();
       (e.torso || e.group).getWorldPosition(tp);
       const gy = this.map.getGroundHeightAt(tp.x, tp.z, tp.y + 0.3);
@@ -2593,7 +2596,8 @@ window.UrbanFPS = window.UrbanFPS || {};
         const dp = pos.distanceTo(playerPos);
         if (dp < 35 && this.groanCooldown <= 0) {
           this.groanCooldown = 0.45;
-          if (e.kind === 'zombie') this.audio.playGroan(dp, e.role === 'brute');
+          if (e.faType && this.monsterSound) this.monsterSound(e, dp, 'idle');
+          else if (e.kind === 'zombie') this.audio.playGroan(dp, e.role === 'brute');
           else this.audio.playScreech(dp * 1.5);
         }
       }
@@ -2616,6 +2620,7 @@ window.UrbanFPS = window.UrbanFPS || {};
           if (dist < e.meleeRange + 0.5 && sameLevel) {
             const dmg = Math.round(e.meleeDmg[0] + Math.random() * (e.meleeDmg[1] - e.meleeDmg[0]));
             this.audio.playMelee(pos.distanceTo(playerPos), pos);
+            if (e.faType && this.monsterSound && Math.random() < 0.6) this.monsterSound(e, pos.distanceTo(playerPos), 'attack');
             if (chosen.type === 'player') c.onPlayerHit(dmg, pos);
             else c.onAllyHit(chosen.ally, dmg);
           }
@@ -2745,7 +2750,7 @@ window.UrbanFPS = window.UrbanFPS || {};
 
     // 남은 적이 적거나 오래 교전이 없으면 구역을 벗어나 수색 (웨이브가 끝나지 않는 문제 방지)
     _updateHunting(e, now) {
-      if (e.hunting || !isFinite(e.leash)) return;
+      if (e.hunting || !isFinite(e.leash) || e.guard) return; // guard: 자기 구역만 지킴 (잿빛 전초기지 무법자)
       if (e.spawnT == null) e.spawnT = now;
       if (this._aliveStamp !== now) {
         this._aliveStamp = now;

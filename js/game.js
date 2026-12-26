@@ -24,6 +24,10 @@ window.UrbanFPS = window.UrbanFPS || {};
     zombie: { name: '좀비 웨이브', hostiles: 'INFECTED (좀비)', start: '감염자 무리 접근 중 — 머리를 노려라', loadout: ['m4a1', 'benelli', 'p320'] },
     // 좀비 아포칼립스: 미국 교외 주택가에서 혼자 생존 (주먹 · 손전등으로 시작, 웨이브 없음)
     zapoc: { name: '좀비 아포칼립스', hostiles: 'INFECTED', start: '1일째 오전 8시 — 집 안의 가구를 뒤져 물자를 모으세요 ([F 길게] 뒤지기 · [Tab] 가방 · [L] 손전등)', loadout: ['glock19'], map: 'suburb' },
+    // 잿빛 전초기지: 기지 건설 + 로그라이크 원정 (js/outpost.js)
+    outpost: { name: '잿빛 전초기지', hostiles: 'MONSTERS (몬스터)', start: '잿빛 전초기지', loadout: ['glock19'], map: 'forest' },
+    // 백룸: 끝없는 누런 사무실 미로에서 EXIT 문 찾기 (js/backrooms.js)
+    backrooms: { name: '백룸', hostiles: 'ENTITIES (그림자)', start: '백룸', loadout: ['glock19'], map: 'backrooms' },
     alien: { name: '외계인 침공', hostiles: 'INVADERS (외계인)', start: '외계 함대 강하 — 지구를 지켜라', loadout: ['scar', 'ar15', 'p320'] },
     range: { name: '사격장', hostiles: 'TARGETS', start: '사격장 — 모든 총기 시험 사격', loadout: ['m4a1', 'm240', 'p320'] }
   };
@@ -84,10 +88,13 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.dday = new window.UrbanFPS.DDay(this);
       this.builder = new window.UrbanFPS.BuildManager(this);
       this.melee = new window.UrbanFPS.MeleeManager(this);
+      this.fantasy = window.UrbanFPS.FANTASY ? new window.UrbanFPS.FANTASY.FantasyArms(this) : null; // 잿빛 전초기지: 활 · 석궁 · 지팡이 · 화승총
       this.binoc = window.UrbanFPS.BinocManager ? new window.UrbanFPS.BinocManager(this) : null;
       this.flame = window.UrbanFPS.FlameManager ? new window.UrbanFPS.FlameManager(this) : null;
       this.grenadeView = new window.UrbanFPS.GrenadeThrowView(this.camera);
       this.zs = window.UrbanFPS.ZSurvival ? new window.UrbanFPS.ZSurvival(this) : null; // 좀비 아포칼립스 전용
+      this.outpost = window.UrbanFPS.AshenOutpost ? new window.UrbanFPS.AshenOutpost(this) : null; // 잿빛 전초기지 전용
+      this.backrooms = window.UrbanFPS.Backrooms ? new window.UrbanFPS.Backrooms(this) : null; // 백룸 전용
       // 온라인 협동: 네트워크 관리자 + 동기화 고리
       this.net = new window.UrbanFPS.NetManager(this);
       this.enemyManager.onPuppetHit = (e, dmg, hit) => this.net.sendHit(e, dmg, hit);
@@ -118,7 +125,8 @@ window.UrbanFPS = window.UrbanFPS || {};
       // 폭발 시 화면 흔들림
       // 전투 이펙트: 건물 손상 · 불 · 연기 기둥 · 총구 연기
       this.vfx = new window.UrbanFPS.VFX(this.scene, this.map);
-      try { this.vfx.decorateMap(7); } catch (e) { console.warn('vfx decorate failed', e); }
+      // 백룸에는 전장 장식(길거리 불 · 그을음)이 없음
+      if (this.map.theme !== 'backrooms') { try { this.vfx.decorateMap(7); } catch (e) { console.warn('vfx decorate failed', e); } }
       const onBoom = (pos, scale = 1) => {
         const d = pos.distanceTo(this.playerPos);
         this.shake = Math.max(this.shake, Math.min(1.2, (scale * 14) / (d + 4)));
@@ -346,13 +354,14 @@ window.UrbanFPS = window.UrbanFPS || {};
       };
       // 맵은 모드가 정함: '이라크 전쟁'만 이라크 맵, 나머지 모드는 모두 도시 맵.
       // 맵은 페이지를 열 때 한 번 생성되므로, 다른 맵이 필요한 모드를 고르면 저장 후 새로고침
-      const curMap = window.UrbanFPS.MAP_THEME || 'city';
+      // 잿빛 전초기지 원정 중이면 '도시#run' (원정용 시드 도시) — 다른 모드는 기본 도시로 다시 불러옴
+      const curMap = (window.UrbanFPS.MAP_THEME || 'city') + (window.UrbanFPS.MAP_SEEDED ? '#run' : '');
       // 온라인은 로비에서 고른 모드가 맵을 정함 (지금 맵 그대로 로비 열기)
-      const needMap = (m) => (m === 'online' ? curMap : (MODES[m] && MODES[m].map) || 'city');
+      const needMap = (m) => (m === 'online' ? curMap : m === 'outpost' && this.outpost ? this.outpost.neededMap() : (MODES[m] && MODES[m].map) || 'city');
       const switchTo = (m) => {
         if (needMap(m) === curMap) return false;
         try {
-          localStorage.setItem('urbanops-map', needMap(m));
+          localStorage.setItem('urbanops-map', needMap(m).split('#')[0]);
           localStorage.setItem('urbanops-mode', m);
         } catch (e) { /* 무시 */ }
         document.getElementById('btn-start').textContent = '맵 불러오는 중…';
@@ -371,8 +380,16 @@ window.UrbanFPS = window.UrbanFPS || {};
       });
       let savedMode = 'ops';
       try { const m = localStorage.getItem('urbanops-mode'); if (m && (MODES[m] || m === 'online')) savedMode = m; } catch (e) { /* 무시 */ }
-      if (needMap(savedMode) !== curMap) savedMode = curMap === 'city' ? 'ops' : curMap === 'suburb' ? 'zapoc' : curMap;
+      if (needMap(savedMode) !== curMap) savedMode = curMap === 'city' ? 'ops' : curMap === 'suburb' ? 'zapoc' : curMap === 'forest' || curMap === 'forest#run' ? 'outpost' : curMap;
       selectMode(savedMode);
+      // 잿빛 전초기지: 기지 ↔ 원정 이동 뒤 새로고침되면 바로 이어서 시작
+      try {
+        const auto = localStorage.getItem('urbanops-autostart');
+        if (auto === 'outpost' || auto === 'backrooms') {
+          localStorage.removeItem('urbanops-autostart');
+          if (savedMode === auto) setTimeout(() => this.startNewGame(auto), 0);
+        }
+      } catch (e) { /* 무시 */ }
 
       // 난이도 선택
       const diffBtns = Array.from(document.querySelectorAll('.diff-btn'));
@@ -595,13 +612,15 @@ window.UrbanFPS = window.UrbanFPS || {};
           this.dom.keyguide.classList.toggle('collapsed');
           return;
         }
-        if (e.code === 'KeyM' && !wasDown && this.state === 'playing') {
+        if (e.code === 'KeyM' && !wasDown && this.state === 'playing' && !(this.backrooms && this.backrooms.active)) { // 백룸: 지도 없음
           this.toggleFullMap();
           return;
         }
         if (this.state !== 'playing' || this.playerDowned) return;
         // 좀비 아포칼립스: 전용 키 (가방 · 손전등 · 치료 · 먹기 · 총 칸)
         if (this.zs && this.zs.active && this.zs.onKey(e.code, wasDown)) return;
+        if (this.outpost && this.outpost.active && this.outpost.onKey(e.code, wasDown)) return;
+        if (this.backrooms && this.backrooms.active && this.backrooms.onKey(e.code, wasDown)) return;
 
         // Supply crate selection screen: F / Esc / Tab closes
         if (this.supplyCrate) {
@@ -877,10 +896,18 @@ window.UrbanFPS = window.UrbanFPS || {};
     }
 
     startNewGame(mode) {
+      // 백룸: 죽어서 레벨이 바뀌었으면 그 레벨 맵으로 다시 불러옴
+      if ((mode || this.selectedMode) === 'backrooms' && this.backrooms && this.backrooms.needsReload()) {
+        try { localStorage.setItem('urbanops-autostart', 'backrooms'); } catch (e) { /* 무시 */ }
+        location.reload();
+        return;
+      }
       this.audio.init();
       // 혼자 하는 게임도 방으로 열어 둠 → 개발자 모드 방 목록에 뜨고 다른 사람이 들어올 수 있음
       if (!this.net.inGame) setTimeout(() => { if (this.state === 'playing' && !this.net.inGame) this.net.hostSolo(this.mode); }, 0);
       if (this.zs) this.zs.stop();
+      if (this.outpost) this.outpost.stop();
+      if (this.backrooms) this.backrooms.stop();
       if (this.melee) this.melee.exit();
       if (this.binoc) this.binoc.exit();
       if (this.flame) this.flame.reset();
@@ -893,7 +920,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       const isRange = this.mode === 'range';
       // 좀비 모드는 분대 없이 혼자 생존
       // 좀비 모드는 분대 없이 혼자 생존 · 온라인에서는 친구들이 분대 (AI 분대원 없음)
-      const solo = isRange || this.mode === 'zombie' || this.mode === 'zapoc' || this.net.inGame;
+      const solo = isRange || this.mode === 'zombie' || this.mode === 'zapoc' || this.mode === 'outpost' || this.mode === 'backrooms' || this.net.inGame;
       this.onlinePause = false;
       this.chatOpen = false;
       document.getElementById('chat-box').classList.toggle('hidden', !this.net.inGame);
@@ -944,7 +971,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       this.mountedM2 = null;
       this.playerDowned = false;
       this.playerDownedTimer = 0;
-      if (this.mode !== 'zapoc') this.map.setNightMode(this.mode === 'zombie' || this.mode === 'story', true);
+      if (this.mode !== 'zapoc' && this.mode !== 'outpost') this.map.setNightMode(this.mode === 'zombie' || this.mode === 'story', true); // 백룸: 낮 = 불 켜짐
       this._setVision('off');
       this.storyFailReason = null;
       this.closeHack(false);
@@ -1020,11 +1047,11 @@ window.UrbanFPS = window.UrbanFPS || {};
         // 온라인 참가자는 적을 직접 만들지 않고 방장의 스냅샷을 받음
         // 노르망디: 긴 맵이라 첫 방어 병력은 해안 방어선(스토리) · 해안~숲(온라인 웨이브)에만 배치
         this.enemyManager.spawnFilter = this.map.theme === 'normandy' ? (sp) => sp.z > -45 : null;
-        if (this.mode !== 'story' && this.mode !== 'zapoc' && !(this.net.inGame && !this.net.isHost)) this.enemyManager.spawnWave(this.wave, this.playerPos);
+        if (this.mode !== 'story' && this.mode !== 'zapoc' && this.mode !== 'outpost' && this.mode !== 'backrooms' && !(this.net.inGame && !this.net.isHost)) this.enemyManager.spawnWave(this.wave, this.playerPos);
         if (solo) this.allyManager.clearAll();
         else this.allyManager.spawnSquad(this.playerPos);
         this.allyManager.setRallyPoint(null);
-        if (this.mode !== 'zapoc') this.map.spawnWorldPickups();
+        if (this.mode !== 'zapoc' && this.mode !== 'outpost' && this.mode !== 'backrooms') this.map.spawnWorldPickups();
         if (this.mode === 'zapoc') this.supplyManager.enabled = false; // 보급 투하 없음 · 물건은 집 안 가구에서만
         if (this.mode !== 'ops') {
           // 특수 모드: 첫 보급은 1분 뒤 (중화기 보급)
@@ -1070,6 +1097,8 @@ window.UrbanFPS = window.UrbanFPS || {};
       }
       if (this.map.setLandingRamp) this.map.setLandingRamp(1);
       if (this.map.openBarricade) this.map.openBarricade();
+      if (this.mode === 'outpost' && this.outpost) { this.supplyManager.enabled = false; this.outpost.start(); return; }
+      if (this.mode === 'backrooms' && this.backrooms) { this.supplyManager.enabled = false; this.backrooms.start(); return; }
       if (this.mode === 'zapoc') { this._showBanner(M.start, 4.5); if (!(this.zs && this.zs.modalOpen)) this.renderer.domElement.requestPointerLock(); return; }
       this._showBanner(isRange ? `${M.start} · [Tab] 무기고 · [F] 진열대 · [Y] 기록 초기화` : `WAVE ${this.wave} // ${M.start} · 난이도 ${this.diff.name}${this.mode === 'zombie' ? ' · 단독 생존' : ''}`, 3.2);
       this.renderer.domElement.requestPointerLock();
@@ -1216,6 +1245,7 @@ window.UrbanFPS = window.UrbanFPS || {};
     }
 
     returnToMenu() {
+      if (this.outpost && this.outpost.active) this.outpost.stop(); // 진행 상황 저장
       this.closeHack(false);
       if (this.chatOpen) this._closeChat();
       this.onlinePause = false;
@@ -2437,6 +2467,9 @@ window.UrbanFPS = window.UrbanFPS || {};
     }
 
     triggerGameOver(win = false) {
+      // 잿빛 전초기지: 쓰러지면 물건을 잃고 기지로 (게임 오버 화면 없음)
+      if (this.mode === 'outpost' && this.outpost && this.outpost.active && !win) { this.outpost.onDeath(); return; }
+      if (this.backrooms && this.backrooms.active && !win) this.backrooms.onDeath(); // 백룸: 죽으면 레벨 0부터
       this.state = 'gameover';
       this.dday.cleanup();
       this.playerDead = false;
@@ -2761,6 +2794,7 @@ window.UrbanFPS = window.UrbanFPS || {};
       if (this.state !== 'playing' || this.playerDowned) return;
 
       let hpDmg = damage;
+      if (this.outpost && this.outpost.driving) hpDmg = this.outpost.absorb(hpDmg); // 탈것 장갑이 피해를 막음
       if (this.zs && this.zs.active) hpDmg = this.zs.absorbHit(hpDmg); // 좀비 아포칼립스: 두꺼운 옷이 먼저 막음
       if (this.armor > 0 && hpDmg > 0) {
         const absorbed = Math.min(this.armor, Math.ceil(damage * 0.6));
@@ -2891,6 +2925,11 @@ window.UrbanFPS = window.UrbanFPS || {};
         this.justPressedLeft = false;
         return;
       }
+      // 판타지 원거리 무기 (활은 누르는 동안 당기고 놓으면 발사)
+      if (this.fantasy && this.fantasy.active) {
+        if (this.builder.active || this.melee.active) this.fantasy.exit();
+        else { this.fantasy.fire(this.mouseDownLeft, this.justPressedLeft); this.justPressedLeft = false; return; }
+      }
       // 근접무기: 누르고 있으면 계속 휘두름
       if (this.melee.active) {
         if (this.mouseDownLeft) this.melee.attack();
@@ -2904,6 +2943,8 @@ window.UrbanFPS = window.UrbanFPS || {};
         const shot = this.weapons.tryShoot(this.mouseDownLeft, justPressed && k === 0);
         if (!shot) break;
         if (this.zs && this.zs.active) this.zs.onShot(this.weapons.getCurrentWeapon());
+        if (this.outpost && this.outpost.active) this.outpost.onShot(this.weapons.getCurrentWeapon());
+        if (this.backrooms && this.backrooms.active) this.backrooms.onShot();
         this._handlePlayerShot(shot);
       }
       if (!this.mouseDownLeft) {
@@ -3186,7 +3227,7 @@ window.UrbanFPS = window.UrbanFPS || {};
     }
 
     _uiOpen() {
-      return this.inventoryOpen || !!(this.zs && this.zs.uiOpen) || !!this.supplyCrate || this.armoryOpen || this.fullMapOpen || !!this.hackOpen || !!this.chatOpen || !!this.onlinePause;
+      return this.inventoryOpen || !!(this.zs && this.zs.uiOpen) || !!(this.outpost && this.outpost.uiOpen) || !!this.supplyCrate || this.armoryOpen || this.fullMapOpen || !!this.hackOpen || !!this.chatOpen || !!this.onlinePause;
     }
 
     // 탄피 배출 (물리: 중력 · 바닥 튕김 · 회전)
@@ -3615,6 +3656,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         return { weaponVis: { usingScopeOverlay: false }, isMoving: false, isSprinting: false };
       }
       this.downAnim = 0;
+      if (this.outpost && this.outpost.driving) return this.outpost.updateDrive(dt); // 잿빛 전초기지: 탈것 운전
 
       if (this.mountedM2) {
         const m2 = this.mountedM2;
@@ -3814,6 +3856,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         return;
       }
       if (this.zs && this.zs.active) { this.zs.interact(dt); return; } // 좀비 아포칼립스: 가구 뒤지기만
+      if (this.outpost && this.outpost.active && this.outpost.interact(dt)) return; // 잿빛 전초기지: 시설 · 보급 상자 · 신호기
       // 사격장: 무기 진열대
       if (this.mode === 'range') {
         const rack = this.range.findNearbyRack(this.playerPos, 1.4);
@@ -4674,6 +4717,7 @@ window.UrbanFPS = window.UrbanFPS || {};
     _updateDayNightCycle(dt) {
       // 온라인 참가자는 방장 시간으로 낮/밤이 바뀜 (타이머는 표시용으로만 흐름)
       if (this.net.inGame && !this.net.isHost) { this.dayNightTimer = Math.max(0, this.dayNightTimer - dt); return; }
+      if (this.mode === 'outpost' || this.mode === 'backrooms') return; // 잿빛 전초기지: 낮/밤은 원정 · 습격이 정함 · 백룸: 정전
       this.dayNightTimer -= dt;
       if (this.dayNightTimer > 0) return;
       this.dayNightTimer = DAY_NIGHT_PERIOD;
@@ -4687,7 +4731,7 @@ window.UrbanFPS = window.UrbanFPS || {};
     }
 
     _checkWaveProgression(dt) {
-      if (this.mode === 'range' || this.mode === 'story' || this.mode === 'zapoc' || this.playerDead) return;
+      if (this.mode === 'range' || this.mode === 'story' || this.mode === 'zapoc' || this.mode === 'outpost' || this.mode === 'backrooms' || this.playerDead) return;
       if (this.dday.active && this.dday.story) return; // 노르망디 스토리: 장(章) 전개로 진행
       if (this.net.inGame && !this.net.isHost) return; // 웨이브는 방장이 관리
       // NO automatic HP heal or ammo refill between waves!
@@ -4818,6 +4862,8 @@ window.UrbanFPS = window.UrbanFPS || {};
         this.hitPulse = Math.max(0, this.hitPulse - dt * 2.5);
         const { weaponVis, isMoving, isSprinting } = this._updatePlayer(dt);
         if (this.zs && this.zs.active) this.zs.update(dt, isMoving, isSprinting);
+        if (this.outpost && this.outpost.active) this.outpost.update(dt);
+        if (this.backrooms && this.backrooms.active) this.backrooms.update(dt);
         this._firePlayerOrM2(dt);
         this._updateCasings(dt);
         this._updateAirstrikes(dt);
@@ -4908,6 +4954,7 @@ window.UrbanFPS = window.UrbanFPS || {};
         this.builder.animate(dt);
         if (this.melee.active && (this.playerDowned || this.mountedM2 || this.builder.active)) { this.melee.exit(); this._updateWeaponUI(); }
         this.melee.update(dt);
+        if (this.fantasy) { if (this.fantasy.active && (this.mountedM2 || this.builder.active)) this.fantasy.exit(); this.fantasy.update(dt); }
         if (this.flame) this.flame.update(dt);
         if (this.binoc) {
           if (this.binoc.active && (this.playerDowned || this.mountedM2 || this.builder.active || this.grenadeView.active)) this._exitBinoc();
